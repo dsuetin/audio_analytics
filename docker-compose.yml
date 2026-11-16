@@ -290,10 +290,20 @@ services:
     working_dir: /mnt
     ports:
     - "8001:8001"
+    volumes:
+      - ./models/diarization_online_pf:/mnt/models/diarization_online_pf:ro
+      - ./models/diarization_offline_memory:/mnt/models/diarization_offline_memory:ro
+      - /mnt/data/diarization-memory:/var/lib/diarization-memory
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"
 
     environment:
       NVIDIA_VISIBLE_DEVICES: "0"
       # ASR_USE_LM: "True"
+      DIARIZATION_MEMORY_DB: /var/lib/diarization-memory/diar_memory.db
       TRITON_PARAMETERS: >
         --model-config-name=gpu
         --model-control-mode=explicit
@@ -302,11 +312,13 @@ services:
         --load-model offline_vad
         --load-model diarization
         --load-model diarization_online
+        --load-model diarization_online_pf
         --load-model pyannet
         --load-model vad
         --load-model embedder
         --load-model clusterer
         --load-model boundary_detector
+        --load-model diarization_offline_memory
       TRITON_SERVER_ARGS: >
         --model-repository=/mnt/models
         --backend-config=onnxruntime,intra_op_thread_count=1
@@ -607,11 +619,11 @@ services:
               capabilities: [gpu]
     command: >
       /usr/local/bin/llama-server
-      --model /models/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf
+      --model /models/Qwen3.8-27B-UD-Q4_K_XL.gguf
       --host 0.0.0.0
       --port 8080
       -ngl 999
-      -c 1048576
+      -c 131072
       -np 1
 
 volumes:

@@ -104,6 +104,241 @@ def pf_stable_speaker_mapping(raw_centroids, refs,
 
     return stable_map, refs_updated, matches, new_ids
 
+
+# ---------------------------------------------------------------------------
+# PF-v2: per-embedding реестр спикеров (исправление нестабильности Speaker ID).
+#
+# Старая схема (pf_stable_speaker_mapping) сопоставляла центроиды raw-кластеров
+# текущего прогона кластеризации с references и переназначала ID сегментов на
+# КАЖДОЙ финализации; партитция HDBSCAN+UMAP пересортировывается при добавлении
+# embeddings → ID одного голоса менялись между PARTIAL (см.
+# reports/PF_SPEAKER_ID_STABILITY_ANALYSIS.md).
+#
+# Новая схема:
+#   * reference спикера = МНОЖЕСТВО подтверждённых embeddings (append-only,
+#     без EMA-дрейфа — векторы не стягиваются друг к другу);
+#   * каждый embedding (подсегмент) получает стабильный ID ОДИН РАЗ:
+#     max-cos до references спикера; порог + margin; иначе UNKNOWN (0);
+#   * позитивное решение фиксируется навсегда (кэш по абсолютному окну
+#     подсегмента) — опубликованные сегменты перекрасить невозможно;
+#   * UNKNOWN не кэшируется и перепроверяется на каждой финализации
+#     (голос, вернувшийся после паузы, получает свой прежний ID);
+#   * новый спикер = группа >= 2 когерентных UNKNOWN-embeddings
+#     (raw-кластер текущего прогона) -> max_id + 1.
+# ---------------------------------------------------------------------------
+# Калибровка (2026-11-13), данные — debug-дамп small6 (3 голоса, GT) и
+# main180 (210 embeddings, 21945 пар) + офлайн-реплей финализаций:
+#   same-voice пары (small6 GT): 0.665..0.770
+#   cross-voice: small6 max 0.541; main180 p99=0.588, max=0.702 (1 выброс)
+#   => рабочая зона разделения 0.60..0.65; зона 0.55..0.60 — амбивалентная.
+#   Замеры разрывов того же голоса (сплиты ID 8/10/16, 9/16, 26/39):
+#     best-cos до существующих refs на момент формирования группы 0.58..0.70;
+#     у реально новых голосов best <= 0.58 (обычно <= 0.55).
+#   Отсюда: двухступенчатый margin (сильный best >= 0.68 принимается без
+#   маржи — монетка на 0.68..0.70 в данных локализована во временных
+#   кластерах одного разговора) и return-bridge для групп (best >= 0.58
+#   к существующему спикеру -> прицепить, а не создавать новый ID).
+PF_V2_ASSIGN_MIN = 0.60     # порог до лучшего reference (спикеров >= 2)
+PF_V2_ASSIGN_SINGLE = 0.60  # порог, когда известен ровно один спикер
+PF_V2_MARGIN = 0.05         # отрыв от второго спикера (анти-«монетка»)
+PF_V2_STRONG_COS = 0.68     # best >= значения: margin не требуется
+PF_V2_REF_ADD_MIN = 0.65    # в references попадают embeddings с cos не ниже
+PF_V2_NEW_MIN_SIZE = 2      # мин. число embeddings для нового спикера
+PF_V2_NEW_MIN_PAIR = 0.62   # мин. среднее попарное cos внутри группы
+PF_V2_NEW_GROUP_COS = 0.65  # порог присоединения к кандидатному кластеру
+PF_V2_BRIDGE_COS = 0.58     # группа -> существующий спикер, если best >=
+PF_V2_BRIDGE_MARGIN = 0.03  # ... и отрыв от второго кандидата >= значения
+PF_V2_REF_CAP = 512         # потолок references на спикера
+
+
+def pf_v2_subseg_window(tinfo, frame_shift_ms):
+    """Абсолютное окно подсегмента (begin_ms, end_ms) в шкале sequence."""
+    begin_ms = int(tinfo[2] * 1000) + int(tinfo[4]) * frame_shift_ms
+    end_ms = int(tinfo[2] * 1000) + int(tinfo[5]) * frame_shift_ms
+    return (begin_ms, end_ms)
+
+
+def pf_v2_assign_embeddings(model, corrid, time_info, emb_list, labels,
+                            threshold=PF_V2_ASSIGN_MIN,
+                            threshold_single=PF_V2_ASSIGN_SINGLE,
+                            margin=PF_V2_MARGIN,
+                            strong_cos=PF_V2_STRONG_COS,
+                            ref_add_min=PF_V2_REF_ADD_MIN,
+                            new_min_size=PF_V2_NEW_MIN_SIZE,
+                            new_min_pair=PF_V2_NEW_MIN_PAIR,
+                            new_group_cos=PF_V2_NEW_GROUP_COS,
+                            bridge_cos=PF_V2_BRIDGE_COS,
+                            bridge_margin=PF_V2_BRIDGE_MARGIN):
+    """Назначает стабильный speaker ID каждому embedding (подсегменту).
+
+    Args:
+        model:      TritonPythonModel (state: refs + decisions)
+        corrid:     correlation_id sequence
+        time_info:  adjusted [utt, seg_idx, begin_sec, end_sec, b_frames, e_frames]
+        emb_list:   embeddings (выровнены с time_info)
+        labels:     raw-лейблы текущего прогона (в PF-v2.1 не используются —
+                    группировка новых спикеров детерминированная; параметр
+                    сохранён для совместимости сигнатуры)
+
+    Returns dict:
+        decisions:        dict (begin_ms, end_ms) -> stable_id (0 = UNKNOWN) —
+                          ВСЕ решения sequence (включая ранее зафиксированные)
+        subseg_decisions: list[int] — стабильный ID для КАЖДОГО подсегмента
+                          time_info (0 = UNKNOWN); выровнен с time_info
+        n_cached:         сколько embeddings уже имели зафиксированное решение
+        n_unknown:        сколько embeddings сейчас UNKNOWN
+        n_new_assigned:   embeddings, получивших ID нового спикера в этом прогоне
+        n_bridged:        embeddings, прицепленных к СУЩЕСТВУЮЩЕМУ спикеру
+                          через return-bridge (группа без нового ID)
+        new_speakers:     [(id, mean_pair_cos, n_members), ...]
+        bridged_groups:   [(target_id, target_cos, n_members), ...]
+        refs:             {stable_id: n_references}
+    """
+    # setdefault: мутации (append-only) всегда попадают в хранимое состояние
+    refs = model.sequence_id_speaker_refs.setdefault(corrid, {})
+    decisions = model.sequence_id_emb_decisions.setdefault(corrid, {})
+    frame_shift_ms = model.frame_shift
+
+    ref_mats = {sid: np.stack(vecs) for sid, vecs in refs.items() if len(vecs)}
+    n_spk = len(ref_mats)
+    next_id = (max(refs.keys()) + 1) if refs else 1
+
+    ref_additions = {}
+    unknown_emb = {}   # j -> (key, e_norm) — UNKNOWN для дет. кластеризации
+    dec_by_idx = [0] * len(time_info)
+    n_cached = 0
+    n_unknown = 0
+    n_new_assigned = 0
+    n_bridged = 0
+    new_speakers = []
+    bridged_groups = []
+
+    for j, (emb, tinfo) in enumerate(zip(emb_list, time_info)):
+        if len(tinfo) < 6:
+            continue
+        key = pf_v2_subseg_window(tinfo, frame_shift_ms)
+        if key in decisions:
+            n_cached += 1
+            dec_by_idx[j] = decisions[key]
+            continue
+        e = pf_normalize(np.asarray(emb, dtype=np.float64))
+        if np.linalg.norm(e) < 1e-9:
+            continue  # нулевой embedding (flag_bug) — решение не выдаём
+        best_sid, best_cos, second_cos = 0, -2.0, -2.0
+        for sid, mat in ref_mats.items():
+            cos = float(np.max(mat @ e))
+            if cos > best_cos:
+                second_cos, best_cos, best_sid = best_cos, cos, sid
+            elif cos > second_cos:
+                second_cos = cos
+        if n_spk == 0:
+            dec = 0
+        elif n_spk == 1:
+            dec = best_sid if best_cos >= threshold_single else 0
+        else:
+            # Двухступенчатый margin (калибровка 2026-11-13): сильный best
+            # (>= strong_cos) принимается без отрыва от второго — в данных
+            # «монетка» на 0.68..0.70 локализована во временных кластерах
+            # одного разговора, где best — верный выбор; при 0.60..0.68
+            # действует обычный margin (анти-«монетка» для истинно близких
+            # голосов).
+            strong = best_cos >= strong_cos
+            dec = best_sid if (best_cos >= threshold and
+                               (strong or (best_cos - second_cos) >= margin)) else 0
+        if dec > 0:
+            decisions[key] = dec
+            dec_by_idx[j] = dec
+            if best_cos >= ref_add_min:
+                ref_additions.setdefault(dec, []).append(e)
+        else:
+            n_unknown += 1
+            unknown_emb[j] = (key, e)
+
+    # Новые спикеры: детерминированная жадная агломеративная кластеризация
+    # UNKNOWN-embeddings (обход по времени; центроид — скользящее среднее,
+    # нормализуемое). НЕ зависит от пер-ран партитции UMAP+HDBSCAN — только
+    # от самих векторов, поэтому детект нового голоса стабилен между
+    # финализациями.
+    clusters = []  # {"cent": ndarray, "members": [(j, key)]}
+    for j in sorted(unknown_emb.keys()):
+        key, e = unknown_emb[j]
+        best_ci, best_cos = -1, -2.0
+        for ci, cl in enumerate(clusters):
+            cos = float(np.dot(cl["cent"], e))
+            if cos > best_cos:
+                best_cos, best_ci = cos, ci
+        if best_ci >= 0 and best_cos >= new_group_cos:
+            cl = clusters[best_ci]
+            cl["members"].append((j, key))
+            n_m = len(cl["members"])
+            cl["cent"] = pf_normalize((cl["cent"] * (n_m - 1) + e) / n_m)
+        else:
+            clusters.append({"cent": np.array(e, copy=True),
+                             "members": [(j, key)]})
+
+    for cl in clusters:
+        members = cl["members"]
+        if len(members) < new_min_size:
+            continue
+        mat = np.stack([unknown_emb[j][1] for j, _ in members])
+        S = mat @ mat.T
+        iu = np.triu_indices(len(mat), k=1)
+        mean_pair = float(S[iu].mean()) if len(iu[0]) else 0.0
+        if mean_pair < new_min_pair:
+            continue
+        # Return-bridge (PF-v2.2): связная группа UNKNOWN-embeddings, у которой
+        # best-cos >= bridge_cos до references СУЩЕСТВУЮЩЕГО спикера, — это
+        # возвращение/дрейф известного голоса, а не новый. Прицепляем к
+        # целевому спикеру (без нового ID) и расширяем его references в новом
+        # направлении (продолжение цепи). Калибровка: best новых групп того же
+        # голоса на момент формирования 0.58..0.70; у реально новых голосов
+        # <= 0.58. Защита от «монетки» двух близких голосов — bridge_margin.
+        target_sid, target_cos, second_tcos = 0, -2.0, -2.0
+        for sid, mref in ref_mats.items():
+            c = float(np.max(mref @ mat.T))
+            if c > target_cos:
+                second_tcos, target_cos, target_sid = target_cos, c, sid
+            elif c > second_tcos:
+                second_tcos = c
+        if target_sid > 0 and target_cos >= bridge_cos and \
+                (target_cos - second_tcos) >= bridge_margin:
+            for j, key in members:
+                decisions[key] = target_sid
+                dec_by_idx[j] = target_sid
+            ref_additions.setdefault(target_sid, []).extend(
+                unknown_emb[j][1] for j, _ in members)
+            n_bridged += len(members)
+            bridged_groups.append((int(target_sid), round(float(target_cos), 4),
+                                   len(members)))
+            continue
+        for j, key in members:
+            decisions[key] = next_id
+            dec_by_idx[j] = next_id
+            n_new_assigned += 1
+        ref_additions.setdefault(next_id, []).extend(
+            unknown_emb[j][1] for j, _ in members)
+        new_speakers.append((int(next_id), round(mean_pair, 4), len(members)))
+        next_id += 1
+
+    # Коммит references: append-only (с потолком)
+    for sid, vecs in ref_additions.items():
+        bucket = refs.setdefault(sid, [])
+        bucket.extend(vecs)
+        if len(bucket) > PF_V2_REF_CAP:
+            del bucket[:len(bucket) - PF_V2_REF_CAP]
+
+    return {
+        "decisions": decisions,
+        "subseg_decisions": dec_by_idx,
+        "n_cached": n_cached,
+        "n_unknown": n_unknown,
+        "n_new_assigned": n_new_assigned,
+        "n_bridged": n_bridged,
+        "new_speakers": new_speakers,
+        "bridged_groups": bridged_groups,
+        "refs": {sid: len(v) for sid, v in refs.items()},
+    }
+
 try:
     VAD_TYPE = int(os.environ.get('DIARIZATION_VAD_TYPE', '2'))
 except:
@@ -149,6 +384,14 @@ class TritonPythonModel:
         self.window_fs = float(self.model_config['parameters']['window_fs']['string_value'])
         self.period_fs = float(self.model_config['parameters']['period_fs']['string_value'])
         self.frame_shift = int(self.model_config['parameters']['frame_shift']['string_value'])
+        # PF-v2: debug-дамп embeddings/окон/решений (для калибровки порогов)
+        try:
+            self.pf_v2_debug = str(
+                self.model_config['parameters'].get(
+                    'pf_v2_debug', {}).get('string_value', '0')
+            ).strip().lower() in ("1", "true", "yes")
+        except Exception:
+            self.pf_v2_debug = False
         self.max_speaker = int(self.model_config['parameters']['max_speaker']['string_value'])
         self.num_speaker = int(self.model_config['parameters']['num_speaker']['string_value'])
 
@@ -164,7 +407,11 @@ class TritonPythonModel:
         self.sequence_id_vad_mark_audiogram = {} # dict for saving audiogram vad results for every sequence chunks
 
         # PF-патч: corrid -> {stable_id: нормализованный reference-центроид 256-d}
+        # PF-v2: значение — СПИСОК подтверждённых reference-embeddings (append-only)
         self.sequence_id_speaker_refs = {}
+        # PF-v2: corrid -> {(begin_ms, end_ms): stable_id} — зафиксированные
+        # per-embedding решения (позитивные; UNKNOWN не кэшируется)
+        self.sequence_id_emb_decisions = {}
 
         self.sequence_id_last_update = {}
         
@@ -202,6 +449,9 @@ class TritonPythonModel:
                 # PF-патч: вместе с состоянием удаляем и speaker references
                 if seq_id in self.sequence_id_speaker_refs:
                     del self.sequence_id_speaker_refs[seq_id]
+                # PF-v2: per-embedding решения
+                if seq_id in self.sequence_id_emb_decisions:
+                    del self.sequence_id_emb_decisions[seq_id]
 
                 del self.sequence_id_last_update[seq_id]
 
@@ -376,7 +626,9 @@ class TritonPythonModel:
                 #self.sequence_id_vad_audiogram[corrid] = {}
                 self.sequence_id_vad_mark_audiogram[corrid] = {}
                 # PF-патч: reference-центроиды стабильных speaker ID для sequence
+                # PF-v2: список reference-embeddings на спикера + кэш решений
                 self.sequence_id_speaker_refs[corrid] = {}
+                self.sequence_id_emb_decisions[corrid] = {}
                 if self.true_online:
                     self.sequence_id_pyannet_state[corrid] = utils.PyannetState()
                     self.sequence_id_wav[corrid] = torch.zeros((0,), dtype=torch.float16, device=self.device)
@@ -561,52 +813,83 @@ class TritonPythonModel:
                 
             inference_responses = await asyncio.gather(*inference_response_awaits)
 
-            i = 0
-            results = []
+            # Собираем raw-лейблы кластеризации ТЕКУЩЕГО прогона. В PF-v2 они
+            # используются только как группировщик UNKNOWN-embeddings в
+            # кандидатные «новые спикеры» — НЕ как ID сегментов.
+            raw_label_lists = []
             for inference_response in inference_responses:
                 if inference_response.has_error():
                     raise pb_utils.TritonModelException(
                         inference_response.error().message())
-                else:
-                    result = pb_utils.get_output_tensor_by_name(inference_response, 'LABELS').as_numpy()[0]
-                    if flag_bug == True:
-                        result = [0]
-                    utt_to_subseg_labels = utils.read_labels(out_time_info[i], result)
-                    i += 1
-                    rttm = utils.merge_segments(utt_to_subseg_labels)
-                    if len(rttm) > 0:
-                        results.append(rttm)
+                result = pb_utils.get_output_tensor_by_name(inference_response, 'LABELS').as_numpy()[0]
+                if flag_bug == True:
+                    result = [0]
+                raw_label_lists.append(result)
 
-            # PF-патч: стабильные speaker ID.
-            # Центроид каждого raw-кластера (по ВСЕМ эмбеддингам sequence) перематчивается
-            # на сохранённые reference-центроиды; совпавшие получают старый stable_id,
-            # новые speakers получают max(id)+1. References обновляются скользящим средним.
-            stable_map = {}
-            refs = self.sequence_id_speaker_refs.get(corrid, {})
-            raw_centroids = {}
-            if out_embds and i > 0:
+            # PF-v2: стабильные speaker ID per-embedding.
+            # Каждому подсегменту ID выдаётся из зафиксированного per-embedding
+            # решения (append-only реестр спикеров + кэш решений, см.
+            # reports/PF_SPEAKER_ID_STABILITY_ANALYSIS.md §6). Вызывается ДО
+            # read_labels: дальше лейблы подсегментов — стабильные ID (0 = UNKNOWN).
+            subseg_decisions = None
+            if raw_label_lists and out_embds:
                 emb_list = out_embds[0]
+                labels_all = np.asarray(raw_label_lists[0], dtype=np.int64)
                 try:
-                    labels_all = np.asarray(result, dtype=np.int64)
                     if len(labels_all) == len(emb_list):
-                        for lab in np.unique(labels_all):
-                            idx = np.where(labels_all == lab)[0]
-                            vec = np.mean(
-                                np.stack([np.asarray(emb_list[j], dtype=np.float64) for j in idx]),
-                                axis=0)
-                            raw_centroids[int(lab)] = pf_normalize(vec)
-                        stable_map, self.sequence_id_speaker_refs[corrid], pf_matches, pf_new_ids = \
-                            pf_stable_speaker_mapping(raw_centroids, refs)
+                        pf_v2_res = pf_v2_assign_embeddings(
+                            self, corrid, out_time_info[0], emb_list, labels_all)
+                        subseg_decisions = pf_v2_res["subseg_decisions"]
                         logging.info(
-                            f"PF:FINALIZE corrid={corrid} embeddings={len(emb_list)} "
-                            f"refs_before={sorted(refs.keys())} "
-                            f"refs_after={sorted(self.sequence_id_speaker_refs[corrid].keys())} "
-                            f"matches={[(r, s, round(c, 4)) for r, s, c in pf_matches]} "
-                            f"new_speakers={pf_new_ids}")
+                            f"PF:FINALIZE-V2 corrid={corrid} embeddings={len(emb_list)} "
+                            f"cached={pf_v2_res['n_cached']} "
+                            f"unknown={pf_v2_res['n_unknown']} "
+                            f"new_assigned={pf_v2_res['n_new_assigned']} "
+                            f"bridged={pf_v2_res['n_bridged']} "
+                            f"refs={pf_v2_res['refs']} "
+                            f"new_speakers={pf_v2_res['new_speakers']} "
+                            f"bridged_groups={pf_v2_res['bridged_groups']}")
+                        # PF-v2 debug: дамп embeddings/окон/решений для калибровки
+                        if self.pf_v2_debug:
+                            try:
+                                os.makedirs("/tmp/pf_v2_debug", exist_ok=True)
+                                dbg = {
+                                    "corrid": str(corrid),
+                                    "chunk_id": int(chunk_id),
+                                    "do_finalize": bool(do_finalize),
+                                    "n_emb": len(emb_list),
+                                    "time_info": [list(map(float, t)) for t in out_time_info[0]],
+                                    "labels_raw": [int(x) for x in labels_all],
+                                    "decisions": [int(x) for x in subseg_decisions],
+                                    "refs": {int(k): len(v)
+                                             for k, v in self.sequence_id_speaker_refs.get(corrid, {}).items()},
+                                    "embeddings": [
+                                        [round(float(x), 6)
+                                         for x in np.asarray(e, dtype=np.float64)]
+                                        for e in emb_list],
+                                }
+                                with open(
+                                        f"/tmp/pf_v2_debug/{corrid}_{chunk_id}.json", "w") as _f:
+                                    json.dump(dbg, _f)
+                            except Exception as _de:
+                                logging.warning(f"PF:DEBUG dump failed: {_de}")
                 except Exception as e:
                     logging.warning(
-                        f"PF:FINALIZE corrid={corrid} stable mapping failed: {e}. Falling back to raw labels")
-                    stable_map = {}
+                        f"PF:FINALIZE-V2 corrid={corrid} failed: {e}. Falling back to raw labels")
+                    subseg_decisions = None
+
+            # Склеенные сегменты строим из стабильных лейблов подсегментов
+            # (или из raw-лейблов, если PF-v2-маппинг не удался)
+            results = []
+            for i, raw_labels in enumerate(raw_label_lists):
+                if (subseg_decisions is not None and i == 0 and
+                        len(subseg_decisions) == len(out_time_info[i])):
+                    utt_to_subseg_labels = utils.read_labels(out_time_info[i], subseg_decisions)
+                else:
+                    utt_to_subseg_labels = utils.read_labels(out_time_info[i], raw_labels)
+                rttm = utils.merge_segments(utt_to_subseg_labels)
+                if len(rttm) > 0:
+                    results.append(rttm)
 
             # Return the batched resoponse
             st = 0
@@ -636,16 +919,22 @@ class TritonPythonModel:
                                     adjusted_interval = utils.check_and_adjust_interval(audiogram_vad_marks, raw_interval)
                                     splitted_adjusted_intervals = utils.split_intervals(adjusted_interval, max_interval=ASR_MAX)
                                     for start, end in splitted_adjusted_intervals:
-                                        # PF-патч: стабильный speaker ID вместо пересчёта raw-метки
+                                        # PF-v2: segment[2] уже стабильный ID (0 = UNKNOWN);
+                                        # raw+1 — только фолбэк при сбое PF-v2-маппинга
+                                        spk_id = (int(segment[2]) if subseg_decisions is not None
+                                                  else int(segment[2]) + 1)
                                         results_chechked_splitted.append(
-                                            [start, end, stable_map.get(int(segment[2]), int(segment[2]) + 1)])
+                                            [start, end, spk_id])
                                 else:
                                     start_ms = int(segment[0] * 1000)
                                     end_ms = int(segment[1] * 1000)
                                     for start, end in utils.split_intervals((start_ms, end_ms), max_interval=ASR_MAX):
-                                        # PF-патч: стабильный speaker ID вместо пересчёта raw-метки
+                                        # PF-v2: segment[2] уже стабильный ID (0 = UNKNOWN);
+                                        # raw+1 — только фолбэк при сбое PF-v2-маппинга
+                                        spk_id = (int(segment[2]) if subseg_decisions is not None
+                                                  else int(segment[2]) + 1)
                                         results_chechked_splitted.append(
-                                            [start, end, stable_map.get(int(segment[2]), int(segment[2]) + 1)])
+                                            [start, end, spk_id])
                                 
                     final_merged_results = utils.merge_speaker_segments(results_chechked_splitted)
                     final_merged_results = utils.split_intervals_with_speaker(final_merged_results, max_interval=ASR_MAX)
@@ -690,14 +979,19 @@ class TritonPythonModel:
                     del self.sequence_id_wav[corrid]
                 if corrid in self.sequence_id_speaker_refs:
                     del self.sequence_id_speaker_refs[corrid]
+                n_decisions = len(self.sequence_id_emb_decisions.get(corrid, {}))
+                if corrid in self.sequence_id_emb_decisions:
+                    del self.sequence_id_emb_decisions[corrid]
                 logging.info(
                     f"PF:FULL corrid={corrid} state RELEASED "
+                    f"n_decisions={n_decisions} "
                     f"n_segments_returned={len(final_merged_results)}")
             else:
                 logging.info(
                     f"PF:PARTIAL corrid={corrid} state PRESERVED "
                     f"chunks={len(self.sequence_id_vad[corrid])} "
                     f"speaker_refs={sorted(self.sequence_id_speaker_refs.get(corrid, {}).keys())} "
+                    f"n_decisions={len(self.sequence_id_emb_decisions.get(corrid, {}))} "
                     f"n_segments_returned={len(final_merged_results)}")
 
             response_sender.send(inference_response,flags=pb_utils.TRITONSERVER_RESPONSE_COMPLETE_FINAL)

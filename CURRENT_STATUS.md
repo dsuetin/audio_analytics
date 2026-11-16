@@ -2,7 +2,592 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
-> Последнее обновление: 2026-11-12 (PF-модель сохранена в репозитории + страница тестирования `/diarization-test` в stats_service; 30/30 проверок).
+> Последнее обновление: 2026-11-16 (страница `:8010/diarization-test`:
+> **фикс ложной ошибки после загрузки + «прыгающего» транскрипта**.
+> Причина №1: сессии жили только в памяти — рестарт сервиса терял их,
+> `offline/run` со старым sid → 404 → красная ошибка при успешной загрузке;
+> обрыв сети на синхронном 1–3-мин `offline/run` → fetch-ошибка при
+> завершённом на сервере прогоне. Фикс: rehydration сессии с диска
+> (`{sid}_meta.json` при upload + `_get_or_rehydrate` в 5 offline-эндпоинтах),
+> типизированные frontend-ошибки (HTTP status / network-обрыв), `offRecover`
+> (status-first polling → disk-fallback `offline/result`), `offFinishAsr`
+> с disk-fallback, `fetchDay()` сразу после успешного run — файл в списке
+> дня без перезагрузки. Online-стриминг намеренно без rehydration.
+> Причина №2: `syncPlayer` (60 fps) выставлял `scrollTop` безусловно,
+> без детекции ручной прокрутки + пер-кадр DOM-записи по всем строкам.
+> Фикс: подсветка — по реальным ASR-границам слов, DOM-записи только при
+> смене активной строки/слова; автоскролл — отдельный флаг `autoFollow`
+> (wheel/touch/клавиши/ручной scroll выключают; программный скролл — окно
+> 250 мс; кнопка «К текущему слову» возвращает следование).
+> Тесты: E2E 17/17 PASS; rehydration-сценарий (upload → restart →
+> `offline/run` со старым sid = 200/18 сегм., до фикса 404); scroll
+> state-machine 9/9 PASS на дословно вынятом коде.
+> Отчёт: `reports/OFFLINE_STAND_UPLOAD_SCROLL_FIX_REPORT.md`;
+> бэкап: `backups/diarization_test.py.pre_upload_scroll_20261116_152146.bak`.
+> Ранее в тот же день: страница `:8010/diarization-test` —
+> **Offline Stand переделан «под Online Stand»** — оффлайн-результат
+> (один WAV → один синхронный infer `diarization_offline_memory` → ASR)
+> рендерится ТЕМИ ЖЕ компонентами, что Online Stand: таймлайн спикеров,
+> word-level транскрипт (start/end + speaker per word), карточка «Спикеры»
+> (время/реплики/кликабельные интервалы), полный экспорт-набор
+> (unified JSON/TXT + result JSON + debug JSON — read-only disk-эндпоинты,
+> работают после перезагрузки страницы), новая карточка «Информация о
+> прогоне»; оффлайн-специфика (глобальные ID файла, локальные кластеры,
+> день + Speaker Memory) — дополнения после общего набора. Online-вкладка
+> без изменений (подтверждено diff по бэкапу). E2E 17/17 PASS на реальном
+> аудио: 259с/3 спикера; 1031с production-файл (389 сегм. / 1179 слов —
+> идентично прошлому прогону того же файла); continue 64с (память ключа
+> сохраняется: bridged-кластер, глобальные ID ⊆ памяти); идемпотентный
+> повтор (0.03с, без мутаций памяти); online PF regression (chunks→FULL→
+> 4 экспорта, asr done). Отчёт: `reports/OFFLINE_DIARIZATION_PARITY_REPORT.md`,
+> сценарий: `scripts/parity_e2e_scenario.py`. Ранее в тот же день:
+> новая страница `:8010/vad` — **Анализ VAD**:
+> 24h-таймлайн VAD-сегментов из S3 (точные длительности из размеров чанков),
+> список гэпов 500ms/1s/2s/5s, inset слов, click-to-play; 4 дня проверки PASS,
+> cross-check S3/WAV/PG точный. Работает в production :8000 (перезапущен
+> 2026-11-16 по согласованию); заодно исправлен pre-existing NameError в
+> guarded-fallback api.py (500 → корректный 503). В тот же день:
+> страница `:8010/diarization-test`
+> переведена на **offline-first**: UI `diarization_offline_memory +
+> SQLite Speaker Memory + ASR` — lifecycle new_day/continue/finish_day,
+> бейдж дня, пер-файл и пер-день таблицы спикеров (глобальные ID),
+> таймлайн/транскрипт word-level, восстановление после перезагрузки;
+> 3 read-only эндпоинта `/api/offline/day|result|audio`; E2E 22/22 PASS
+> на изолированном ключе `2026-11-16_ui_test_store_B`; online PF
+> без изменений (регрессия PASS); исправлены 5 дефектов, в т.ч. молчаливый
+> сбой re-persist после ASR. Отчёт:
+> `reports/OFFLINE_DIARIZATION_MEMORY_UI_TEST_REPORT.md`. Ранее в тот же день:
+> Stage 13 завершён — WAL-aware backup/restore регистра памяти; 13.5 = 30/30,
+> 13.6 = 9/9, 13.7 = 18/18; production-бэкап в
+> `/var/lib/diarization-memory/backups/stage13/20261116T084053Z/`;
+> модельные файлы не тронуты). 2026-11-15: задача
+> «долговременная память спикеров» — Этапы 8–12 завершены. Stage 9: mount
+> применён по согласованию (recreate Triton 16:31Z, 4 строки compose,
+> автозагрузка модели). Stage 10 (recovery): ВСЕ ПРОВЕРКИ PASS — память
+> пережила пересоздание контейнера и перезапуск API; f4/f5 после перезапуска:
+> 0 новых глобальных ID, голоса узнаются; ASR 888 слов, 99.2% атрибуции.
+> Stage 11 (concurrency): ВСЕ НАГРУЗКИ PASS — разные магазины параллельно
+> (wall 60.81s ≈ max, ratio 0.509; count: 2 = 2 процесса), один ключ —
+> пер-key КРОСС-процессный flock (lock_wait 29s), 5 WAV одного ключа без
+> дублей/потерь ID, идемпотентность, write-error → чистый ROLLBACK.
+> Stage 12 (lifecycle): 14/14 PASS — new_day без молчаливого wipe
+> (confirm_reset), continue с явными ошибками, finish_day идемпотентный +
+> иммутабельный finished-реестр (таблица day_state), business_date = Moscow
+> UTC+3 (не UTC; баг JS-дефолта исправлен), пересечение полуночи — ошибка.
+> Следующий: Stage 14 (re-validation matching). Детали Stage 13 — секция ниже.
+> Ранее: 2026-11-13
+> (`diarization_offline_memory`: standalone-модель + offline-режим на стенде `:8010`,
+> валидация на 6 WAV: 7 глобальных спикеров стабильны, smoke 5/5). 2026-11-13
+> (страница `:8010/diarization-test`: фикс «мёртвой»
+> кнопки «Начать обработку» + автозагрузка WAV сразу при выборе, прогресс-бар,
+> статус «Загружен»; Firefox 160: 54/54 PASS; сервер 554/554 = 200). 2026-11-13
+> (JS-fix страницы: SyntaxError в тернарнике; URL без `/session/`; guard кнопки до
+> загрузки; 30/30). 2026-11-12 18:40 MSK (PF-rollout: `diarization_online_pf`
+> персистентно смонтирована в Triton + автозагрузка; страница `:8010` 30/30; logging).
+
+## Итог сессии 2026-11-16 (Анализ VAD: страница `/vad` в stats service)
+
+**Задача:** визуальный анализ VAD-сегментации по магазину/дате: таймлайн 24 ч со всеми VAD-речевыми сегментами (S3-аудиосессии) в реальных позициях/длительностях (ms), анализ гэпов (500ms/1s/2s/5s), статистика сегментов, тултипы, click-to-play — чтобы на глаз находить подозрительные разрывы VAD. Ограничения: не менять алгоритм/пороги VAD, не менять остальной stats service, без новых таблиц; только выбранный магазин+дата; тысячи сегментов должны работать; Europe/Moscow без UTC-сдвигов.
+
+**Файлы:** новый `stats_service/vad_timeline.py` (самодостаточен: `APIRouter` `/api/vad/*` + `render_page()` + `VAD_PAGE_HTML`); `stats_service/api.py` — guarded include по образцу `/diarization-test` (~18 строк). Больше ничего не изменено.
+
+**Источники данных (без скачивания/декодирования аудио):**
+- S3: ОДИН `list_objects_v2` на день (prefix `audio/YYYYMMDD`, все магазины), чанки группируются по session_id; длительность = Σ(Size−44)/2/16000 — точна до ms (PCM16 mono 16 kHz, WAV-заголовок 44 байта). In-memory кэш: TTL 600 c, ≤8 дат.
+- Интервал бара = `[B, B+duration_ms]`, B = `YYYYmmdd-HHMMSS` из session_id (уже московское настенное время, секундная точность). Первый чанок может содержать до ~3 c pre-roll, записанного до B (обозначено на странице, не корректируется).
+- Слова: PG `transcripts.words` (jsonb, строка на сессию) — один запрос на день по PK-диапазону; min/max `absolute_*_ms` (epoch ms = B + relative, `asr_worker/repo.py:105-108`) → тёмный inset в баре; на плотном дне слова есть у ~73% сессий.
+- Список дат: `SELECT DISTINCT left(session_id,8)` из PG (75 дат), кэш 5 мин — без S3-листинга для селектора.
+
+**API:** `GET /api/vad/timeline?date=&store=` (сессии, гэпы, статистика; store — полное или обрезанное до 31 симв. через `stores.py`), `GET /api/vad/dates`. Страница: `GET /vad`.
+
+**Страница (vanilla canvas):** ось 00:00–24:00, отдельная дорожка на продавца (мульти-микрофоны чередуются, без слияния), wheel-zoom к курсору / drag-pan / dblclick-reset; hover-тултип (старт/конец/длительность, session ID, фрагменты); плитки статистики (число сегментов, суммарная речь, max/min/avg, число гэпов, суммарная длительность гэпов, % речи от 24 ч — из реальных меток); список гэпов с фильтром порога (0/500/1000/2000/5000 ms) и сортировкой (время/длительность); клик по строке гэпа → зум к гэпу; клик по бару → воспроизведение через существующий `GET /audio/download?store=&start_time=&end_time=&session_ids=` (session_ids имеет приоритет).
+
+**Валидация (всё PASS):**
+- Разреженный 20261116 `г_Армавир_ул_Советской_Армии_177`: 19 сессий, 18 гэпов, cold 15.1 c.
+- Плотный 20261114 `п_Иноземцево_ул_Гагарина_2Е_(УТЭП)`: 3091 сессия, 2463 гэпа, 607 перекрытий (мульти-продавец — отдельные дорожки), речь 21.497% от 24 ч; первый вызов 21.4 c, из кэша **0.16 c**; payload 1.7 МБ.
+- Длинные гэпы 20261105 `г_Ессентуки_ул_Первомайская_85`: 312 сессии 16:25–19:10, все 310 гэпов ≥ 5 c.
+- Cross-check: 3 случайные сессии — payload точен против S3-метаданных (старт/длительность/чанки); WAV-декод сессии 3.600 c точен до ms; click-to-play-загрузка точна (3.600 c); 3/3 ranges слов точны против PG.
+- Края: дата аутейджа 2026-10-31 → 0 сессий/200; некорректная дата → 400; регрессия `/`, `/audio`, `/api/stores`, `/api/reports/dates`, `/mic-monitoring`, `/diarization-test`, `/api/audio/boundaries` — все 200.
+
+**Найдено:** (1) retention S3: реальных удалений НЕ было — `retention_monitor.py` печатает "Objects deleted" даже в dry-run-режиме (строки 316-318), а scheduled-запуски после 2026-10-26 фактические проверки не проводили; в S3 полная история 2026-08-19 → 2026-11-16. (2) Пропуск 2026-10-31 → 2026-11-04 — реальный аутейдж (подтверждён и в PG).
+
+**Ограничения:** холодный S3-листинг занятых дней ~15–25 c (повторные загрузки дня — из кэша); слова есть у ~73% сессий (остальные — реальные VAD-сегменты без слов, inset просто отсутствует); B — секундная точность + до ~3 c pre-roll в первом чанке.
+
+**Деплой:** протестировано и запущено на `daily-stats-api-test` (:8010). Production `daily-stats-api` (:8000) перезапущен 2026-11-16 по согласованию: `/vad`, `/api/vad/timeline`, `/api/vad/dates` → 200 (payload идентичен :8010: 19 сессий/18 гэпов на 2026-11-16 Армавир 177), регрессия `/`, `/api/stores`, `/api/reports/dates`, `/mic-monitoring`, `/audio` → 200. Побочная находка: исправлен pre-existing `NameError` в guarded-fallback `api.py` (Python удаляет имя переменной `except ... as` сразу после блока) — при недостающих зависимостях теперь корректный 503 с сообщением вместо 500: `/diarization-test` на :8000 → 503 «No module named 'google'» (как задумано для этой сборки), :8010 → 200 без изменений.
+
+## Итог сессии 2026-11-16 (страница `:8010/diarization-test`: offline-first UI для Speaker Memory)
+
+**Задача:** пользовательский UI для офлайн-тестирования
+`diarization_offline_memory + SQLite Speaker Memory + ASR` на существующей
+странице `/diarization-test` (:8010). Офлайн-режим со Speaker Memory —
+основной и видимый сразу; онлайн `diarization_online_pf` — без изменений.
+Ограничения: только `stats_service/diarization_test.py`; модель/конфиг/деплой
+Triton, production, Kafka/PG/S3, схема SQLite — не трогать; без commit.
+
+**Результат:** E2E **22/22 PASS** (31 с) на изолированном ключе
+`2026-11-16_ui_test_store_B` — сценарий `scripts/ui_e2e_scenario.py`,
+лог `reports/ui_e2e_log.jsonl`, итог `reports/ui_e2e_results.json`.
+Полный отчёт: `reports/OFFLINE_DIARIZATION_MEMORY_UI_TEST_REPORT.md`.
+
+**Изменён один файл: `stats_service/diarization_test.py`** (бэкенд +
+`PAGE_HTML`):
+- 3 read-only эндпоинта: `GET /api/offline/day?store_id&date` (состояние
+  дня: `day_state` + файлы с диска + общая Speaker Memory),
+  `GET /api/offline/result?session_id&file_id` (персист-результат для
+  восстановления после перезагрузки), `GET /api/offline/audio?session_id`
+  (оригинальный WAV с диска). Matching/память не пересчитываются —
+  читаются сохранённые результаты.
+- `_offline_speaker_summary()` (глобальные ID: время речи, реплики, слова);
+  `_persist_offline()` хранит `speakers` + `asr_words_total/attributed`;
+  re-persist после завершения ASR-ветки; `/api/upload` теперь отдаёт
+  `filename`.
+- Frontend: offline-first (заголовок, режим `localStorage`, карточки
+  офлайна видны сразу); lifecycle-кнопки New day / Continue / Finish day +
+  бейдж OPEN/FINISHED/не начат + confirm_reset и предупреждение о
+  destructive reset (Stage 12); таблица «Спикеры в этом файле» (глобальные
+  ID, время, реплики, слова, новый/узнан/UNKNOWN); карточка «День» — список
+  файлов (переключение «Открыть») + Speaker Memory дня; таймлайн (стабильный
+  цвет на ID, клик→seek, подсветка активного); транскрипт word-level
+  (подсветка текущего слова, UNKNOWN=0, явные состояния ASR).
+
+**Найдено и исправлено в процессе теста (5 дефектов):** (1) re-persist после
+ASR падал молча (`AsrWord`-объекты вместо dict в сводке) → персист без слов;
+(2) `day_state` — модель отдаёт `'open'/'finished'` + ISO-даты, JS ждал
+`'OPEN'/'FINISHED'` + epoch → бейдж и guard были слепы; (3) пустые
+карточки результатов при загрузке (`S.offHasResults`); (4) скрытая
+конфиг-карточка после неудачного upload; (5) `filename` в ответе upload.
+
+**Ключевое по памяти:** f2 (второй WAV дня) — единственный кластер узнан как
+глобальный SPEAKER 2 из f1 (`matched`, best 0.5827 / second 0.4566), новых
+ID нет; после `finish_day` → FINISHED (continue 409), `new_day` без confirm →
+409, с confirm → reset (ID заново с 1). Персист-файлы UI на диске reset НЕ
+стирает (архив; реестр модели стирает).
+
+**Осталось после теста:** артефакты первого (отладочного) прогона на ключе
+`…_store_A` в `tests/reports/diarization_test/` + ключ `A` в SQLite
+(день из f3, OPEN) — изолированные тестовые данные, на рабочие ключи не
+влияют. Скрипт `scripts/ui_e2e_scenario.py` переиспользуем
+(`STORE`/`DATE` в шапке).
+
+**Следующий:** Stage 14 (re-validation matching) — как и до этой сессии.
+
+## Сессия 2026-11-15 (diarization_offline_memory: долговременная память спикеров — Этапы 8–15)
+
+**Задача (указание 2026-11-15):** последовательно укрепить хранение/надёжность
+`diarization_offline_memory`: аудит → перенос SQLite на постоянное хранилище
+(`/mnt/data/diarization-memory` → `/var/lib/diarization-memory`) → проверка
+восстановления после перезапусков → безопасная параллельная обработка WAV →
+жизненный цикл new_day/continue/finish_day → backup/restore → повторная
+валидация matching → финальный аудит. Главное: дневная память переживает
+обслуживание инфраструктуры; global Speaker ID не сбрасываются.
+Ограничения: только экспериментальный контур; production-модели/8000/PG/Kafka/S3
+не трогать; Triton НЕ перезапускать/пересоздавать без отдельного согласования;
+коммитов нет; рестарт допускается только `daily-stats-api-test`.
+
+### Этап 8 (аудит) — ✅ завершён 2026-11-15
+
+Отчёт: `reports/OFFLINE_DIARIZATION_MEMORY_STAGE8_AUDIT.md`.
+- Резервная копия БД **SQLite backup API** (WAL 4.9 МБ — обычный `cp` не
+  применим): `backups/diarization_memory_20261115_stage8/diar_memory.db`,
+  sha256 `f968e317…a45dc64`, `integrity_check=ok`; 5 ключей / 35 спикеров /
+  5638 refs / 12 файлов.
+- Ключевые факты: БД создаётся в `MemoryStore.__init__` (каждый load модели);
+  путь — параметр config.pbtxt `memory_dir=/tmp/diar_memory` (без env);
+  одна sqlite3-связь; коммит файла = одна транзакция (WAL); весь request под
+  глобальным `threading.Lock` → разные магазины сейчас НЕ параллельны;
+  идемпотентность по `(key, file_id, sha256)` (PK `processed_files`).
+- **Найдено:** (1) БД и модель — в writable layer контейнера → пересоздание
+  контейнера потеряет и память, и модель (критичный R1); (2) BUG-1/BUG-2:
+  двойной `fetchall` в `load_speakers` → `ref_begin_ms` всегда пуст →
+  `pack_vec(None)` пишет NaN-centroid (4 B) — 7 строк; matching не затронут
+  (использует только refs); (3) `memory_reset=1` (new_day) молча стирает
+  существующий день; (4) модель не в автозагрузке Triton.
+- **Важное событие:** контейнер Triton **рестартован 2026-11-15T13:02:12Z**
+  (RestartCount=8); БД пережила, но модель не загружена (не в списке
+  `--load-model`) → offline-режим стенда 8010 сейчас не работает до gRPC load.
+
+### Этап 9 (персистентное хранилище) — ✅ завершён 2026-11-15 (mount применён по согласованию)
+
+Отчёт: `reports/OFFLINE_DIARIZATION_MEMORY_STAGE9_PERSISTENT_STORAGE.md`.
+- **Код (9a)**: путь БД — env `DIARIZATION_MEMORY_DB` > параметр config
+  (fallback container-локальный; silent-fallback в /tmp убран). Политика
+  старта: явный путь + нет БД → отказ запуска (запрет silent-new-DB);
+  legacy-реестр с данными + нет БД по целевому пути → отказ;
+  `integrity_check` + write-проба при старте; `busy_timeout=30s`.
+  Фикс BUG-1/2: двойной `fetchall` устранён, `pack_vec` с guard
+  (NaN-4B больше не пишется), повреждённый centroid при чтении → None+warning.
+  md5: model_impl `5eadf6e3…`, memory_store `92c18744…` (CHECKSUMS.md,
+  prepare_model_dir.sh). Деплой variant A (unload→cp→load, READY ~8 s);
+  лог: `opened /tmp/diar_memory/diar_memory.db (new=False) keys=6 speakers=42 refs=6999 files=14`.
+- **Функционально 9a** (изолированный ключ `2026-11-15_stage9_probe_store`):
+  f2 → 7 gids; f3 continue → 0 новых (7/7 matched, cos 0.595–0.924);
+  повтор f2 → idempotent 0.05 s; 0 повреждённых centroid'ов в probe-ключе;
+  `refs_count` = полный набор (FIFO cap 512 работает).
+- **Миграция (9b)**: бэкап backup API (6/42/6999/14, integrity ok) → репар
+  7 NaN-centroid в копии (L2-среднее по всем refs, детерминированно) →
+  `wal_checkpoint(TRUNCATE)` → установка на хост
+  `/mnt/data/diarization-memory/diar_memory.db` (root:root 644,
+  sha256 `b6c4d95d…325184`). Проверка: integrity ok; vs Stage-8 backup —
+  0 missing/mismatch (только новый probe-ключ); полный digest (включая BLOB)
+  == Stage-9b backup; drift live-vs-persistent: 7055 строк, разница — ровно
+  7 репаренных centroid'ов. Исходная live-БД не тронута.
+- **9c (ПРИМЕНЕНО 2026-11-15 16:31 UTC, согласовано)**: бэкап compose
+  `reports_root_backup/docker-compose.yml.backup_20261115_stage9`
+  (sha256 `fb24d0d6…ade5df`) + патч
+  `reports_root_backup/docker-compose.yml.stage9_persistent_memory.patch`
+  (4 строки, сервис `vad`: `:ro`-mount модели [паттерн online_pf],
+  RW-mount `/mnt/data/diarization-memory:/var/lib/diarization-memory`,
+  env `DIARIZATION_MEMORY_DB`, `--load-model diarization_offline_memory`).
+  `docker compose up -d vad` → recreate (downtime ≈ 90 с) → **все 13 моделей
+  READY**; лог: `opened /var/lib/diarization-memory/diar_memory.db
+  (new=False) keys=6 speakers=42 refs=6999 files=14`; автозагрузка сработала;
+  idempotent-повтор f2_probe с персистентной БД → True 0.08 s. Регрессий нет.
+- production-модели, PG/Kafka/S3, git не тронуты (коммитов нет).
+
+### Stage 10 (восстановление после перезапуска) — ✅ завершён 2026-11-15
+
+Отчёт: `reports/OFFLINE_DIARIZATION_MEMORY_STAGE10_RECOVERY.md`. ВСЕ PASS.
+- Перезапуск `daily-stats-api-test` (разрешён): API healthy, offline-endpoints
+  работают, кэш stand'а очищен (ожидаемо).
+- **Пересоздание контейнера реально выполнено** (согласованный recreate
+  Stage 9) — суперсценарий к `docker restart`: writable layer уничтожен;
+  модель восстановлена из `:ro`-mount + автозагрузки, память — из RW-mount.
+- Reconnect модели (авто + ручной unload/load): счётчики реестра идентичны
+  (6/42/6999/14) — потерь нет.
+- Новые WAV после перезапуска: f4 (gRPC) → 177 segs, **0 новых gids**
+  (3/3 matched, cos 0.708–0.961); f5 (HTTP 8010, ASR) → 249 segs, **0 новых**
+  (3/3 matched); ASR 888 слов, 881/888 (99.2%) в spk {4,5,6} ⊆ {1..7},
+  7 слов UNKNOWN(0) — штатное поведение атрибуции.
+- Embeddings на постоянном диске: снапшот backup API — probe-ключ 4 файла /
+  7 спикеров / **1942 refs**, `integrity_check=ok`.
+
+### Stage 11 (параллельная обработка WAV) — ✅ завершён 2026-11-15
+
+Отчёт: `reports/OFFLINE_DIARIZATION_MEMORY_STAGE11_CONCURRENCY.md`. ВСЕ НАГРУЗКИ PASS.
+- **Ключевые факты о backend** (проверено, см. отчёт): python-бэкенд
+  полностью сериализует запросы внутри инстанса (ground truth по tid);
+  `instance_group count: 2` = 2 РАЗНЫХ ПРОЦЕССА (pid в логах) → asyncio.Lock
+  между ними не работает. Батчинг: поле `max_delay` в этом билде отсутствует
+  (load падает), валидное `max_queue_delay_microseconds` принимается, но
+  батчинг не используется по дизайну (один event loop не распараллелит
+  синхронную CPU-работу).
+- **Итоговый дизайн:** `config.pbtxt count: 1→2` (параллельность разных
+  магазинов/дней); per-key КРОСС-процессный `flock` (fcntl) на
+  `<db_dir>/locks/lock_<sha256(key)[:24]>.lock` — сериализация «reset →
+  идемпотентность → VAD/embed/cluster → matching/next_id → коммит» внутри
+  ключа, crash-safe (ОС освобождает лок при смерти процесса); `meta.lock_wait_s`.
+- **Нагрузки (live-БД):** 2 WAV одного ключа: сериализация (lock_wait 29.08s),
+  0 dup gids; 2 РАЗНЫХ магазина одновременно: wall 60.81s ≈ max, ratio 0.509,
+  lock_wait=0/0, реестры раздельны; 5 WAV одного ключа: 5/5, gids 1–10,
+  0 dup, refs ≤ cap; повтор файла: idempotent=true, реестр без изменений;
+  write-error (host, копии): сбой посреди коммита → ROLLBACK, (0,0,0) partial
+  нет, phantom-ID нет, соединение живо; chmod 444 → чистый отказ (write-проба),
+  файл не изменён. Deadlocks: нет. Числа и хронология — в отчёте.
+- **Аномалия `new_gids` (gid «дважды» в f3)** — разобрана, НЕ баг: список
+  mapping по локальным кластерам, merge-пасс (cos ≥ 0.65) сливает два
+  локальных кластера в один новый gid; БД-уникальность — `PRIMARY KEY`.
+- **Checksums** (блок Stage 11 в `models/diarization_offline_memory/CHECKSUMS.md`):
+  config.pbtxt `c888c2fd02a8e4699e7865abd18145ef`, model_impl.py
+  `345e8ab34c479651f2657ccc6e337af5`, memory_store.py
+  `79ea660db235305573d6e132515e21dc`; гейт `prepare_model_dir.sh` обновлён.
+  Деплой: bind mount + unload/load (17:47Z), smoke ok.
+- Live-БД после всех тестов: integrity ok, 111 spk / 17841 refs / 32 files /
+  15 keys, 0 dup gids; ключи `s11_*` — тестовые, реальные ключи не тронуты.
+- Остаточные риски (R1–R7): ресурсы count:2, per-key throughput (по дизайну),
+  lock-файлы не чистятся, flock/NFS, батчинг не прогонялся (не используется),
+  тестовые ключи в live-БД, вариативность локального кластеризования — см. отчёт.
+
+### Stage 12 (lifecycle дня) — ✅ завершён 2026-11-15
+
+Отчёт: `reports/OFFLINE_DIARIZATION_MEMORY_STAGE12_LIFECYCLE.md`.
+**14/14 PASS** (после одного найденного в прогоне и задокументированного
+фикса: continue-проверка не исключала `new_day` → fresh new_day падал с
+«день не существует»).
+- **Baseline (до фикса):** `new_day` молча стирал день (f2 → files=[f3],
+  gids с 1, без ошибки); `continue` имплицитно создавал день; флага
+  «завершён» в БД не было (таблицы `day_state` не существовало).
+- **Дизайн:** таблица `day_state(key, state open|finished, opened_at,
+  finished_at)` (аддитивная миграция); `new_day` стирает непустой день ТОЛЬКО
+  с `confirm_reset=1` (иначе явная ошибка «НЕ ПУСТ, backup, confirm_reset=1»);
+  `continue` — ошибка «не существует» / «ЗАВЕРШЁН (иммутабилен)»;
+  `finish_day` идемпотентен (повтор того же файла — кэш + `day_close`),
+  finished-день новые файлы не принимает; «день из одного файла» — open+finish
+  в той же sqlite-транзакции, что коммит файла; legacy-ключи (без строки дня)
+  = открытый день + авто-исцеление при коммите.
+- **Валидация:** `business_date` реальная YYYY-MM-DD; `file_start_ms >= 0`;
+  пересечение полуночи (`start+duration > 86400000 мс`) — явная ошибка
+  «разделите запись» (граница ровно 86400000 ok).
+- **Moscow UTC+3 (не UTC):** стенд — пустая дата = сегодня MSK
+  (фиксированный +3h, без DST; `business_date_defaulted` в ответе); JS-дефолт
+  поля даты исправлен (было UTC — баг); lifecycle-ошибки модели → HTTP 409.
+- **Checksums** (блок Stage 12 в `models/diarization_offline_memory/CHECKSUMS.md`):
+  config.pbtxt `521b750eb3d3b56ede3cf3262b981a2c`, model_impl.py
+  `1f596caeaf22ccdc2ac7df3e1d18a2ab`, memory_store.py
+  `bf835cb788dbdee33530f7fd6ce3b8d8`; гейт `prepare_model_dir.sh` обновлён.
+  Деплой: bind mount + unload/load (финал 18:20:47Z), smoke ok; стенд
+  `daily-stats-api-test` перезапущен (http 307).
+- Live-БД после тестов: integrity ok, 165 spk / 25025 refs / 42 files /
+  6 day_state, 0 dup gids, 0 refs > cap; реальный ключ `2026-11-11_г_…` не тронут.
+- Остаточные риски (R1–R6): reset коммитится до обработки (backup до
+  confirm), тестовые ключи в live-БД, lock-файлы, MSK-vs-UTC граница
+  (21:00–24:00 UTC) не прогонялась, strptime-мягкость на модели, семантика
+  повторного finish — см. отчёт. **R7 (`day_state` вне backup) — закрыта
+  Stage 13.**
+
+### Stage 13 (backup/restore, WAL-aware) — ✅ завершён 2026-11-16
+
+Отчёт: `reports/OFFLINE_DIARIZATION_MEMORY_STAGE13_BACKUP_RESTORE.md`.
+**PASS**: 13.5 функциональные на restored-БД = **30/30**, 13.6 WAL-activity =
+**9/9**, 13.7 fault-tolerance = **18/18** (один найденный в прогоне и
+исправленный дефект инструмента — sidecar'ы в каталоге бэкапа, §7 отчёта).
+- **WAL-ловушка доказана построчно:** наивная `cp` main-файла даёт те же
+  row counts (165/25025/42/6), но 5 stale `speakers` (gid 1,2,3,5,7 ключа
+  `s12v_api`), 753 stale `speaker_refs`, 1 stale `processed_files`/`day_state`
+  — backup обязан идти через **SQLite Backup API** (source read-only,
+  без блокировок записи).
+- **Инструмент:** новый stdlib-only `scripts/diar_memory_backup.py`
+  (python 3.10+; `backup`/`verify`/`compare`/`restore`). Backup API +
+  нормализация (`wal_checkpoint(TRUNCATE)` — бэкап = самодостаточный ОДИН
+  файл, SHA256 после), `manifest.json` (UTC + MSK, schema fingerprint ==
+  SCHEMA модели `7836a4ca2bf13937…`, per-table digests, BLOB-статы,
+  gid-пер-ключ, day_state) + `backup_report.json`; guards: out-root обязан
+  существовать, free >= 2×size, SHA256 до restore, dest не существует /
+  != live / не внутри backup-dir, очистка частичного каталога.
+- **Бэкапы (все сохранены):** официальный host
+  `/tmp/opencode/diar_memory_backups/stage13/20261116T082946Z/`
+  (SHA256 `ddb7b1d8fd66…`); **production** — прогон в контейнере (root,
+  `docker exec`, без перезапуска Triton):
+  `/var/lib/diarization-memory/backups/stage13/20261116T084053Z/`
+  (SHA256 `c477ac2ee425…`; verify против live в контейнере — OK);
+  `20261116T080939Z` — доказательство sidecar-проблемы (до фикса).
+  Restore — в отдельную БД
+  `/tmp/opencode/diar_memory_stage13_restore_test_final/diar_memory_restored.db`
+  (полное равенство; live не трогается).
+- **Равенство:** live vs бэкап — 0 различий по всем 4 таблицам, BLOB
+  byte-identical (165 centroid + 25025 emb), gid по 23 ключам совпадают,
+  day_state open=4/finished=2. Нюанс: два бэкапа одного логического состояния
+  могут иметь РАЗНЫЙ SHA файла (физическая раскладка Backup API) —
+  целостность подтверждать `verify`/`compare`, не SHA между бэкапами.
+- **Функциональность restored-БД (реальный код `MemoryStore`+`matching`,
+  host, без Triton):** те же глобальные спикеры (реальный ключ 7 gid 1–7,
+  centroid'ы побайтово == бэкапу); 7/7 файлов узнаются как обработанные
+  (идемпотентность, sha256 у всех 42 строк); продолжение накопления —
+  existing→matched gid 1/2, new voice→gid 3, дублей 0; re-commit — 0
+  изменений; guard'ы D/E (`new_day`/`continue`/`finish_day`) работают на
+  restored-состоянии идентично production; реальный ключ тестами не тронут.
+- **Fault-tolerance:** corrupt-бэкап/wrong-SHA256/partial-manifest/
+  incompatible schema (нет `day_state`) → явная ошибка, restore ОТМЕНЁН до
+  копирования; re-restore в существующий dest и dest == live — запрещены;
+  источник не тронут ни одним сбоем (SHA256 main+wal).
+- **Ops (13.8):** production-команда `docker exec … python3
+  /tmp/diar_memory_backup.py backup --source /var/lib/diarization-memory/
+  diar_memory.db --out-root /var/lib/diarization-memory/backups/stage13
+  --memory-store /mnt/models/diarization_offline_memory/1/memory_store.py`
+  (прогнана); restore только в новый путь; безопасная замена live + откат —
+  по шагам в отчёте. Наблюдения: host-пользователь не всегда может открыть
+  live-БД ro (root-owned `-shm`) → официальный канал = контейнер; бэкапы на
+  том же томе, что и live-БД (off-site — follow-up); бэкап ручной (cron —
+  follow-up).
+- **CHECKSUMS.md не обновлялся** — модельные файлы в Stage 13 не менялись
+  (md5 == блок Stage 12). Инцидент среды: контейнер автоперезапустился
+  08:44Z (RestartCount=6, `unless-stopped`); на результат не повлияло
+  (production-verify выполнен после перезапуска — OK).
+- Новые остаточные риски (N1–N4): off-site-копия, cron-бэкап, ro-доступ
+  host-пользователя, sidecar'ы в 080939Z-бэкапе — см. отчёт.
+
+**Не сделано (следующий шаг):** Stage 14 (re-validation matching: gid-
+соответствия 121/1382/2254/336/20/1455/7, 2019 refs, f7↔f3 cos=1.0), затем
+Stage 15 (16-step integration + регрессии стенда `:8010`).
+
+## Итог сессии 2026-11-13 (diarization_offline_memory: модель с персистентной speaker-памятью + offline-режим на :8010)
+
+**Задача:** standalone-модель Triton `diarization_offline_memory` — персистентная
+память спикеров между WAV одного магазина/дня (ключ `business_date + store_id`),
+стабильные глобальные ID спикеров; интеграция в stand `/diarization-test` (:8010)
+с daily-режимами `new_day`/`continue`/`finish_day`, таймлайном по глобальным ID,
+таблицей спикеров (включая refs) и word-level ASR-атрибуцией. Валидация на ≥5
+реальных WAV. Дизайн — до кода.
+
+**Статус:** ✅ **ВСЕ СТАДИИ ГОТОВЫ** (1–7 + Stage 6).
+
+**Модель (новый каталог `models/diarization_offline_memory/`; существующие
+VAD/embedder/clusterer-модели не копируются — вызываются через Triton):**
+- конвейер: offline-сегментация (VAD → subsegment 1.52 s/0.7 s → ONNX-эмбеддер
+  256-d → UMAP+HDBSCAN+PAHC → локальные кластеры) → слой памяти: маппинг локальных
+  кластеров → глобальные ID (assign/strong/margin/bridge/new-speaker правила);
+- state: SQLite `/tmp/diar_memory/diar_memory.db` **внутри Triton-контейнера**
+  (таблицы `speakers` / `speaker_refs` / `processed_files`, атомарные записи) —
+  переживает рестарты процесса/Triton/стенда; production PG/Kafka/S3 не
+  используются; PG-схема не затрагивается;
+- I/O: `input` INT16 + `vad_marks` (proto) + `store_id`/`business_date`/`file_id`
+  + `memory_reset` + `file_start_ms` → `DiarisationResponse` (глобальные
+  1-based speaker_id) + `memory_meta` JSON; plain-модель (не sequence);
+- идемпотентность по `(key, file_id, sha256)`, `response_json` хранится BLOB;
+- пороги калиброваны экспериментом на реальных WAV (assign_min 0.55, strong 0.85,
+  margin 0.05, bridge 0.50/0.03, new_min_pair 0.20, new_group 0.65, ref_add 0.40,
+  ref_cap 512) — обоснование в отчёте §3.
+
+**Deploy — variant A** (воспроизведён 5×): `prepare_model_dir.sh /tmp/pf_repo` →
+unload → `docker cp` в `server_triton-speech-segmentation:/mnt/models/` → load
+(gRPC, ~8 s). **Без рестарта/пересоздания Triton.** Деплой md5:
+`model_impl.py ec068cbfcef2be6d5f0cbf8cb2bdd791`, `memory_store.py
+c4ee85344f19ab15b735828d2e7ae984`, `matching.py 3ecc5d002ab1d60806218fcc5f0e6c9a`,
+`config.pbtxt c8e4cd0e11ae17fb381b3b3a36733854` (полная история —
+`models/diarization_offline_memory/CHECKSUMS.md`).
+
+**Stage 7 (валидация; отчёт `reports/OFFLINE_DIARIZATION_MEMORY_TEST_REPORT.md`):**
+корпус 6 WAV магазина `г_Пятигорск_ул_Калинина_299` за 2026-11-11 (f2–f6 по 10 min
++ f7 30 min, 14:00–14:30): **7 глобальных спикеров**, на всех continue-файлах
+0 новых; идемпотентность и sha-проверка пройдены; все 9 чек-пассов PASS.
+Найдена и задокументирована аномалия данных: f7↔f3 cos=1.0 (f7 — перекодированный
+утренний фрагмент; 368 бит-идентичных пар эмбеддингов со сдвигом −61 s) —
+исключена из калибровки порогов.
+
+**Stage 6 (stand :8010; изменён единственный файл стенда
+`stats_service/diarization_test.py`):**
+- в модель добавлен `refs_count` в `memory_meta` (число рефов спикера после
+  FIFO-cap) — передеплоен variant A **без удаления** `/tmp/diar_memory`
+  (Stage-7 state сохранён); проверено на изолированном ключе
+  `2026-11-11_store_refs_probe`;
+- API: `POST /diarization-test/api/offline/run` (режимы `new_day`=memory_reset /
+  `continue` / `finish_day`; один синхронный Triton-инференс; 409 при занятой
+  сессии; опц. ASR), `GET /diarization-test/api/offline/speakers?store_id&date`
+  (таблица спикеров ключа по последнему рану процесса),
+  `GET /diarization-test/api/session/{sid}/offline/{status,unified.json,result.json}`;
+  persist — `STORAGE/offline_{sid}_{fid}.json` (`/tests_reports/diarization_test/`
+  в контейнере `daily-stats-api-test`);
+- ASR: переиспользована существующая ASR-ветка — word-level атрибуция слов к
+  глобальным ID; фикс гонок: `/offline/run` возвращает `asr_requested`, UI поллит
+  `/offline/status` до готовности ASR (ранее worker переключал state на `running`
+  после возврата ответа);
+- UI: карточка offline-задачи (store_id, business_date, file_id — из имени файла,
+  file_start_ms, режим, чекбокс ASR, прогресс-бар), таблица спикеров
+  (obs/refs/files/first/last/best cos), маппинг локальные→глобальные кластеры
+  (тип new/matched + best/second cos + intra), таймлайн по глобальным ID и
+  транскрипт с атрибуцией (переиспользованы существующие `renderTimeline` /
+  `renderTranscript`), JSON-экспорты result/unified.
+
+**Stage-6 smoke (изолированный ключ `2026-11-13_stand_smoke`; 5/5 PASS):**
+1. f2 `new_day`: 253 segs, 7 глоб. спикеров (8 локальных кластеров), ASR 577 слов
+   14/14; 2. f3 `continue` (start 2400 s): 251 segs, 7/7 кластеров matched
+   (cos 0.595–0.924), 0 новых, spk_mem=7, ASR 711 слов 14/14; 3. повтор f2:
+   идемпотентно, sha совпал, 0.05 s; 4. `/api/offline/speakers`: 7 спикеров с
+   refs (307/233/122/46/18/7/20; refs=obs, т.к. best-cos всех f3 ≥ ref_add 0.40);
+   5. unified f3: 710/711 слов атрибутированы (1 unknown), спикеры {1,2,4,5} ⊆
+   {1..7}. Драйвер: `/tmp/opencode/stand_smoke_test.py`; результат:
+   `/tmp/opencode/stand_smoke_results.json`.
+
+**Изоляция (проверено по копии БД `diar_memory.db`):** main-ключ Stage 7
+`2026-11-11_г_Пятигорск_ул_Калинина_299` не тронут (7 файлов f2–f7 + restart_probe,
+7 спикеров, последняя запись — до smoke-ранa); production `stats_service` :8000,
+существующие Triton-модели, PG/Kafka/S3 — без изменений; рестартован только
+`daily-stats-api-test`; **коммитов нет**.
+
+**Ключевые файлы:** дизайн — `reports/OFFLINE_DIARIZATION_MEMORY_DESIGN.md`;
+отчёт — `reports/OFFLINE_DIARIZATION_MEMORY_TEST_REPORT.md`; модель —
+`models/diarization_offline_memory/` (`config.pbtxt`, `1/{model_impl,memory_store,matching}.py`,
+`scripts/prepare_model_dir.sh`, `CHECKSUMS.md`); стенд — `stats_service/diarization_test.py`;
+gRPC-драйвер — `/tmp/opencode/diar_mem_driver.py`.
+
+## Итог сессии 2026-11-13 (страница :8010 — автозагрузка WAV + фикс «мёртвой» кнопки)
+
+**Задача:** починить не отвечающую «Начать обработку» на `/diarization-test` и
+перестроить загрузку: выбор WAV → автозагрузка сразу (без отдельной кнопки
+«Загрузить»), индикатор/прогресс, имя+размер+статус «Загружен», замена файла
+повторным выбором. Верификация — реальный браузер.
+
+**Статус:** ✅ **ГОТОВО.** Реальный браузер (Firefox 160 + geckodriver,
+headless, без monkey-patching `fetch`): **54/54 PASS**. Серверный лог финального
+прогона: **554 запроса — все 200** (0 404/409/500). HTTP-драйвер 30/30.
+URL: `http://172.16.20.111:8010/diarization-test`.
+
+**Корневая причина «мёртвой» кнопки (доказано браузерной диагностикой):**
+ответ на upload доходил до браузера (сервер 200, performance: 200), но в
+`onload`-обработчике глобальная ссылка `uplXHR` обнулялась **до** чтения
+`uplXHR.responseText` / `uplXHR.status`: первый TypeError глотался try/catch,
+второй — неперехваченный — убивал обработчик. Итог: `S.state` застревал в
+`'uploading'`, `S.sid = null`, `btnStart` оставался `disabled`, а клики по
+disabled-кнопке браузер молча глотает (ни JS, ни HTTP — ровно тот паттерн, что
+был в логах: upload 200 → тишина). Усугубляла старая двухшаговая UX: кнопка
+была заблокирована всё время загрузки без прогресса — ранний клик = тишина.
+
+**Изменения (единственный файл — `stats_service/diarization_test.py`):**
+- Кнопка «Загрузить WAV» удалена. «Выбрать WAV» → скрытый `<input type=file>`;
+  `onchange` сразу шлёт XHR-загрузку; прогресс-бар + % (`xhr.upload.onprogress`);
+  после успеха — карточка «Файл / Размер / Статус: Загружен / Длительность /
+  Частота / Каналы / Разрядность / Ячейки»; `input.value=''` после загрузки —
+  повторный выбор того же файла снова даёт `change`.
+- Машина состояний `S.state`: `idle → uploading → uploaded → running →
+  finalized` (+`error`/`cancelled`). «Начать обработку» активна только при
+  `state='uploaded'` + guard в обработчике; клик сразу показывает «Обработка
+  началась» и блокирует перезапуск.
+- Авто-FULL: после последнего чанка `loop()` сам вызывает `/full` (ранее FULL
+  было недостижимо из UI: после завершения цикла `btnFull` гас, повторный старт
+  давал 409). Ошибки API показываются пользователю; «Отмена» активна в
+  running/error и освобождает sequence.
+- Новый файл при running/error: цикл останавливается, старая сессия
+  `POST /cancel`, upload нового файла идёт в новую сессию.
+- Экспорты `export.json/txt/debug`: `Content-Disposition: attachment`
+  (клик по ссылке = скачивание файла).
+- `<link rel="icon" href="data:,">` — исчез 404 на `/favicon.ico`.
+- Фикс бага onload: локальная ссылка на XHR до обнуления глобальной.
+
+**Браузерный тест (2 полных цикла, скрипт
+`/tmp/opencode/browser/final_browser_test.py`):**
+1. открыть → «Выбрать WAV» активна, «Начать» заблокирована, `btnUpload` нет;
+2. `send_keys` в input → автозагрузка: индикатор с именем+размером →
+   подтверждение «WAV загружен и преобразован… Модель: diarization_online_pf»,
+   `S.sid` присвоен, «Начать» активна;
+3. клик «Начать»: немедленный статус, блокировка, Pause/Partial/Full/Cancel
+   активны; PARTIAL поступают (авто, каждые 5 чанков, карточка истории);
+   авто-FULL за ~11 с → «ФИНАЛЬНЫЙ РЕЗУЛЬТАТ (48 сегментов)»;
+4. JSON/TXT скачаны реальными запросами: `model=diarization_online_pf`,
+   `state=finalized`, `final_segments=48`, attachment;
+5. повторный выбор того же файла → новая сессия (sid заменён) → полный
+   повторный прогон — всё повторилось;
+6. аудит: JS-ошибок нет (error + unhandledrejection = []), все запросы —
+   `/diarization-test`, все 200.
+- Нюанс аудита: браузерный performance-буфер в Firefox жёстко 250 записей
+  (`setBufferSize` не реализован) — точные счётчики (upload=2, config=2,
+  full=2, send-chunk=122, status=122) взяты из серверного лога.
+
+**Не тронуто:** production `stats_service` :8000, `diarization_online`,
+Triton/Compose, worker, PG/Kafka/S3. Рестарт — только `daily-stats-api-test`.
+Коммитов нет; бэкапы `backups/pf_rollout_20261112_182200/` на месте.
+
+## Итог сессии 2026-11-12 (PF-rollout: персистентный mount + автозагрузка, страница :8010)
+
+**Статус:** ✅ **РАЗВЕРНУТО.** `diarization_online` и `diarization_online_pf`
+одновременно READY на одном Triton; PF-модель персистентна через
+Docker Compose volume mount + автозагрузка (доказано двумя recreate).
+
+- `docker-compose.yml`, сервис `vad:`: `volumes: ./models/diarization_online_pf
+  → /mnt/models/diarization_online_pf:ro`; `--load-model diarization_online_pf`
+  в `TRITON_PARAMETERS`; `logging: json-file max-size=100m max-file=3`.
+  Бэкап compose до изменения: `backups/pf_rollout_20261112_182200/` (+ inspect,
+  nvidia-smi, cmdline, md5 8/8). Старый 558 МБ лог Triton сохранён:
+  `/tmp/opencode/triton_log_pre_recreate_20261112_182200.log`.
+- Перезапущено только: `server_triton-speech-segmentation` (recreate ×2,
+  вт. force) и `daily-stats-api-test` (restart). Worker/production не тронуты:
+  worker работает на **non-PF** образе (0 PF-маркеров в коде контейнера),
+  `TRITON_MODEL=diarization_online`, `VAD_SESSION_PARTIAL_FINALIZATION`
+  не задан → PF в production-потоке **нет**.
+- Production-модель не заменена: md5 4/4 = эталон (`5e468ce7…/32a39ee9…/
+  062975f6…/846d1ded…`), 0 вхождений `PF:` в её `model_impl.py`.
+- ModelConfig обеих моделей идентичны (кроме `name`), включая параметры
+  (аудитный «дрейфт `EXECUTION_ENV_PATH`» снят: в repo-конфиге параметр есть).
+- Страница `:8010/diarization-test` (LAN: `http://172.16.20.111:8010/
+  diarization-test`): драйвер 30/30 PASS (35.4 s), экспорты JSON/TXT/debug,
+  20 сессий в `tests/reports/diarization_test/`. Только `diarization_online_pf`.
+- Logging Triton (аномалия A2 аудита) восстановлен: новый контейнер = новый
+  json-file + rotation; `PF:`-строки живых запросов видны в логе. Баннер
+  «tritonserver version» в этой сборке не логируется (нет `--version`) —
+  запуск виден по первой glog-строке + `successfully loaded`.
+- VRAM: GPU0 30.7/32.6 GiB до и после (llama-server 24.9G + triton-asr 4.2G
+  + tritonserver 1.5G); PF-модель CPU-only (KIND_CPU) — VRAM не потребляет.
+- Откат: убрать volume+load-model из compose → `docker compose up -d vad`
+  (каталог в репо остаётся) или бэкап из `backups/pf_rollout_20261112_182200/`.
+- Коммитов не делалось; `docker-compose.yml` и `CURRENT_STATUS.md` —
+  unstaged-изменения в working tree.
 
 ## Итог сессии 2026-11-12 (PF-модель в репозитории + страница `/diarization-test`)
 

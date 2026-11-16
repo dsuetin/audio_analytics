@@ -30,12 +30,38 @@ try:
         return _diar_test.render_page()
 
 except Exception as _diar_test_err:  # noqa: BLE001
+    # Имя _diar_test_err удаляется Python сразу после except — фиксируем текст заранее.
+    _diar_test_unavailable_reason = str(_diar_test_err)
+
     @app.get("/diarization-test", response_class=HTMLResponse)
     def _diar_test_unavailable():
         return HTMLResponse(
             "<h3>diarization-test</h3><p>Страница недоступна в этой сборке: "
-            + str(_diar_test_err) + ". Установите grpcio, tritonclient, "
+            + _diar_test_unavailable_reason + ". Установите grpcio, tritonclient, "
             "protobuf, numpy (stats_service/requirements.txt).</p>",
+            status_code=503,
+        )
+
+# Страница «Анализ VAD» /vad (отдельный модуль, только метаданные S3 + PG words).
+# Guarded import: при ошибке импорта страница отключается, остальной сервис работает.
+try:
+    from stats_service import vad_timeline as _vad_timeline
+
+    app.include_router(_vad_timeline.router)
+
+    @app.get("/vad", response_class=HTMLResponse)
+    def _vad_timeline_page():
+        return _vad_timeline.render_page()
+
+except Exception as _vad_timeline_err:  # noqa: BLE001
+    # Имя _vad_timeline_err удаляется Python сразу после except — фиксируем текст заранее.
+    _vad_timeline_unavailable_reason = str(_vad_timeline_err)
+
+    @app.get("/vad", response_class=HTMLResponse)
+    def _vad_timeline_unavailable():
+        return HTMLResponse(
+            "<h3>Анализ VAD</h3><p>Страница недоступна в этой сборке: "
+            + _vad_timeline_unavailable_reason + "</p>",
             status_code=503,
         )
 

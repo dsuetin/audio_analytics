@@ -80,5 +80,9 @@ parameters [
  {
   key: "EXECUTION_ENV_PATH"
   value: {string_value: "/opt/tritonserver/speech-segmentation-conda-diarization-env.tar.gz"}
+ },
+ {
+  key: "pf_v2_debug"
+  value: { string_value: "1" }
  }
 ]

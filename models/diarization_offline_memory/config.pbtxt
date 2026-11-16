@@ -1,0 +1,183 @@
+name: "diarization_offline_memory"
+backend: "python"
+# Stage 11: параллельность — instance_group count: 2. Python-бэкенд
+# сериализует запросы ВНУТРИ одного инстанса, а один event loop не
+# распараллелит синхронную CPU-работу (embeddings/UMAP/sqlite), поэтому
+# параллельность разных магазинов/дней — два инстанса = 2 РАЗНЫХ ПРОЦЕССА
+# (проверено по pid в логах; каждый — свой event loop и своё sqlite-
+# соединение). Сериализация одного ключа — пер-key КРОСС-процессный flock
+# (model_impl._key_lock, каталог locks/ рядом с БД; освобождается ОС'ю
+# при смерти процесса). Измерено: разные магазины параллельно
+# (wall ≈ max, ratio ≈ 0.5), один ключ — строго по одному (lock_wait_s).
+# max_batch_size: 1 — dynamic batching НЕ используется по дизайну:
+# поле max_delay в этом билде отсутствует (load падает с
+# "has no field named max_delay"); валидное upstream-поле
+# max_queue_delay_microseconds проверено (принимается, load ok,
+# 2026-11-15), но батчинг только добавляет задержку одиночному
+# запросу и CPU-параллельности в одном event loop не даёт.
+max_batch_size: 1
+
+input [
+  {
+    name: "input"
+    data_type: TYPE_INT16
+    dims: [ -1 ]
+  },
+  {
+    name: "vad_marks"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  },
+  {
+    name: "store_id"
+    data_type: TYPE_STRING
+    dims: [ 1 ]
+  },
+  {
+    name: "business_date"
+    data_type: TYPE_STRING
+    dims: [ 1 ]
+  },
+  {
+    name: "file_id"
+    data_type: TYPE_STRING
+    dims: [ 1 ]
+  },
+  {
+    name: "memory_reset"
+    data_type: TYPE_INT32
+    dims: [ 1 ]
+  },
+  {
+    name: "file_start_ms"
+    data_type: TYPE_INT64
+    dims: [ 1 ]
+  },
+  # Stage 12: lifecycle (см. reports/...STAGE12_LIFECYCLE.md)
+  {
+    name: "confirm_reset"
+    data_type: TYPE_INT32
+    dims: [ 1 ]
+  },
+  {
+    name: "finish_day"
+    data_type: TYPE_INT32
+    dims: [ 1 ]
+  }
+]
+
+output [
+  {
+    name: "DiarisationResponse"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  },
+  {
+    name: "memory_meta"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  }
+]
+
+dynamic_batching {
+    preferred_batch_size: [ 1 ]
+  }
+
+instance_group [
+    {
+      count: 2
+      kind: KIND_CPU
+    }
+]
+
+parameters [
+ {
+    key: "sample_rate"
+    value: { string_value: "16000" }
+  },
+  {
+    key: "window_fs"
+    value: { string_value: "1.52" }
+  },
+  {
+    key: "period_fs"
+    value: { string_value: "0.7" }
+  },
+  {
+    key: "frame_shift"
+    value: { string_value: "10" }
+  },
+  {
+    key: "max_speaker"
+    value: { string_value: "20" }
+  },
+  {
+    key: "num_speaker"
+    value: { string_value: "0" }
+  },
+  {
+    key: "use_audiogram_vad"
+    value: { string_value: "False" }
+  },
+  # --- память (дизайн: reports/OFFLINE_DIARIZATION_MEMORY_DESIGN.md) ---
+  # Путь БД: env DIARIZATION_MEMORY_DB (полный путь к .db) переопределяет
+  # этот параметр. Stage 9: целевой персистентный путь —
+  # /var/lib/diarization-memory (bind mount /mnt/data/diarization-memory);
+  # до применения mount параметр указывает на legacy-локацию.
+  {
+    key: "memory_dir"
+    value: { string_value: "/tmp/diar_memory" }
+  },
+  # --- калибровка порогов на реальных WAV (Stage 7, см. тест-отчёт) ---
+  # assign_min=0.55: в cross-voice есть пустой зазор 0.55–0.70; same-voice p5=0.594.
+  # strong_cos=0.85: авто-назначение только при высокой уверенности (cross-voice
+  #   хвост 8 пар — все пара gid2<->gid4; >=0.85 только 2 из них).
+  # new_min_pair=0.20: intra-кластер 0.257–0.571; ниже минимума → первый файл
+  #   набирает references (bootstrap), все кластеры -> тип "new".
+  # ref_add_min=0.40: cos(emb, centroid) p25=0.483; 0.40 держит ~90% ref
+  #   (старое 0.65 отбрасывало ~71% и голодало reference-набор).
+  {
+    key: "assign_min"
+    value: { string_value: "0.55" }
+  },
+  {
+    key: "strong_cos"
+    value: { string_value: "0.85" }
+  },
+  {
+    key: "margin"
+    value: { string_value: "0.05" }
+  },
+  {
+    key: "bridge_cos"
+    value: { string_value: "0.50" }
+  },
+  {
+    key: "bridge_margin"
+    value: { string_value: "0.03" }
+  },
+  {
+    key: "new_min_pair"
+    value: { string_value: "0.20" }
+  },
+  {
+    key: "new_group_cos"
+    value: { string_value: "0.65" }
+  },
+  {
+    key: "ref_add_min"
+    value: { string_value: "0.40" }
+  },
+  {
+    key: "singleton_ref_min_s"
+    value: { string_value: "1.2" }
+  },
+  {
+    key: "ref_cap"
+    value: { string_value: "512" }
+  },
+  {
+   key: "EXECUTION_ENV_PATH"
+   value: {string_value: "/opt/tritonserver/speech-segmentation-conda-diarization-env.tar.gz"}
+  }
+]

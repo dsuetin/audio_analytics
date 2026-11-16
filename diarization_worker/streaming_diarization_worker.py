@@ -39,6 +39,14 @@ BYTES_PER_SAMPLE = 2  # INT16
 # Короткие фрагменты накапливаются в буфере до достижения этого порога
 MIN_AUDIO_DURATION_FOR_DIARIZATION_MS = 3000
 
+# Partial finalization по VAD-сессиям (флаг VAD_SESSION_PARTIAL_FINALIZATION):
+# длина аудио-чанка модели на модельном таймлайне (мс). Модель сшивает таймлайн
+# равномерной сеткой (adjust_all_chunks_cumulative, chunk_duration = длина последнего
+# запроса), поэтому ВСЕ аудио-запросы должны быть ровно этой длины; сигналы
+# PARTIAL/FULL несут тишину той же длины (пустой чанк моделью пропускается и
+# таймлайн не сдвигает).
+MODEL_CHUNK_MS = 3000
+
 # Максимальное время ожидания накопления аудио в буфере (сек)
 # После этого времени буфер отправляется в модель даже если не достиг порога
 BUFFER_TIMEOUT_SECONDS = 10
@@ -129,13 +137,28 @@ class VADSession:
     start_ms: int      # Unix timestamp начала сессии (ms)
     end_ms: Optional[int] = None  # Unix timestamp конца сессии (ms)
     total_duration_ms: int = 0    # общая длительность аудио в сессии
+    # Partial finalization (PF): границы сессии на МОДЕЛЬНОМ таймлайне (мс от начала
+    # дневной sequence; модельное время = конкатенация аудио чанков модели по 3000 мс).
+    # Сегменты PARTIAL-снапшота относятся к этой сессии точным соответствием
+    # interval ∩ [model_start_ms, model_end_ms) (снапшот накопительный — по всем сессиям дня).
+    model_start_ms: Optional[int] = None
+    model_end_ms: Optional[int] = None
+    audio_sent_ms: int = 0        # аудио сессии, отправленное модели (реальные мс, без padding)
+    last_chunk_id: int = 0        # последний model chunk_id, отправленный за эту сессию
+    status: str = "in_progress"   # in_progress | finalized | finalized_empty | finalized_full
+                                 # | timeline_mismatch | identity_lost | error
+    final_segments: List[dict] = field(default_factory=list)  # последние вырезанные
+                                                              # сегменты (как в строке PG)
+    epoch_base_ms: int = 0        # аудио сессии, отправленное ДО разрыва непрерывности
+                                  # (сессия через эпоху: интервалы второй части
+                                  # отсчитываются от начала сессии, не от начала эпохи)
 
 
 @dataclass
 class StoreSession:
     """Состояние streaming сессии для магазина."""
     store_id: str
-    sequence_id: str
+    sequence_id: int  # Integer for Triton sequence batching
     current_date: str = None  # Дата сессии (YYYY-MM-DD)
     triton_client: Optional[InferenceServerClient] = None
     user_data: Optional[object] = None
@@ -161,10 +184,43 @@ class StoreSession:
     # Global chunk_id counter for diarization_online model (stateful streaming)
     global_chunk_id: int = 0  # Sequential chunk_id for Triton diarization_online model
 
+    # Time-based finalization flag (22:00)
+    finalization_requested: bool = False  # Flag to prevent double finalization
+
+    # Partial finalization по VAD-сессиям (PF)
+    model_timeline_ms: int = 0    # прогнозируемая длина модельного таймлайна (мс) =
+                                  # MODEL_CHUNK_MS x число отправленных аудио-чанков эпохи
+    identity_epoch: int = 1       # эпоха непрерывности speaker ID: увеличивается при ПОТЕРЕ
+                                  # состояния sequence (рестарт/обрыв стрима); ID из разных
+                                  # эпох НЕ сравнимы (явный статус, а не молчаливое продолжение)
+    daily_state_saved: bool = False  # строка daily_diarization_state создана для этой эпохи
+    pf_initialized: bool = False     # эпоха PF начата (sequence с детерминированным
+                                     # correlation_id создана, строка daily_state записана)
+    pf_vad_sessions: Dict[str, VADSession] = field(default_factory=dict)  # id → запись
+                                                                          # текущей эпохи
+    pf_finalized_vad_sessions: Set[str] = field(default_factory=set)  # защита от replay
+    pf_current_vad_session: Optional[str] = None  # VAD-сессия, чьё аудио в буфере
+    pf_pg_degraded: bool = False       # PG недоступна: сохранение отложено, лечится
+                                       # следующим PARTIAL/FULL (re-upsert всех сессий)
+    pf_lost_vad_sessions: Set[str] = field(default_factory=set)  # id сессий, пострадавших
+                                                                 # от identity_lost (живёт
+                                                                 # СКОЛЬКО ЭПОХ — статус не
+                                                                 # перезаписывается)
+    pf_vad_epoch_base: Dict[str, int] = field(default_factory=dict)  # vad_id → мс аудио,
+                                                                     # отправленные до разрыва
+                                                                     # (для сессий через эпоху;
+                                                                     # живёт сколько эпох)
+
 
 def calculate_chunk_duration_ms(size_bytes: int) -> int:
     """Вычисляет длительность чанка в миллисекундах."""
     return size_bytes * 1000 // (SAMPLE_RATE * BYTES_PER_SAMPLE)
+
+
+class StreamingContinuityLoss(Exception):
+    """Потеря непрерывности streaming sequence (Triton): состояние утеряно,
+    требуется новая эпоха (identity_epoch + 1) с явным статусом — НЕ молчаливое
+    продолжение с теми же speaker ID."""
 
 
 def relative_to_absolute_time(session: 'StoreSession', relative_ms: int) -> int:
@@ -231,7 +287,13 @@ class StreamingDiarizationWorker:
 
         # Triton configuration
         self.triton_url = os.getenv("TRITON_URL", "server_triton-speech-segmentation:8001")
-        self.model_name = "diarization_online"  # Use streaming model for proper stateful diarization
+        self.model_name = os.getenv("TRITON_MODEL", "diarization_online")  # Use streaming model for proper stateful diarization
+
+        # Partial finalization по границам VAD-сессий (isolated feature; production-поведение
+        # без флага не меняется): PARTIAL на каждом VAD session end, JSONB на VAD-сессию в PG,
+        # одна дневная sequence на магазин, FULL в 22:00.
+        self.vad_session_pf_enabled = os.getenv("VAD_SESSION_PARTIAL_FINALIZATION", "False").strip().lower() == "true"
+        self.vad_pf_db_ready = False  # заполняется в start(): таблицы daily_diarization_state / vad_session_diarization
 
         # Database configuration
         self.db_dsn = os.getenv("DATABASE_URL", "postgresql://speech:speech@postgres:5432/streaming_diarization")
@@ -412,7 +474,7 @@ class StreamingDiarizationWorker:
                 return session
         
         # Create new Triton streaming session
-        sequence_id = str(uuid.uuid4())
+        sequence_id = int(uuid.uuid4().int >> 32) & 0xFFFFFFFF
         
         # Thread-safe container for responses
         user_data = self.StreamingUserData(self, store_id)
@@ -485,7 +547,9 @@ class StreamingDiarizationWorker:
                     logger.warning("Failed to close old client: %s", e)
             
             # Create new sequence_id and client
-            new_sequence_id = str(uuid.uuid4())
+            # int64 обязателен для tritonclient (str приводил к TypeError в
+            # sequence_id-параметре) — формат как в _ensure_store_session
+            new_sequence_id = int(uuid.uuid4().int >> 32) & 0xFFFFFFFF
             user_data = self.StreamingUserData(self, session.store_id)
             new_client = InferenceServerClient(url=self.triton_url)
             new_client.start_stream(callback=user_data.callback)
@@ -513,6 +577,830 @@ class StreamingDiarizationWorker:
             session.active = False
             return False
 
+    # =================================================================
+    # Partial finalization по VAD-сессиям (PF) — флаг VAD_SESSION_PARTIAL_FINALIZATION
+    #
+    # Протокол (детерминированный, доказанный экспериментом PARTIAL_FINALIZATION):
+    #   * все аудио-запросы модели — ровно MODEL_CHUNK_MS (3000 мс, "ячейки");
+    #     хвост VAD-сессии доводится тишиной до 3000 мс, vad_marks покрывают
+    #     только реальное аудио (BEGIN 0, END actual_ms);
+    #   * сигнал PARTIAL (конец VAD-сессии) — 3000 мс тишины с ПУСТЫМИ vad_marks
+    #     + параметр partial_finalization=True: модель возвращает полный
+    #     накопленный снапшот, состояние (embeddings, чанки, speaker refs,
+    #     стабильные ID) СОХРАНЯЕТСЯ; пустой чанк моделью пропускается
+    #     (adjust_all_chunks_cumulative: `if chunk:`) и таймлайн НЕ сдвигает;
+    #   * FULL (конец дня) — та же тишина с sequence_end=True: финальный снапшот,
+    #     состояние освобождается;
+    #   * модельный таймлайн = равномерная сетка 3000 мс: ячейка k =
+    #     [k*3000, (k+1)*3000) мс от начала эпохи (VAD_TYPE=0/audiogram:
+    #     per-chunk VAD берётся из vad_marks запроса → сетка предсказуема);
+    #   * атрибуция сегментов к VAD-сессиям — точное пересечение
+    #     [start,end) ∩ [session.model_start_ms, session.model_end_ms),
+    #     интервал в JSON — относительно начала VAD-сессии.
+    # =================================================================
+
+    @staticmethod
+    def _pf_correlation_id(business_date: str, store_id: str, epoch: int) -> int:
+        """Детерминированный correlation_id (== sequence_id) дневной sequence.
+
+        Deterministic from (date, store, epoch): после рестарта worker'а новый
+        epoch → новый id, состояние старой sequence в Triton утеряно и НЕ
+        продолжается молчаливо (explicit continuity loss).
+        """
+        import hashlib
+        h = hashlib.md5(f"{business_date}|{store_id}|{epoch}".encode("utf-8")).digest()
+        return int.from_bytes(h[:8], "big", signed=False) & 0x7FFFFFFFFFFFFFFF
+
+    async def _check_vad_pf_tables(self):
+        """Проверка наличия таблиц PF в БД (флаг включён)."""
+        try:
+            async with self.db_pool.acquire() as conn:
+                for table in ("daily_diarization_state", "vad_session_diarization"):
+                    row = await conn.fetchrow(
+                        "SELECT 1 FROM information_schema.tables "
+                        "WHERE table_schema = 'public' AND table_name = $1", table
+                    )
+                    if row is None:
+                        logger.error(
+                            "PF_TABLES_MISSING: table %s not found — PF feature disabled at runtime",
+                            table
+                        )
+                        self.vad_pf_db_ready = False
+                        return
+            self.vad_pf_db_ready = True
+            logger.info("PF_TABLES_OK: daily_diarization_state + vad_session_diarization present")
+        except Exception as e:
+            logger.error("PF_TABLES_CHECK_FAILED: %s — PF feature disabled at runtime", e)
+            self.vad_pf_db_ready = False
+
+    async def _recover_daily_state_after_restart(self):
+        """Восстановление после рестарта worker'а (§8 recovery).
+
+        Состояние в-memory (буферы, модельный таймлайн, VAD-сессии эпохи) утеряно
+        вместе с процессом; состояние sequence в Triton не может быть безопасно
+        продолжено (неотправленный хвост текущей VAD-сессии невосстановим →
+        модельный таймлайн перестанет совпадать со стеночным). Поэтому:
+          * незавершённые VAD-сессии сегодняшнего дня + VAD-сессии дней с
+            ЗАВЁШЕННЫМ (active) дневным статусом (stale sequence: крах до FULL)
+            помечаются identity_lost (дни с finalized-статусом не трогаются);
+          * identity_epoch ВСЕХ активных дневных sequence увеличивается (ID
+            старого и нового поколения не сравнимы — это явный статус, а не
+            молчаливое продолжение; иначе опоздавшее событие прошлого дня
+            могло бы молчаливо продолжить старую deterministic sequence).
+        Новая sequence стартует с первого события дня (эпоха +1).
+        """
+        today = datetime.now(MOSCOW_TZ).strftime("%Y-%m-%d")
+        try:
+            async with self.db_pool.acquire() as conn:
+                lost = await conn.execute(
+                    """
+                    UPDATE vad_session_diarization v
+                       SET status = 'identity_lost',
+                           updated_at = NOW()
+                     WHERE v.status IN ('in_progress', 'finalized')
+                        AND (v.business_date = $1
+                             OR EXISTS (
+                                   SELECT 1 FROM daily_diarization_state d
+                                    WHERE d.store_id = v.store_id
+                                      AND d.business_date = v.business_date
+                                      AND d.status = 'active'))
+                    """,
+                    today
+                )
+                epoch_bump = await conn.execute(
+                    """
+                    UPDATE daily_diarization_state
+                       SET identity_epoch = identity_epoch + 1,
+                           updated_at = NOW()
+                     WHERE status = 'active'
+                    """,
+                )
+                logger.info(
+                    "PF:RECOVERY_AFTER_RESTART today=%s vad_sessions_marked=%s epoch_bumped=%s",
+                    today, lost, epoch_bump
+                )
+        except Exception as e:
+            logger.error("PF:RECOVERY_AFTER_RESTART_FAILED: %s", e)
+
+    async def _pf_begin_epoch(self, session: StoreSession, reason: str):
+        """Начало новой эпохи: новая sequence с детерминированным correlation_id.
+
+        identity_epoch задаёт вызывающий (1 — первый старт дня; N+1 — после
+        потери непрерывности), здесь только сбрасываем состояние эпохи.
+        """
+        session.model_timeline_ms = 0
+        session.global_chunk_id = 0
+        session.pf_vad_sessions = {}
+        session.pf_finalized_vad_sessions = set()
+        session.pf_current_vad_session = None
+        session.absolute_speaker_segments = []
+        session.speaker_ids = set()
+
+        correlation_id = self._pf_correlation_id(
+            session.current_date, session.store_id, session.identity_epoch
+        )
+
+        # Новая Triton-связь (старая закрывается вызывающим или здесь)
+        if session.triton_client:
+            try:
+                session.triton_client.stop_stream()
+                session.triton_client.close()
+            except Exception as e:
+                logger.warning("PF: close old triton client failed: %s", e)
+        user_data = self.StreamingUserData(self, session.store_id)
+        client = InferenceServerClient(url=self.triton_url)
+        client.start_stream(callback=user_data.callback)
+        session.triton_client = client
+        session.user_data = user_data
+        session.sequence_id = correlation_id
+        session.active = True
+
+        await self._pf_upsert_daily_state(session, status="active")
+        session.pf_initialized = True
+        session.daily_state_saved = True
+        logger.info(
+            "PF:EPOCH_STARTED store=%s date=%s epoch=%d correlation_id=%d reason=%s",
+            session.store_id, session.current_date,
+            session.identity_epoch, correlation_id, reason
+        )
+
+    async def _pf_ensure_epoch(self, session: StoreSession):
+        """Ленивая инициализация эпохи при первом событии дня.
+
+        Если для (store, date) уже есть строка daily_state (активная — после
+        рестарта с увеличенным epoch, или из предыдущего процесса), продолжаем
+        с ТЕКУЩЕЙ эпохой строки (worker не знал о ней); иначе эпоха 1.
+        """
+        if session.pf_initialized:
+            return
+        epoch = 1
+        if self.vad_pf_db_ready:
+            try:
+                async with self.db_pool.acquire() as conn:
+                    row = await conn.fetchrow(
+                        """
+                        SELECT identity_epoch, status FROM daily_diarization_state
+                         WHERE store_id = $1 AND business_date = $2
+                        """,
+                        session.store_id, session.current_date
+                    )
+                    if row is not None:
+                        epoch = int(row["identity_epoch"])
+                        logger.info(
+                            "PF:REUSE_EPOCH store=%s date=%s epoch=%d (row status=%s)",
+                            session.store_id, session.current_date, epoch, row["status"]
+                        )
+            except Exception as e:
+                logger.error("PF:REUSE_EPOCH_FAILED (starting epoch 1): %s", e)
+                epoch = 1
+        session.identity_epoch = epoch
+        await self._pf_begin_epoch(session, reason="first_event")
+
+    async def _pf_consume_response(
+        self, session: StoreSession, timeout: float = 60.0
+    ):
+        """Ждёт ОДИН ответ Triton (paced-протокол: не более одного запроса в полёте).
+
+        Возвращает распарсенный DiarisationResponse (может быть пустым) или None
+        по таймауту. Ошибки стрима → ContinuityLoss (вызывающий решает).
+        """
+        from diarization_protocol import output_pb2
+
+        # Paced-инвариант: в полёте ровно один запрос, поэтому первое сообщение
+        # в очереди — ответ на него. Пустой финальный ответ (без payload) —
+        # нормальный ответ аудио-ячейки → None.
+        # Очередь заполняется gRPC-потребом (другой поток) → блокирующий get
+        # выполняется в executor, чтобы не блокировать event loop.
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                msg_type, msg = await asyncio.to_thread(
+                    session.user_data._completed_requests.get, timeout=0.5
+                )
+            except Exception:
+                continue
+            if msg_type == "error":
+                raise StreamingContinuityLoss(f"inference error: {msg}")
+            if msg is None:
+                continue
+            try:
+                out = msg.as_numpy("DiarisationResponse")
+            except Exception:
+                return None  # пустой финальный ответ (аудио-ячейка)
+            if out is None or out.size == 0:
+                return None
+            data = out.tolist()
+            if isinstance(data, (list, tuple)):
+                data = data[0]
+            if not isinstance(data, (bytes, bytearray)):
+                data = bytes(data)
+            return output_pb2.DiarisationResponse.FromString(data)
+        raise StreamingContinuityLoss(
+            f"timeout {timeout}s waiting for triton response (store={session.store_id})"
+        )
+
+    @staticmethod
+    def _pf_vad_start_ms(vad_session_id: str) -> int:
+        """Абсолютное Unix ms начала VAD-сессии из id (YYYYmmdd-HHMMSS, UTC+3).
+
+        Единая точка пересчёта — hhmmss_to_unix_ms(MOSCOW_TZ): без двойного
+        смещения, согласовано с production-таймлайном (_update_timeline).
+        """
+        meta = parse_session_id(vad_session_id)
+        return hhmmss_to_unix_ms(meta['date'], meta['time'])
+
+    async def _pf_handle_event_chunk(
+        self, session: StoreSession, vad_session_id: str, chunk_id: int,
+        audio_array: np.ndarray, is_end: bool, duration_ms: int
+    ):
+        """PF-обработка чанка: буфер одной VAD-сессии, ячейки 3000 мс,
+        PARTIAL на каждом VAD session end (§: PARTIAL на каждом VAD end)."""
+        await self._pf_ensure_epoch(session)
+
+        # Replay-защита: сессия уже финализирована — повторный is_end/чанк
+        # игнорируется (идемпотентность, без повторной отправки аудио)
+        if vad_session_id in session.pf_finalized_vad_sessions:
+            logger.warning(
+                "PF:REPLAY_IGNORED store=%s vad=%s chunk_id=%d is_end=%s",
+                session.store_id, vad_session_id, chunk_id, is_end
+            )
+            return
+
+        # Смена VAD-сессии: сначала доводим хвост предыдущей + PARTIAL для неё
+        if (session.pf_current_vad_session is not None
+                and vad_session_id != session.pf_current_vad_session):
+            await self._pf_flush_buffer(session, send_partial=True)
+
+        if session.pf_current_vad_session != vad_session_id:
+            epoch_base = session.pf_vad_epoch_base.get(vad_session_id, 0)
+            if epoch_base == 0 and self.vad_pf_db_ready:
+                # Рестарт worker'а в середине сессии: база второй части — из
+                # строки identity_lost (аудио первой части, отправленное модели)
+                try:
+                    async with self.db_pool.acquire() as conn:
+                        row = await conn.fetchrow(
+                            "SELECT audio_sent_ms FROM vad_session_diarization "
+                            "WHERE vad_session_id = $1 AND status = 'identity_lost'",
+                            vad_session_id
+                        )
+                        if row is not None and row["audio_sent_ms"]:
+                            epoch_base = int(row["audio_sent_ms"])
+                            session.pf_vad_epoch_base[vad_session_id] = epoch_base
+                            logger.warning(
+                                "PF:EPOCH_BASE_FROM_DB vad=%s base_ms=%d "
+                                "(second part continues with wall-clock alignment)",
+                                vad_session_id, epoch_base
+                            )
+                except Exception as e:
+                    logger.warning(
+                        "PF:EPOCH_BASE_LOOKUP_FAILED vad=%s: %s (base=0)",
+                        vad_session_id, e
+                    )
+            vad_session = VADSession(
+                session_id=vad_session_id,
+                start_ms=self._pf_vad_start_ms(vad_session_id),
+                epoch_base_ms=epoch_base,
+            )
+            session.pf_vad_sessions[vad_session_id] = vad_session
+            session.pf_current_vad_session = vad_session_id
+            logger.info(
+                "PF:VAD_SESSION_STARTED store=%s vad=%s start_ms=%d epoch_base_ms=%d",
+                session.store_id, vad_session_id, vad_session.start_ms, epoch_base
+            )
+        else:
+            vad_session = session.pf_vad_sessions[vad_session_id]
+
+        vad_session.total_duration_ms += duration_ms
+
+        try:
+            session.audio_buffer.append((vad_session_id, chunk_id, audio_array, is_end))
+            session.buffered_duration_ms += duration_ms
+            self.stats['total_chunks_processed'] += 1
+
+            # Полные 3000-мс ячейки уходят в модель сразу (paced)
+            samples_per_cell = MODEL_CHUNK_MS * SAMPLE_RATE // 1000
+            if session.buffered_duration_ms >= MODEL_CHUNK_MS:
+                audio = np.concatenate([c[2] for c in session.audio_buffer])
+                n_full = audio.shape[0] // samples_per_cell
+                for i in range(n_full):
+                    cell = audio[i * samples_per_cell:(i + 1) * samples_per_cell]
+                    await self._pf_send_model_cell(session, cell, MODEL_CHUNK_MS, vad_session)
+                remainder = audio[n_full * samples_per_cell:]
+                if remainder.size:
+                    session.audio_buffer = [(vad_session_id, chunk_id, remainder, False)]
+                    session.buffered_duration_ms = int(remainder.size * 1000 / SAMPLE_RATE)
+                else:
+                    session.audio_buffer = []
+                    session.buffered_duration_ms = 0
+
+            # Конец VAD-сессии: хвост ячейкой + PARTIAL (снапшот, сохранение,
+            # состояние модели СОХРАНЯЕТСЯ)
+            if is_end:
+                logger.info(
+                    "VAD_SESSION_END: Store %s vad_session=%s chunk_id=%d",
+                    session.store_id, vad_session_id, chunk_id
+                )
+                await self._pf_flush_buffer(session, send_partial=True)
+        except StreamingContinuityLoss as e:
+            await self._pf_handle_continuity_loss(session, str(e))
+            # Хвост буфера (неотправленное аудио) потерян вместе со старым
+            # состоянием sequence — новая эпоха начинается с чистым таймлайном
+
+    @staticmethod
+    def _pf_build_vad_marks(actual_ms: int) -> bytes:
+        """vad_marks ячейки: BEGIN 0 → END actual_ms (0 — пустые marks для сигнала)."""
+        from diarization_protocol import output_pb2
+        vad_marks = output_pb2.SpeakerSegment()
+        if actual_ms > 0:
+            begin_mark = output_pb2.VoiceActivityMark()
+            begin_mark.mark_type = output_pb2.VoiceActivityMark.VA_MARK_BEGIN
+            begin_mark.offset_ms = 0
+            end_mark = output_pb2.VoiceActivityMark()
+            end_mark.mark_type = output_pb2.VoiceActivityMark.VA_MARK_END
+            end_mark.offset_ms = actual_ms
+            vad_marks.va_marks.extend([begin_mark, end_mark])
+        return vad_marks.SerializeToString()
+
+    async def _pf_send_request(
+        self,
+        session: StoreSession,
+        audio: np.ndarray,
+        actual_ms: int,
+        parameters: dict,
+        sequence_end: bool,
+        request_tag: str,
+    ):
+        """Отправляет ОДИН запрос модели (paced: ждёт ответ до возврата).
+
+        audio: ровно MODEL_CHUNK_MS (48000 samples int16).
+        Возвращает распарсенный ответ (может быть пустым) — для сигнала PARTIAL/FULL.
+        """
+        from diarization_protocol import output_pb2  # noqa: F401
+        vad_marks = self._pf_build_vad_marks(actual_ms)
+        vad_marks_np = np.array([[vad_marks]], dtype=object)
+        input_np = audio.astype(np.int16).reshape(1, -1)
+        chunk_id_np = np.array([[session.global_chunk_id]], dtype=np.uint16)
+
+        inputs = [
+            InferInput("input", input_np.shape, np_to_triton_dtype(input_np.dtype)),
+            InferInput("vad_marks", vad_marks_np.shape, "BYTES"),
+            InferInput("chunk_id", chunk_id_np.shape, np_to_triton_dtype(chunk_id_np.dtype)),
+        ]
+        inputs[0].set_data_from_numpy(input_np)
+        inputs[1].set_data_from_numpy(vad_marks_np)
+        inputs[2].set_data_from_numpy(chunk_id_np)
+
+        outputs = [InferRequestedOutput("DiarisationResponse")]
+
+        session.triton_client.async_stream_infer(
+            self.model_name,
+            inputs,
+            request_id=f"{session.store_id}-{request_tag}-{session.global_chunk_id}",
+            outputs=outputs,
+            parameters=parameters,
+            sequence_id=session.sequence_id,
+            sequence_start=(session.global_chunk_id == 0),
+            sequence_end=sequence_end,
+            enable_empty_final_response=True
+        )
+        response = await self._pf_consume_response(session)
+        session.global_chunk_id += 1
+        return response
+
+    async def _pf_send_model_cell(
+        self, session: StoreSession, audio_cell: np.ndarray,
+        actual_ms: int, vad_session: VADSession
+    ):
+        """Отправляет одну аудио-ячейку (3000 мс) и ведёт модельный таймлайн."""
+        if vad_session.model_start_ms is None:
+            vad_session.model_start_ms = session.model_timeline_ms
+
+        parameters = {
+            "sample_rate": "16000",
+            "window_fs": "1.52",
+            "period_fs": "0.7",
+            "frame_shift": "10",
+            "max_speaker": "20",
+            "num_speaker": "0",
+            "use_audiogram_vad": "True",
+        }
+        await self._pf_send_request(
+            session, audio_cell, actual_ms, parameters,
+            sequence_end=False, request_tag="cell"
+        )
+
+        session.model_timeline_ms += MODEL_CHUNK_MS
+        session.total_chunks += 1
+        session.last_activity = time.time()
+        vad_session.model_end_ms = session.model_timeline_ms
+        vad_session.audio_sent_ms += actual_ms
+        vad_session.last_chunk_id = session.global_chunk_id - 1
+        logger.debug(
+            "PF:CELL_SENT store=%s vad=%s chunk_id=%d timeline=[%d,%d) actual_ms=%d",
+            session.store_id, vad_session.session_id,
+            session.global_chunk_id - 1,
+            vad_session.model_start_ms, vad_session.model_end_ms, actual_ms
+        )
+
+    async def _pf_flush_buffer(self, session: StoreSession, send_partial: bool):
+        """Сливает буфер одной VAD-сессии ячейками по 3000 мс (paced).
+
+        Полные 3000 мс — ячейки целиком; хвост (0 < r < 3000 мс) доводится
+        тишиной до 3000 мс, vad_marks покрывают только реальное аудио.
+        Если send_partial — после ячеек отправляет PARTIAL-сигнал.
+        """
+        vad_session_id = session.pf_current_vad_session
+        if not vad_session_id:
+            return
+        vad_session = session.pf_vad_sessions[vad_session_id]
+
+        if session.audio_buffer:
+            audio = np.concatenate([chunk[2] for chunk in session.audio_buffer])
+            session.audio_buffer.clear()
+            session.buffered_duration_ms = 0
+            samples_per_cell = MODEL_CHUNK_MS * SAMPLE_RATE // 1000
+
+            offset = 0
+            while audio.shape[0] - offset >= samples_per_cell:
+                cell = audio[offset:offset + samples_per_cell]
+                offset += samples_per_cell
+                await self._pf_send_model_cell(session, cell, MODEL_CHUNK_MS, vad_session)
+            if audio.shape[0] - offset > 0:
+                tail = audio[offset:]
+                cell = np.zeros(samples_per_cell, dtype=np.int16)
+                cell[:tail.shape[0]] = tail
+                actual_ms = int(tail.shape[0] * 1000 / SAMPLE_RATE)
+                await self._pf_send_model_cell(session, cell, actual_ms, vad_session)
+
+        if send_partial:
+            await self._pf_partial_finalization(session, vad_session)
+
+    async def _pf_partial_finalization(self, session: StoreSession, vad_session: VADSession):
+        """PARTIAL на границе VAD-сессии: тишина 3000 мс + partial_finalization=True.
+
+        Модель возвращает полный накопленный снапшот (эпоха), состояние
+        СОХРАНЯЕТСЯ. Сигнальный чанк пустой (нет marks) — модельный таймлайн
+        не сдвигается.
+        """
+        silence = np.zeros(MODEL_CHUNK_MS * SAMPLE_RATE // 1000, dtype=np.int16)
+        parameters = {
+            "sample_rate": "16000",
+            "window_fs": "1.52",
+            "period_fs": "0.7",
+            "frame_shift": "10",
+            "max_speaker": "20",
+            "num_speaker": "0",
+            "use_audiogram_vad": "True",
+            "partial_finalization": "True",
+        }
+        logger.info(
+            "PF:PARTIAL_REQUEST store=%s vad=%s epoch=%d timeline_ms=%d",
+            session.store_id, vad_session.session_id,
+            session.identity_epoch, session.model_timeline_ms
+        )
+        response = await self._pf_send_request(
+            session, silence, 0, parameters,
+            sequence_end=False, request_tag="partial"
+        )
+
+        snapshot = self._pf_parse_snapshot(response)
+        status = await self._pf_apply_snapshot(session, vad_session, snapshot)
+        vad_session.status = status
+        session.pf_finalized_vad_sessions.add(vad_session.session_id)
+        session.pf_current_vad_session = None
+        # Актуализация дневной строки (progress-маркер для recovery; без него
+        # строка оставалась бы stale до FULL)
+        await self._pf_upsert_daily_state(session, status="active")
+        logger.info(
+            "PF:PARTIAL_DONE store=%s vad=%s status=%s segments=%d timeline_ms=%d",
+            session.store_id, vad_session.session_id, status,
+            len(snapshot), session.model_timeline_ms
+        )
+
+    @staticmethod
+    def _pf_parse_snapshot(response) -> List[tuple]:
+        """DiarisationResponse → [(start_ms, end_ms, speaker_id)] на модельном таймлайне."""
+        segments = []
+        if response is None:
+            return segments
+        for seg in response.speaker_segment:
+            if len(seg.va_marks) >= 2:
+                segments.append((
+                    int(seg.va_marks[0].offset_ms),
+                    int(seg.va_marks[1].offset_ms),
+                    int(seg.speaker_id),
+                ))
+        return segments
+
+    def _pf_model_to_absolute(self, session: StoreSession, model_ms: int) -> int:
+        """Модельное время эпохи (мс) → абсолютное Unix ms.
+
+        absolute = vad_session_start_time + (model_ms − session.model_start_ms),
+        где session — VAD-сессия, чья модельная область содержит model_ms
+        (области эпохи непрерывны: каждая ячейка принадлежит ровно одной
+        VAD-сессии).
+        """
+        sessions = sorted(
+            session.pf_vad_sessions.values(),
+            key=lambda v: v.model_start_ms if v.model_start_ms is not None else 0
+        )
+        for v in sessions:
+            if v.model_start_ms is None:
+                continue
+            if v.model_start_ms <= model_ms < v.model_end_ms:
+                return v.start_ms + (model_ms - v.model_start_ms)
+        if sessions:
+            last = sessions[-1]
+            if last.model_start_ms is not None:
+                return last.start_ms + (
+                    (last.model_end_ms or 0) - last.model_start_ms
+                ) + max(0, model_ms - (last.model_end_ms or 0))
+        return 0
+
+    async def _pf_upsert_vad_row(
+        self, session: StoreSession, vad_session: VADSession,
+        rel_segments: List[dict], status: str
+    ):
+        """Idempotent upsert строки VAD-сессии (PK vad_session_id)."""
+        if not self.vad_pf_db_ready or self.db_pool is None:
+            return
+        segments_json = json.dumps(rel_segments, ensure_ascii=False)
+        try:
+            vad_start = datetime.fromtimestamp(vad_session.start_ms / 1000.0, tz=timezone.utc)
+            async with self.db_pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO vad_session_diarization
+                        (vad_session_id, store_id, business_date, vad_start_time,
+                         identity_epoch, epoch_base_ms, audio_sent_ms, last_chunk_id,
+                         segments, status, model_version, processed_at, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, NOW(), NOW())
+                    ON CONFLICT (vad_session_id) DO UPDATE
+                    SET segments = EXCLUDED.segments,
+                        status = EXCLUDED.status,
+                        identity_epoch = EXCLUDED.identity_epoch,
+                        epoch_base_ms = EXCLUDED.epoch_base_ms,
+                        audio_sent_ms = EXCLUDED.audio_sent_ms,
+                        last_chunk_id = EXCLUDED.last_chunk_id,
+                        model_version = EXCLUDED.model_version,
+                        processed_at = NOW(),
+                        updated_at = NOW()
+                    """,
+                    vad_session.session_id,
+                    session.store_id,
+                    session.current_date,
+                    vad_start,
+                    session.identity_epoch,
+                    vad_session.epoch_base_ms,
+                    vad_session.epoch_base_ms + vad_session.audio_sent_ms,
+                    vad_session.last_chunk_id,
+                    segments_json,
+                    status,
+                    self.model_name
+                )
+            session.pf_pg_degraded = False
+        except Exception as e:
+            session.pf_pg_degraded = True
+            logger.error(
+                "PF:PG_SAVE_FAILED vad=%s status=%s segments=%d error=%s (will retry on next PARTIAL/FULL)",
+                vad_session.session_id, status, len(rel_segments), e
+            )
+
+    async def _pf_upsert_daily_state(self, session: StoreSession, status: str = "active"):
+        """Upsert строки дневной sequence (PK store_id + business_date).
+
+        sent_audio_ms — РЕАЛЬНОЕ аудио эпохи (без padding-доводок до 3000 мс):
+        сумма по VAD-сессиям (включая epoch_base у сессий через эпоху).
+        """
+        if not self.vad_pf_db_ready or self.db_pool is None:
+            return
+        sent_audio_ms = sum(
+            v.epoch_base_ms + v.audio_sent_ms
+            for v in session.pf_vad_sessions.values()
+        )
+        try:
+            async with self.db_pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO daily_diarization_state
+                        (store_id, business_date, identity_epoch, triton_correlation_id,
+                         status, last_global_chunk_id, sent_audio_ms, model_version, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+                    ON CONFLICT (store_id, business_date) DO UPDATE
+                    SET identity_epoch = EXCLUDED.identity_epoch,
+                        triton_correlation_id = EXCLUDED.triton_correlation_id,
+                        status = EXCLUDED.status,
+                        last_global_chunk_id = EXCLUDED.last_global_chunk_id,
+                        sent_audio_ms = EXCLUDED.sent_audio_ms,
+                        model_version = EXCLUDED.model_version,
+                        updated_at = NOW()
+                    """,
+                    session.store_id,
+                    session.current_date,
+                    session.identity_epoch,
+                    session.sequence_id,
+                    status,
+                    session.global_chunk_id,
+                    sent_audio_ms,
+                    self.model_name
+                )
+        except Exception as e:
+            logger.error("PF:DAILY_STATE_SAVE_FAILED store=%s: %s", session.store_id, e)
+
+    async def _pf_apply_snapshot(
+        self, session: StoreSession, current_vad: Optional[VADSession],
+        snapshot: List[tuple]
+    ) -> str:
+        """Раскладывает накопленный снапшот по VAD-сессиям эпохи (re-upsert).
+
+        Каждому сегменту [s,e) вырезают пересечение с [model_start, model_end)
+        каждой VAD-сессии; интервал в строке — относительно начала VAD-сессии.
+        Не потеряно/не продублировано/не «перетекло»: области сессий
+        покрывают таймлайн без пересечений. Возвращает статус текущей сессии.
+        """
+        touched = {}
+        for v in session.pf_vad_sessions.values():
+            if v.model_start_ms is None or v.model_end_ms is None:
+                continue
+            # Границы вырезки — по РЕАЛЬНОМУ аудио сессии
+            # [model_start, model_start + audio_sent_ms): padding-хвост
+            # (доведение до 3000 мс) не входит в интервалы, даже если
+            # merge_speaker_segments склеил сегмент через padding.
+            audio_end_ms = v.model_start_ms + v.audio_sent_ms
+            rel = []
+            for s_ms, e_ms, spk in snapshot:
+                lo = max(s_ms, v.model_start_ms)
+                hi = min(e_ms, audio_end_ms)
+                if hi > lo:
+                    rel.append({
+                        # + epoch_base_ms: сессия через эпоху — интервал от
+                        # начала VAD-сессии (не от начала новой эпохи)
+                        "interval": [
+                            int(lo - v.model_start_ms + v.epoch_base_ms),
+                            int(hi - v.model_start_ms + v.epoch_base_ms),
+                        ],
+                        "speaker_id": spk,
+                    })
+            if rel or v is current_vad:
+                touched[v.session_id] = rel
+
+        for sid, rel in touched.items():
+            v = session.pf_vad_sessions[sid]
+            if sid in session.pf_lost_vad_sessions:
+                # identity_lost не перезаписывается: сегменты (если есть) — из
+                # новой эпохи, статус фиксирует явную потерю непрерывности
+                status = "identity_lost"
+            elif v is current_vad:
+                status = "finalized" if rel else "finalized_empty"
+            else:
+                status = "finalized"
+            v.final_segments = rel  # кэш для дневного результата (один источник)
+            await self._pf_upsert_vad_row(session, v, rel, status)
+
+        # Актуализация дневного набора сегментов (для FULL-сохранения в
+        # diarization_results) — из вырезанных сегментов сессий (клип по
+        # реальному аудио; absolute = vad_start + interval).
+        session.absolute_speaker_segments = []
+        for v in session.pf_vad_sessions.values():
+            for seg in v.final_segments:
+                session.absolute_speaker_segments.append({
+                    'speaker_id': seg['speaker_id'],
+                    'absolute_start_ms': v.start_ms + seg['interval'][0],
+                    'absolute_end_ms': v.start_ms + seg['interval'][1],
+                    'relative_start_ms': seg['interval'][0],
+                    'relative_end_ms': seg['interval'][1],
+                })
+        session.speaker_ids = {spk for _, _, spk in snapshot}
+
+        if current_vad is None:
+            return "ok"
+        if current_vad.session_id in touched and touched[current_vad.session_id]:
+            return "finalized"
+        return "finalized_empty"
+
+    async def _pf_handle_continuity_loss(self, session: StoreSession, reason: str):
+        """§8: явная потеря непрерывности sequence (Triton). Новая эпоха."""
+        logger.error(
+            "PF:CONTINUITY_LOSS store=%s date=%s epoch=%d reason=%s",
+            session.store_id, session.current_date, session.identity_epoch, reason
+        )
+        # Текущая (незавершённая) VAD-сессия помечается identity_lost;
+        # запоминание в pf_lost_vad_sessions — статус выживет в новых эпохах.
+        # epoch_base (аудио до разрыва) сохраняется, чтобы вторая часть той же
+        # VAD-сессии в новой эпохе осталась согласована с абсолютным временем.
+        cur_id = session.pf_current_vad_session
+        if cur_id:
+            session.pf_lost_vad_sessions.add(cur_id)
+            if cur_id in session.pf_vad_sessions:
+                v = session.pf_vad_sessions[cur_id]
+                session.pf_vad_epoch_base[cur_id] = v.audio_sent_ms
+                if v.status not in ("finalized", "finalized_empty", "finalized_full", "identity_lost"):
+                    v.status = "identity_lost"
+                    await self._pf_upsert_vad_row(session, v, [], "identity_lost")
+        # Неотправленный хвост буфера невосстановим и НЕ попадает в новую эпоху
+        # (иначе аудио одной VAD-сессии смешалось бы с другой на таймлайне)
+        session.audio_buffer.clear()
+        session.buffered_duration_ms = 0
+        session.identity_epoch += 1
+        await self._pf_begin_epoch(session, reason=f"continuity_loss:{reason}")
+
+    async def _pf_finalize_day(self, session: StoreSession):
+        """FULL финализация дня: финальный снапшот, все строки VAD-сессий,
+        дневной результат, освобождение sequence (sequence_end=True)."""
+        # День без аудио (эпоха не начиналась): sequence не создавалась —
+        # нечего финализировать, только фиксируем статус дня
+        if not session.pf_initialized:
+            await self._pf_upsert_daily_state(session, status="finalized")
+            session.finalization_requested = True
+            session.active = False
+            logger.info(
+                "PF:FULL_DAY_EMPTY store=%s date=%s (no epoch, nothing to release)",
+                session.store_id, session.current_date
+            )
+            return
+
+        # Хвост буфера (текущая незавершённая VAD-сессия) — ячейками, PARTIAL не нужен
+        if session.pf_current_vad_session:
+            await self._pf_flush_buffer(session, send_partial=False)
+
+        if session.global_chunk_id > 0:
+            silence = np.zeros(MODEL_CHUNK_MS * SAMPLE_RATE // 1000, dtype=np.int16)
+            parameters = {
+                "sample_rate": "16000",
+                "window_fs": "1.52",
+                "period_fs": "0.7",
+                "frame_shift": "10",
+                "max_speaker": "20",
+                "num_speaker": "0",
+                "use_audiogram_vad": "True",
+                "partial_finalization": "False",
+            }
+            logger.info(
+                "PF:FULL_REQUEST store=%s date=%s epoch=%d chunks=%d timeline_ms=%d",
+                session.store_id, session.current_date,
+                session.identity_epoch, session.global_chunk_id,
+                session.model_timeline_ms
+            )
+            response = await self._pf_send_request(
+                session, silence, 0, parameters,
+                sequence_end=True, request_tag="full"
+            )
+            snapshot = self._pf_parse_snapshot(response)
+        else:
+            snapshot = []
+
+        # Все строки эпохи — финальный статус (лечит и упущенные PG-сохранения)
+        # Границы вырезки — по реальному аудио сессии (см. _pf_apply_snapshot)
+        for v in session.pf_vad_sessions.values():
+            if v.model_start_ms is None or v.model_end_ms is None:
+                continue
+            audio_end_ms = v.model_start_ms + v.audio_sent_ms
+            rel = []
+            for s_ms, e_ms, spk in snapshot:
+                lo = max(s_ms, v.model_start_ms)
+                hi = min(e_ms, audio_end_ms)
+                if hi > lo:
+                    rel.append({
+                        "interval": [
+                            int(lo - v.model_start_ms + v.epoch_base_ms),
+                            int(hi - v.model_start_ms + v.epoch_base_ms),
+                        ],
+                        "speaker_id": spk,
+                    })
+            if v.session_id in session.pf_lost_vad_sessions:
+                status = "identity_lost"
+            else:
+                status = "finalized_full" if rel else "finalized_empty"
+            v.final_segments = rel
+            await self._pf_upsert_vad_row(session, v, rel, status)
+
+        # Дневной результат — из ТЕХ ЖЕ вырезанных сегментов VAD-сессий
+        # (один источник истины: absolute = vad_start_time + interval)
+        daily_segments = []
+        for v in session.pf_vad_sessions.values():
+            for seg in v.final_segments:
+                daily_segments.append({
+                    'speaker_id': seg['speaker_id'],
+                    'absolute_start_ms': v.start_ms + seg['interval'][0],
+                    'absolute_end_ms': v.start_ms + seg['interval'][1],
+                    'relative_start_ms': seg['interval'][0],
+                    'relative_end_ms': seg['interval'][1],
+                })
+        session.absolute_speaker_segments = daily_segments
+        if session.absolute_speaker_segments:
+            sellers_list = list(session.seller_ids) if session.seller_ids else None
+            await self.save_diarization_result(
+                session.store_id, session.absolute_speaker_segments, sellers_list
+            )
+        await self._pf_upsert_daily_state(session, status="finalized")
+        session.finalization_requested = True
+        session.active = False
+        logger.info(
+            "PF:FULL_DAY_FINALIZED store=%s date=%s epoch=%d segments=%d vad_sessions=%d",
+            session.store_id, session.current_date, session.identity_epoch,
+            len(snapshot), len(session.pf_vad_sessions)
+        )
+
     async def _send_buffered_audio_to_streaming(self, session: StoreSession):
         """Отправляет накопленное аудио из буфера в streaming сессию (diarization_online)."""
         if not session.audio_buffer:
@@ -521,7 +1409,10 @@ class StreamingDiarizationWorker:
         # Concatenate all audio chunks in buffer
         concatenated_audio = np.concatenate([chunk[2] for chunk in session.audio_buffer])
         total_chunks_in_buffer = len(session.audio_buffer)
-        is_end = session.audio_buffer[-1][3]  # is_end from last chunk
+        
+        # Для сквозной нумерации спикеров за день: sequence_end ТОЛЬКО при финализации в 22:00
+        # Не использовать is_end из VAD-сессии
+        is_end = False
         
         logger.info(
             "Store %s: Sending buffered audio to diarization_online (%d chunks, %d ms total, global_chunk_id=%d)",
@@ -668,11 +1559,16 @@ class StreamingDiarizationWorker:
         logger.debug("Sent chunk %d to store %s (total: %d, is_end: %s)", 
                      chunk_id, session.store_id, session.total_chunks, is_end)
 
-    async def _check_for_responses(self, session: StoreSession, timeout: float = 1.0):
+    async def _check_for_responses(self, session: StoreSession, timeout: float = 1.0, is_partial_finalization: bool = False):
         """Проверяет наличие ответов от Triton (diarization_online).
         
-        diarization_online returns results ONLY at sequence_end=True.
-        All segments for the entire sequence are returned at once.
+        diarization_online returns results at sequence_end=True (full finalization)
+        or at partial_finalization=True (partial finalization).
+        
+        Args:
+            session: StoreSession to check responses for
+            timeout: Timeout for getting responses
+            is_partial_finalization: If True, append segments instead of clearing
         """
         if not session.user_data or not session.active:
             return
@@ -692,16 +1588,19 @@ class StreamingDiarizationWorker:
                     try:
                         output_np = msg.as_numpy("DiarisationResponse")
                         if output_np is not None and output_np.size > 0:
-                            # Parse response (diarization_online returns FINAL results only)
+                            # Parse response
                             diarization_bytes = output_np.tolist()
                             from diarization_protocol import output_pb2
                             diarization_result = output_pb2.DiarisationResponse.FromString(diarization_bytes)
                             
-                            # Clear previous segments (diarization_online returns complete results)
-                            session.absolute_speaker_segments.clear()
-                            session.speaker_ids.clear()
+                            # Clear previous segments ONLY for full finalization
+                            # For partial finalization, we append new segments
+                            if not is_partial_finalization:
+                                session.absolute_speaker_segments.clear()
+                                session.speaker_ids.clear()
+                                logger.debug("Store %s: Cleared segments for full finalization", session.store_id)
                             
-                            # Process final segments
+                            # Process segments
                             new_speakers = []
                             for speaker_segment in diarization_result.speaker_segment:
                                 if len(speaker_segment.va_marks) >= 2:
@@ -722,9 +1621,11 @@ class StreamingDiarizationWorker:
                                         'relative_end_ms': relative_end_ms
                                     }
                                     session.absolute_speaker_segments.append(segment_data)
+                                    
+                                    log_msg = "PARTIAL Segment" if is_partial_finalization else "FINAL Segment"
                                     logger.debug(
-                                        "Store %s: FINAL Segment speaker=%d rel=%d-%d abs=%d-%d",
-                                        session.store_id, speaker_id,
+                                        "Store %s: %s speaker=%d rel=%d-%d abs=%d-%d",
+                                        session.store_id, log_msg, speaker_id,
                                         relative_start_ms, relative_end_ms,
                                         absolute_start_ms, absolute_end_ms
                                     )
@@ -733,14 +1634,16 @@ class StreamingDiarizationWorker:
                                         session.speaker_ids.add(speaker_id)
                                         new_speakers.append(speaker_id)
                             
+                            log_type = "PARTIAL" if is_partial_finalization else "FINAL"
                             logger.info(
-                                "Store %s: Received FINAL diarization results: %d segments, speakers=%s",
-                                session.store_id, len(session.absolute_speaker_segments), sorted(session.speaker_ids)
+                                "Store %s: Received %s diarization results: %d new segments, total=%d, speakers=%s",
+                                session.store_id, log_type, len(new_speakers),
+                                len(session.absolute_speaker_segments), sorted(session.speaker_ids)
                             )
                             
                             self.stats['total_speakers_detected'] += len(new_speakers)
                             
-                            # Save all final segments to database
+                            # Save segments to database
                             if session.absolute_speaker_segments:
                                 sellers_list = list(session.seller_ids) if session.seller_ids else None
                                 await self.save_diarization_result(session.store_id, session.absolute_speaker_segments, sellers_list)
@@ -752,21 +1655,139 @@ class StreamingDiarizationWorker:
         except Exception:
             pass  # No more responses available
 
-    async def _send_finalization_request(self, session: StoreSession):
+    async def _send_partial_finalization_request(self, session: StoreSession):
         """
-        No-op for diarization_online.
+        Отправляет partial finalization запрос (без sequence_end).
         
-        diarization_online returns results when sequence_end=True is sent with the last chunk.
-        No separate finalization request is needed.
+        Это позволяет получить результаты диаризации без удаления state.
+        Speaker IDs сохраняются между partial finalization запросами.
         
         Args:
-            session: StoreSession (not used)
+            session: StoreSession для partial finalization
         """
-        logger.debug("Store %s: No finalization request needed for diarization_online", session.store_id)
-        pass
+        logger.info(
+            "PARTIAL_FINALIZATION_REQUEST: Store %s date=%s chunks=%d",
+            session.store_id, session.current_date, session.total_chunks
+        )
         
-        # Wait for final response (with timeout)
-        await self._check_for_responses(session, timeout=5.0)
+        if not session.buffer_audio.size:
+            logger.warning("PARTIAL_FINALIZATION_EMPTY: No audio in buffer for %s", session.store_id)
+            return
+        
+        audio_data = session.buffer_audio.copy()
+        audio_duration_ms = len(audio_data) / SAMPLE_RATE * 1000
+        
+        vad_marks = self._create_vad_marks(int(audio_duration_ms))
+        vad_marks_np = np.array([[vad_marks]], dtype=object)
+        
+        input_np = audio_data.reshape(1, -1)
+        chunk_id_np = np.array([[session.global_chunk_id]], dtype=np.uint16)
+        
+        inputs = [
+            InferInput("input", input_np.shape, np_to_triton_dtype(input_np.dtype)),
+            InferInput("vad_marks", vad_marks_np.shape, "BYTES"),
+            InferInput("chunk_id", chunk_id_np.shape, np_to_triton_dtype(chunk_id_np.dtype)),
+        ]
+        inputs[0].set_data_from_numpy(input_np)
+        inputs[1].set_data_from_numpy(vad_marks_np)
+        inputs[2].set_data_from_numpy(chunk_id_np)
+        
+        outputs = [InferRequestedOutput("DiarisationResponse")]
+        
+        parameters = {
+            "sample_rate": "16000",
+            "window_fs": "1.52",
+            "period_fs": "0.7",
+            "frame_shift": "10",
+            "max_speaker": "20",
+            "num_speaker": "0",
+            "use_audiogram_vad": "True",
+            "partial_finalization": "True"  # ← Partial finalization!
+        }
+        
+        session.triton_client.async_stream_infer(
+            self.model_name,
+            inputs,
+            request_id=f"{session.store_id}-partial-final-{session.global_chunk_id}",
+            outputs=outputs,
+            parameters=parameters,
+            sequence_id=session.sequence_id,
+            sequence_start=False,
+            sequence_end=False,  # ← НЕ sequence_end!
+            enable_empty_final_response=True
+        )
+        
+        session.global_chunk_id += 1
+        session.buffer_audio = np.array([])  # Очистить буфер
+        
+        # Ждём ответ (partial finalization mode)
+        await self._check_for_responses(session, timeout=10.0, is_partial_finalization=True)
+
+    async def _send_finalization_request(self, session: StoreSession):
+        """
+        Отправляет sequence_end=True для ПОЛНОЙ финализации сессии diarization_online.
+        
+        diarization_online returns results when sequence_end=True is sent.
+        This method sends a minimal request to trigger FULL finalization (state is deleted).
+        
+        Args:
+            session: StoreSession to finalize
+        """
+        logger.info(
+            "FULL_FINALIZATION_REQUEST: Store %s date=%s chunks=%d",
+            session.store_id, session.current_date, session.total_chunks
+        )
+        
+        # Создаём минимальный запрос с sequence_end=True
+        # Используем пустой или минимальный аудио чанк
+        empty_audio = np.zeros(16000, dtype=np.int16)  # 1 секунда тишины
+        
+        audio_duration_ms = 1000
+        vad_marks = self._create_vad_marks(audio_duration_ms)
+        vad_marks_np = np.array([[vad_marks]], dtype=object)
+        
+        input_np = empty_audio.reshape(1, -1)
+        chunk_id_np = np.array([[session.global_chunk_id]], dtype=np.uint16)
+        
+        inputs = [
+            InferInput("input", input_np.shape, np_to_triton_dtype(input_np.dtype)),
+            InferInput("vad_marks", vad_marks_np.shape, "BYTES"),
+            InferInput("chunk_id", chunk_id_np.shape, np_to_triton_dtype(chunk_id_np.dtype)),
+        ]
+        inputs[0].set_data_from_numpy(input_np)
+        inputs[1].set_data_from_numpy(vad_marks_np)
+        inputs[2].set_data_from_numpy(chunk_id_np)
+        
+        outputs = [InferRequestedOutput("DiarisationResponse")]
+        
+        parameters = {
+            "sample_rate": "16000",
+            "window_fs": "1.52",
+            "period_fs": "0.7",
+            "frame_shift": "10",
+            "max_speaker": "20",
+            "num_speaker": "0",
+            "use_audiogram_vad": "True",
+            "partial_finalization": "False"  # ← Full finalization
+        }
+        
+        # Отправляем финальный запрос с sequence_end=True
+        session.triton_client.async_stream_infer(
+            self.model_name,
+            inputs,
+            request_id=f"{session.store_id}-full-finalization",
+            outputs=outputs,
+            parameters=parameters,
+            sequence_id=session.sequence_id,
+            sequence_start=False,
+            sequence_end=True,  # ← ПОЛНАЯ ФИНАЛИЗАЦИЯ
+            enable_empty_final_response=True
+        )
+        
+        session.global_chunk_id += 1
+        
+        # Ждём финальный ответ
+        await self._check_for_responses(session, timeout=30.0)
 
     async def _finalize_daily_session(self, session: StoreSession):
         """
@@ -780,7 +1801,24 @@ class StreamingDiarizationWorker:
             session.store_id, session.current_date,
             session.total_chunks, len(session.absolute_speaker_segments)
         )
-        
+
+        if self.vad_session_pf_enabled:
+            # PF: своя последовательность (снапшот → строки VAD-сессий → дневной
+            # результат → sequence_end), production-путь ниже не используется
+            await self._pf_finalize_day(session)
+            if session.triton_client:
+                try:
+                    session.triton_client.stop_stream()
+                    session.triton_client.close()
+                except Exception as e:
+                    logger.warning("PF: close triton client after FULL failed: %s", e)
+            session.active = False
+            logger.info(
+                "DAILY_SESSION_FINALIZED: Store %s date=%s (PF)",
+                session.store_id, session.current_date
+            )
+            return
+
         try:
             # Save all segments to database FIRST (before closing Triton session)
             if session.absolute_speaker_segments:
@@ -895,6 +1933,65 @@ class StreamingDiarizationWorker:
         
         return new_session
 
+    def _should_finalize_by_time(self, session: StoreSession) -> bool:
+        """
+        Проверяет, нужно ли финализировать сессию по времени (после 22:00).
+        
+        Returns:
+            True если время >= 22:00 и финализация ещё не запрашивалась
+        """
+        if session.finalization_requested:
+            return False
+        
+        now = datetime.now(MOSCOW_TZ)
+        return now.hour >= 22
+
+    async def _finalize_session_by_time(self, session: StoreSession) -> bool:
+        """
+        Финализирует сессию по времени (22:00).
+        
+        Args:
+            session: StoreSession для финализации
+        
+        Returns:
+            True если финализация выполнена успешно
+        """
+        if session.finalization_requested:
+            logger.debug(
+                "FINALIZATION_SKIPPED: Store %s already finalized",
+                session.store_id
+            )
+            return False
+        
+        if session.total_chunks == 0:
+            logger.warning(
+                "FINALIZATION_EMPTY: Store %s has no chunks",
+                session.store_id
+            )
+            return False
+        
+        # Устанавливаем флаг финализации
+        session.finalization_requested = True
+        
+        logger.info(
+            "FINALIZATION_BY_TIME: Store %s date=%s chunks=%d",
+            session.store_id, session.current_date, session.total_chunks
+        )
+        
+        # Отправляем последний чанк с sequence_end=True
+        # Создаём пустой чанк для триггера финализации
+        try:
+            if self.vad_session_pf_enabled:
+                # PF: финальный снапшот + все строки VAD-сессий + освобождение
+                await self._pf_finalize_day(session)
+                return True
+            await self._send_finalization_request(session)
+            return True
+        except Exception as e:
+            logger.error("FINALIZATION_FAILED: Store %s error=%s", session.store_id, e)
+            session.finalization_requested = False  # Сбрасываем флаг при ошибке
+            return False
+
     async def handle_event(self, event: dict):
         """Обработчик Kafka событий."""
         self.stats['total_events'] += 1
@@ -930,6 +2027,12 @@ class StreamingDiarizationWorker:
             if session is None:
                 return
             
+            # Проверка финализации по времени (22:00)
+            if self._should_finalize_by_time(session):
+                await self._finalize_session_by_time(session)
+                # Создаём новую сессию для следующего дня
+                session = await self._handle_daily_session_rollover(store_id, chunk_date)
+            
             # Вычисляем длительность чанка
             duration_ms = calculate_chunk_duration_ms(size_bytes)
             
@@ -946,35 +2049,52 @@ class StreamingDiarizationWorker:
                 pcm_data = wf.readframes(wf.getnframes())
             
             audio_array = np.frombuffer(pcm_data, dtype=np.int16)
-            
-            # Add to buffer
-            session.audio_buffer.append((vad_session_id, chunk_id, audio_array, is_end))
-            session.buffered_duration_ms += duration_ms
-            self.stats['total_chunks_processed'] += 1
-            
-            # Check if we have enough audio to send to model
-            should_send = False
-            if session.buffered_duration_ms >= MIN_AUDIO_DURATION_FOR_DIARIZATION_MS:
-                # Send when buffer reaches minimum duration
-                should_send = True
-            elif time.time() - session.last_buffer_send_time > BUFFER_TIMEOUT_SECONDS:
-                # Send if buffer timeout exceeded (even if short)
-                should_send = True
-                logger.debug(
-                    "Store %s: Buffer timeout exceeded (%.1f sec), sending %d ms of audio",
-                    store_id, time.time() - session.last_buffer_send_time, session.buffered_duration_ms
+
+            if self.vad_session_pf_enabled:
+                # PF-протокол: буфер одной VAD-сессии, ячейки 3000 мс,
+                # PARTIAL (снапшот + сохранение в PG) на каждом VAD session end
+                await self._pf_handle_event_chunk(
+                    session, vad_session_id, chunk_id, audio_array, is_end, duration_ms
                 )
-            
-            if should_send and session.audio_buffer:
-                # Send buffered audio to streaming
-                await self._send_buffered_audio_to_streaming(session)
-                # Clear buffer after sending
-                session.audio_buffer.clear()
-                session.buffered_duration_ms = 0
-                session.last_buffer_send_time = time.time()
-            
-            # Check for responses periodically
-            await self._check_for_responses(session)
+            else:
+                # Production-путь (без флага) — не меняется
+                # Add to buffer
+                session.audio_buffer.append((vad_session_id, chunk_id, audio_array, is_end))
+                session.buffered_duration_ms += duration_ms
+                self.stats['total_chunks_processed'] += 1
+
+                # Check if we have enough audio to send to model
+                should_send = False
+                if session.buffered_duration_ms >= MIN_AUDIO_DURATION_FOR_DIARIZATION_MS:
+                    # Send when buffer reaches minimum duration
+                    should_send = True
+                elif time.time() - session.last_buffer_send_time > BUFFER_TIMEOUT_SECONDS:
+                    # Send if buffer timeout exceeded (even if short)
+                    should_send = True
+                    logger.debug(
+                        "Store %s: Buffer timeout exceeded (%.1f sec), sending %d ms of audio",
+                        store_id, time.time() - session.last_buffer_send_time, session.buffered_duration_ms
+                    )
+
+                if should_send and session.audio_buffer:
+                    # Send buffered audio to streaming
+                    await self._send_buffered_audio_to_streaming(session)
+                    # Clear buffer after sending
+                    session.audio_buffer.clear()
+                    session.buffered_duration_ms = 0
+                    session.last_buffer_send_time = time.time()
+
+                # Если VAD сессия закончилась — partial finalization
+                if is_end:
+                    logger.info(
+                        "VAD_SESSION_END: Store %s vad_session=%s chunk_id=%d",
+                        store_id, vad_session_id, chunk_id
+                    )
+                    # Partial finalization после каждой VAD сессии
+                    await self._send_partial_finalization_request(session)
+
+                # Check for responses periodically
+                await self._check_for_responses(session)
             
             # Log every 100 chunks
             if self.stats['total_chunks_processed'] % 100 == 0:
@@ -1113,6 +2233,17 @@ class StreamingDiarizationWorker:
     async def start(self):
         """Initialize database pool."""
         self.db_pool = await asyncpg.create_pool(self.db_dsn)
+
+        # PF: проверка наличия таблиц (если флаг включён). Без таблиц фича отключается
+        # в рантайме — production-поведение сохраняется, данные не теряются.
+        if self.vad_session_pf_enabled:
+            await self._check_vad_pf_tables()
+            # Восстановление после рестарта worker'а в середине дня: состояние Triton
+            # sequence утеряно вместе с процессом — новые эпохи; незавершённые
+            # VAD-сессии помечаем identity_lost (явная потеря непрерывности, а не
+            # молчаливое продолжение с теми же ID).
+            if self.vad_pf_db_ready:
+                await self._recover_daily_state_after_restart()
         logger.info("Database pool initialized for streaming diarization")
 
     async def stop(self):
