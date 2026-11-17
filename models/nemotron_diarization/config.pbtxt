@@ -1,0 +1,131 @@
+# Nemotron 3 Diarization — experimental stateful streaming speaker diarization.
+#
+# Logical day streams: session_id = "YYYY-MM-DD_STORE_ID".
+# Speaker identity is preserved across VAD sessions of the same day via the
+# model's Arrival-Order Speaker Cache (AOSC); gaps are zero-padded by the model.
+#
+# See docs/NEMOTRON_DIARIZATION_TRITON.md for the full API and examples.
+#
+# NOTE: experimental model. The existing `diarization` / `diarization_online`
+# models are NOT modified. Unload with:
+#   POST /v2/models/nemotron_diarization/unload?repository=/mnt/models
+
+name: "nemotron_diarization"
+backend: "python"
+# All inputs/outputs are rank-2 with batch=1 (same convention as the
+# production python models).
+#
+# CONFIG REQUIREMENTS for this Triton build (learned by experiment,
+# see docs/NEMOTRON_DIARIZATION_TRITON.md "Triton build quirks"):
+#  - KIND_CPU instance: the python stub of this build mis-handles STRING
+#    (BYTES) tensors on KIND_GPU instances. torch still runs the real GPU
+#    inference (cuda:0) inside the model code.
+#  - dims: [-1] on every input (production pattern). Fixed dims: [1] on a
+#    STRING input makes the server write a buffer the 2024 python stub
+#    cannot deserialize (crash: uncaught exception in C++ -> stub dies).
+#  - dynamic_batching: production pattern; the gRPC client sends
+#    batch=1 rank-2 tensors.
+max_batch_size: 1
+dynamic_batching {
+  preferred_batch_size: [ 1 ]
+}
+
+input [
+  {
+    name: "pcm"
+    data_type: TYPE_INT16
+    dims: [ -1 ]
+  },
+  {
+    name: "sample_rate"
+    data_type: TYPE_INT64
+    dims: [ -1 ]
+  },
+  {
+    name: "session_id"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  },
+  {
+    name: "mode"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  },
+  {
+    name: "is_first"
+    data_type: TYPE_BOOL
+    dims: [ -1 ]
+  },
+  {
+    name: "is_last"
+    data_type: TYPE_BOOL
+    dims: [ -1 ]
+  },
+  {
+    name: "t_start"
+    data_type: TYPE_FP32
+    dims: [ -1 ]
+  }
+]
+
+output [
+  {
+    name: "segments"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  },
+  {
+    name: "stream_state"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  },
+  {
+    name: "error"
+    data_type: TYPE_STRING
+    dims: [ -1 ]
+  }
+]
+
+instance_group [
+  {
+    count: 1
+    kind: KIND_CPU
+  }
+]
+
+parameters [
+  # Execution environment: a Python env with torch (cu12x) + transformers.
+  # Directory form (already extracted); a tarball path also works — Triton
+  # extracts it to a temporary dir on model load.
+  {
+    key: "EXECUTION_ENV_PATH"
+    value: { string_value: "/opt/tritonserver/nemotron-diarization-env" }
+  },
+  # Local HF-format checkpoint (config.json + model.safetensors +
+  # processor_config.json), sha256-verified against nvidia/Nemotron-3-Diarization.
+  {
+    key: "model_dir"
+    value: { string_value: "/mnt/models/nemotron_diarization/model_files" }
+  },
+  # Streaming geometry: "low_latency" (1.04 s), "very_low_latency" (0.64 s),
+  # "ultra_low_latency" (0.32 s).
+  {
+    key: "streaming_mode"
+    value: { string_value: "low_latency" }
+  },
+  # Max zero-padded gap (sec) between two chunks of one day stream.
+  {
+    key: "max_gap_sec"
+    value: { string_value: "3600" }
+  },
+  # Max concurrent day-stream sessions held in memory.
+  {
+    key: "max_sessions"
+    value: { string_value: "256" }
+  },
+  # extract_speaker_dict threshold (per-frame speaker probability).
+  {
+    key: "threshold"
+    value: { string_value: "0.5" }
+  }
+]
