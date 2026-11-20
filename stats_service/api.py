@@ -65,6 +65,101 @@ except Exception as _vad_timeline_err:  # noqa: BLE001
             status_code=503,
         )
 
+# Стенд «Nemotron Diarization» /nemotron-diarization (отдельный модуль).
+# Guarded import: при ошибке импорта страница отключается, остальной сервис
+# работает без изменений. Инференс — только Triton HTTP (requests), gRPC не
+# требуется, поэтому стенд доступен и в production-образе.
+try:
+    from stats_service import nemotron_bench as _nemotron_bench
+
+    app.include_router(_nemotron_bench.router)
+
+    @app.get("/nemotron-diarization", response_class=HTMLResponse)
+    def _nemotron_bench_page():
+        return _nemotron_bench.page()
+
+except Exception as _nemotron_bench_err:  # noqa: BLE001
+    _nemotron_bench_unavailable_reason = str(_nemotron_bench_err)
+
+    @app.get("/nemotron-diarization", response_class=HTMLResponse)
+    def _nemotron_bench_unavailable():
+        return HTMLResponse(
+            "<h3>Nemotron Diarization</h3><p>Страница недоступна в этой сборке: "
+            + _nemotron_bench_unavailable_reason + "</p>",
+            status_code=503,
+        )
+
+# Стенд «Nemotron Offline Diarization» /nemotron-offline (отдельный модуль):
+# офлайн-диаризация файла, загруженного с PC (без S3/магазина/окна).
+# Тот же guarded-import и тот же Triton-HTTP протокол, что и /nemotron-diarization.
+try:
+    from stats_service import nemotron_offline as _nemotron_offline
+
+    app.include_router(_nemotron_offline.router)
+
+    @app.get("/nemotron-offline", response_class=HTMLResponse)
+    def _nemotron_offline_page():
+        return _nemotron_offline.page()
+
+except Exception as _nemotron_offline_err:  # noqa: BLE001
+    _nemotron_offline_unavailable_reason = str(_nemotron_offline_err)
+
+    @app.get("/nemotron-offline", response_class=HTMLResponse)
+    def _nemotron_offline_unavailable():
+        return HTMLResponse(
+            "<h3>Nemotron Offline Diarization</h3><p>Страница недоступна в этой "
+            "сборке: " + _nemotron_offline_unavailable_reason + "</p>",
+            status_code=503,
+        )
+
+# Стенд «Diarization Merge» /diarization-merge (отдельный модуль):
+# объединяет ГОТОВЫЕ результаты /diarization-test и /nemotron-offline одного
+# и того же аудио (SHA256-проверка) через детерминированный конфликт-анализ и
+# LLM-согласование. НЕ запускает модели/Тriton — только чтение артефактов,
+# исходного WAV и LLM (OpenAI-совместимый HTTP).
+try:
+    from stats_service import diarization_merge as _diar_merge
+
+    app.include_router(_diar_merge.router)
+
+    @app.get("/diarization-merge", response_class=HTMLResponse)
+    def _diar_merge_page():
+        return _diar_merge._page()
+
+except Exception as _diar_merge_err:  # noqa: BLE001
+    _diar_merge_unavailable_reason = str(_diar_merge_err)
+
+    @app.get("/diarization-merge", response_class=HTMLResponse)
+    def _diar_merge_unavailable():
+        return HTMLResponse(
+            "<h3>Diарization Merge</h3><p>Страница недоступна в этой сборке: "
+            + _diar_merge_unavailable_reason + "</p>",
+            status_code=503,
+        )
+
+# Стенд «Diarization Merge — новая концепция» /diarization-merge/concept
+# (отдельный модуль, read-only): прослушивание и сравнение concept_sim.json
+# с TESTFULLLLM2 по исходному WAV (SHA256-проверка). Без LLM и пересчёта.
+try:
+    from stats_service import diarization_merge_concept_page as _diar_concept
+
+    app.include_router(_diar_concept.router)
+
+    @app.get("/diarization-merge/concept", response_class=HTMLResponse)
+    def _diar_concept_page():
+        return _diar_concept._page()
+
+except Exception as _diar_concept_err:  # noqa: BLE001
+    _diar_concept_unavailable_reason = str(_diar_concept_err)
+
+    @app.get("/diarization-merge/concept", response_class=HTMLResponse)
+    def _diar_concept_unavailable():
+        return HTMLResponse(
+            "<h3>Diарization Merge — концепция</h3><p>Страница недоступна в этой сборке: "
+            + _diar_concept_unavailable_reason + "</p>",
+            status_code=503,
+        )
+
 REPORT_DIR = Path(
     os.getenv(
         "REPORT_OUTPUT_DIR",
@@ -457,6 +552,9 @@ INDEX_HTML = """<!doctype html>
       <a href="/audio" class="nav-link">Скачать аудио по отчётам</a>
       <a href="/audio/time-range" class="nav-link">Скачать аудио по времени</a>
       <a href="/mic-monitoring" class="nav-link">Мониторинг микрофонов</a>
+      <a href="/diarization-test" class="nav-link">Стенд офлайн-диаризации (diarization-test)</a>
+      <a href="/nemotron-diarization" class="nav-link">Nemotron Diarization</a>
+      <a href="/nemotron-offline" class="nav-link">Nemotron Offline Diarization (загрузка файла)</a>
     </div>
   </main>
 

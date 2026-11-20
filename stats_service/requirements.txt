@@ -16,3 +16,6 @@ grpcio>=1.50.0
 protobuf>=4.21.0
 tritonclient>=2.30.0
 packaging
+# Стенд /nemotron-offline: декодирование MP3/FLAC/OGG (WAV — модуль wave).
+# Без пакета стенд работает в WAV-only режиме с явной ошибкой 501.
+soundfile>=0.12.0

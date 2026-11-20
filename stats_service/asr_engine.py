@@ -18,6 +18,7 @@ max_full_len=1300 кадров (~13с state, ~55с суммарного стри
 """
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -26,6 +27,19 @@ import numpy as np
 from stats_service import asr_output_pb2 as pb2
 
 logger = logging.getLogger("stats_service.asr_engine")
+
+# Статс-API не вызывает basicConfig (см. scheduler.py — другой процесс):
+# без хендлера INFO-записи не попадают в docker logs вовсе (только
+# WARNING+ через lastResort). Локальный хендлер модуля — диагностика
+# ASR-ветки; propagate=False, чтобы не дублировать, если app когда-
+# нибудь настроит логирование.
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter(
+        "%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logger.addHandler(_h)
+    logger.propagate = False
 
 ASR_TRITON_URL = os.getenv("TRITON_ASR_URL", "triton-asr:8001")
 ONLINE_MODEL = "emformer_conformer_online_baseline_v1"
@@ -63,14 +77,22 @@ class AsrResult:
 
 
 class AsrBranch:
-    """Одна ASR-ветка на сессию. Запуск в отдельном потоке (blocking gRPC)."""
+    """Одна ASR-ветка на сессию. Запуск в отдельном потоке (blocking gRPC).
 
-    def __init__(self, pcm: np.ndarray, session_id: str, base_seq: int):
+    cancel_event (опционально, added 2026-11-18 для /nemotron-offline):
+    threading.Event; если установлен — прогон останавливается МЕЖДУ
+    sequence (и между online-батчами внутри sequence), state='cancelled'.
+    По умолчанию None — поведение для /diarization-test без изменений.
+    """
+
+    def __init__(self, pcm: np.ndarray, session_id: str, base_seq: int,
+                 cancel_event=None):
         self.pcm = np.ascontiguousarray(pcm, dtype=np.int16)
         self.session_id = session_id
         self.base_seq = base_seq            # суффикс seq_id по sequence
+        self._cancel_event = cancel_event
         # live-состояние (читается статус-эндпоинтом; GIL-атомарные записи)
-        self.state = "idle"                 # idle|running|done|error
+        self.state = "idle"                 # idle|running|done|error|cancelled
         self.error: Optional[str] = None
         self.words: List[AsrWord] = []
         self.latest_interim: str = ""
@@ -115,6 +137,8 @@ class AsrBranch:
         params = {"interim_results": True}
         if seq_end:
             params["enable_word_time_offsets"] = True
+        logger.info("asr: REQ  %s model=%s seq=%d tag=%s bytes=%d",
+                    self.session_id, model, seq_id, tag, len(pcm_bytes))
         resp = self._client.infer(
             model, [inp],
             outputs=[InferRequestedOutput("SpeechRecognitionHypothesis")],
@@ -122,12 +146,23 @@ class AsrBranch:
             parameters=params, request_id=f"asr-{self.session_id}-{tag}")
         raw = resp.as_numpy("SpeechRecognitionHypothesis")
         if raw is None:
+            # Пустой interim для ONLINE — норма (молчание/мало контекста);
+            # пустой FINAL — потеря слов (предупреждение).
+            (logger.warning if tag.endswith("-fin") else logger.debug)(
+                "asr: RESP %s tag=%s: пустой ответ (raw=None)",
+                self.session_id, tag)
             return None
         payload = raw.item() if raw.shape == () else raw[0]
         if not payload:
+            (logger.warning if tag.endswith("-fin") else logger.debug)(
+                "asr: RESP %s tag=%s: пустой payload",
+                self.session_id, tag)
             return None
         h = pb2.SpeechRecognitionHypothesis()
         h.ParseFromString(payload)
+        logger.info("asr: RESP %s tag=%s words=%d transcript_len=%d",
+                    self.session_id, tag, len(h.words) if h.words else 0,
+                    len(h.transcript or ""))
         return h
 
     # ---------------- одна sequence ----------------
@@ -150,6 +185,8 @@ class AsrBranch:
         first = True
         pos = 0
         while pos < online_end:
+            if self._cancelled():
+                return True
             n = min(BATCH_CHUNKS * CHUNK_BYTES, online_end - pos)
             data = full[pos:pos + n]
             h = self._infer(ONLINE_MODEL, data, seq_id,
@@ -160,10 +197,20 @@ class AsrBranch:
                 self.latest_interim = (h.normalized_transcript or h.transcript or "")
             self.chunks_streamed += n // CHUNK_BYTES
             pos += n
+        if self._cancelled():
+            return True
         h = self._infer(FINAL_MODEL, final_payload, seq_id,
                         seq_start=first, seq_end=True, tag=f"s{seq['k']}-fin")
         self._collect(h, start_ms)
         self.sequences_done += 1
+        logger.info("asr: SEQ  %s %d/%d done (words=%d chunks=%d)",
+                    self.session_id, self.sequences_done,
+                    self.sequences_total, len(self.words),
+                    self.chunks_streamed)
+        return False
+
+    def _cancelled(self) -> bool:
+        return self._cancel_event is not None and self._cancel_event.is_set()
 
     def _collect(self, h, start_ms):
         if h is None or not h.words:
@@ -180,6 +227,7 @@ class AsrBranch:
     # ---------------- полный прогон ----------------
     def run(self) -> AsrResult:
         InferenceServerClient, *_ = _lazy_triton()
+        t0 = time.time()
         try:
             self._client = InferenceServerClient(url=ASR_TRITON_URL)
             if not self._client.is_model_ready(ONLINE_MODEL) or \
@@ -189,13 +237,43 @@ class AsrBranch:
                     f"({ONLINE_MODEL} / {FINAL_MODEL})")
             self.state = "running"
             seqs = self._plan()
+            logger.info(
+                "asr: START %s url=%s seq=%d chunks=%d audio=%.1fs",
+                self.session_id, ASR_TRITON_URL, self.sequences_total,
+                self.chunks_total, len(self.pcm) / SAMPLE_RATE)
+            cancelled = False
             for seq in seqs:
-                self._run_sequence(seq)
-            self.state = "done"
+                if self._cancelled():
+                    logger.warning(
+                        "asr: CANCEL %s: cancel_event установлен до seq "
+                        "%d/%d (elapsed=%.1fs, words=%d) — остановка",
+                        self.session_id, seq["k"] + 1, self.sequences_total,
+                        time.time() - t0, len(self.words))
+                    cancelled = True
+                    break
+                if self._run_sequence(seq):
+                    logger.warning(
+                        "asr: CANCEL %s: cancel_event установлен внутри seq "
+                        "%d/%d (elapsed=%.1fs, words=%d) — остановка",
+                        self.session_id, seq["k"] + 1, self.sequences_total,
+                        time.time() - t0, len(self.words))
+                    cancelled = True
+                    break
+            if cancelled:
+                self.state = "cancelled"
+                self.error = "отменено (cancel_event)"
+            else:
+                self.state = "done"
+                logger.info(
+                    "asr: DONE %s (elapsed=%.1fs, words=%d, seq=%d/%d)",
+                    self.session_id, time.time() - t0, len(self.words),
+                    self.sequences_done, self.sequences_total)
         except Exception as e:  # pragma: no cover
             self.state = "error"
             self.error = str(e)
-            logger.exception("asr-ветка упала session=%s", self.session_id)
+            logger.exception(
+                "asr: ERROR %s: ветка упала через %.1fs (words=%d): %s",
+                self.session_id, time.time() - t0, len(self.words), e)
         return AsrResult(
             words=self.words, sequences=self.sequences_done,
             chunks_total=self.chunks_total,
