@@ -6,6 +6,7 @@ from collections import deque
 import asyncio
 import math
 import os
+import time
 from datetime import datetime
 import uuid
 from zoneinfo import ZoneInfo
@@ -208,6 +209,13 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
         self._preroll_buffers: dict[str, PreRollBuffer] = {}
         self._last_used_sample_end: dict[str, int] = {}  # Track last used sample end per base_session_id
         self._sample_counters: dict[str, int] = {}  # Per-mic sample counter (per base_session_id)
+        # Stage D guard (2026-11-21 Triton incident, root cause confirmed):
+        # per-stream counter of empty MicChunks suppressed by the guard below.
+        self._empty_chunk_counts: dict[str, int] = {}
+        # Stage 6 (PART 6): per-session diagnostic metrics. One log line at
+        # BEGIN and one at END — O(sessions) log volume, never O(chunks).
+        self._session_metrics: dict[str, dict] = {}
+        self._last_session_end_ts: dict[str, float] = {}
 
     # -------------------------
     # CLEAN INFER (как working script)
@@ -263,6 +271,32 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
             async for chunk in request_iterator:
                 base_session_id = chunk.session_id
                 current_base_session_id = base_session_id
+
+                # STAGE D GUARD (2026-11-21 Triton incident, root cause
+                # confirmed): a MicChunk with zero audio bytes must never
+                # reach Triton — a 0-sample request in the sequence-batched
+                # VAD killed the instance (every 11-21 probe request was
+                # exactly this shape: audio=b""). Healthy clients
+                # (AudioBuffer.extract_batch) never send <2400 samples, so
+                # this only triggers on malformed/external input.
+                # The chunk is skipped ENTIRELY — no Triton call, no
+                # sequence-number advance, no pre-roll buffer entry — so
+                # non-empty chunks behave exactly as before (zero behavior
+                # change) and the sample timeline stays contiguous.
+                if len(chunk.audio) == 0:
+                    n = self._empty_chunk_counts.get(base_session_id, 0) + 1
+                    self._empty_chunk_counts[base_session_id] = n
+                    # Rate-limited logging: first 3 always, then every 500th
+                    # — an empty stream is abnormal, but a broken client
+                    # must not turn this into per-chunk log flooding.
+                    if n <= 3 or n % 500 == 0:
+                        print(
+                            f"[EMPTY CHUNK] mic={base_session_id!r}: skipped "
+                            f"empty MicChunk (0 bytes), Triton request "
+                            f"suppressed (total for this stream: {n})",
+                            flush=True,
+                        )
+                    continue
 
                 triton_state = self.triton_seq_map.get(base_session_id)
                 if triton_state is None:
@@ -341,6 +375,15 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
                     else:
                         print(f"[BUFFER DEBUG] buffer is empty")
                 
+                # Stage 6: an END mark followed by a BEGIN mark in the same
+                # response means the boundary chunk is shared with the next
+                # session (boundary_chunk_count for the closing session).
+                _mark_types = [m.mark_type for m in vad_response.va_marks]
+                shared_end_boundary = (
+                    2 in _mark_types
+                    and any(t == 1 for t in _mark_types[_mark_types.index(2):])
+                )
+
                 for mark in vad_response.va_marks:
                     if mark.mark_type == 1:  # BEGIN
                         if cur_session_id is None:
@@ -408,6 +451,50 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
                                 self._last_used_sample_end[base_session_id] = last_preroll_sample_end
                                 print(f"[PRE-ROLL] Updated last_used_sample_end to: {last_preroll_sample_end}")
 
+                            # Stage 6 (PART 6): per-session metric at BEGIN.
+                            # One log line per session — no per-chunk logging.
+                            _now_ms = time.time() * 1000
+                            _prev_end_ts = self._last_session_end_ts.get(base_session_id)
+                            _prev_gap_ms = (
+                                int(_now_ms - _prev_end_ts) if _prev_end_ts is not None else -1
+                            )
+                            _shared_first = last_used_end is not None and current_sample_start < last_used_end
+                            if last_used_end is None:
+                                _preroll_reason = "cold_start"
+                            elif _shared_first:
+                                _preroll_reason = "shared_boundary"
+                            elif total_preroll_samples == 0:
+                                _preroll_reason = "no_audio_between"
+                            elif (current_sample_start - last_used_end) > PRE_ROLL_SAMPLES:
+                                _preroll_reason = "gap_exceeds_buffer_cap"
+                            else:
+                                _preroll_reason = "full_gap_captured"
+                            self._session_metrics[cur_session_id] = {
+                                "mic": base_session_id,
+                                "first_chunk_ts_ms": int(_now_ms),
+                                "pre_roll_requested_ms": int(VAD_PRE_ROLL_SECONDS * 1000),
+                                "pre_roll_actual_ms": int(total_preroll_samples * 1000 / SAMPLE_RATE),
+                                "pre_roll_reason": _preroll_reason,
+                                "prev_end_gap_ms": _prev_gap_ms,
+                                "chunk_count": len(preroll_chunks),
+                                "boundary_first_chunk": 1 if _shared_first else 0,
+                                "boundary_last_chunk": 0,
+                                # structurally 0 per session: a chunk is
+                                # delivered to a given session at most once
+                                # (pinned by test_audio_continuity S12/S14)
+                                "duplicate_chunk_count": 0,
+                            }
+                            print(
+                                f"[SESSION-BEGIN-METRICS] mic={base_session_id!r} "
+                                f"session={cur_session_id} "
+                                f"pre_roll_requested_ms={int(VAD_PRE_ROLL_SECONDS * 1000)} "
+                                f"pre_roll_actual_ms={int(total_preroll_samples * 1000 / SAMPLE_RATE)} "
+                                f"pre_roll_reason={_preroll_reason} "
+                                f"prev_end_gap_ms={_prev_gap_ms} "
+                                f"boundary_first_chunk={1 if _shared_first else 0}",
+                                flush=True,
+                            )
+
                             deliveries.append([cur_session_id, True, False])
                         # A BEGIN while a session is already open is ignored:
                         # the VAD normally emits END before BEGIN, and a second
@@ -421,6 +508,19 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
                             # next session's pre-roll.
                             current_sample_end = current_sample_start + num_samples
                             self._last_used_sample_end[base_session_id] = current_sample_end
+                            # Stage 6: record the END-mark position in the
+                            # boundary chunk. offset_ms is relative to the
+                            # chunk start (vad_pb/output.proto); the chunk
+                            # tail after the mark is the post-roll audio kept
+                            # in S3 on top of the min_silence window.
+                            _m = self._session_metrics.get(cur_session_id)
+                            if _m is not None:
+                                _end_offset_ms = int(mark.offset_ms)
+                                _chunk_ms = int(num_samples * 1000 / SAMPLE_RATE)
+                                _m["end_mark_offset_ms"] = _end_offset_ms
+                                _m["post_roll_tail_ms"] = max(0, _chunk_ms - _end_offset_ms)
+                                _m["boundary_last_chunk"] = 1 if shared_end_boundary else 0
+                            self._last_session_end_ts[base_session_id] = time.time() * 1000
                             print(
                                 f"[SESSION END] {cur_session_id} closed, "
                                 f"last_used_sample_end={current_sample_end}"
@@ -454,6 +554,13 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
 
                         await self.storage.StreamAudio(iter([enriched_chunk]))
 
+                        # Stage 6: count delivered live chunks (pre-roll
+                        # chunks are already counted at BEGIN).
+                        _m = self._session_metrics.get(vad_session_id)
+                        if _m is not None:
+                            _m["last_chunk_ts_ms"] = int(time.time() * 1000)
+                            _m["chunk_count"] = _m.get("chunk_count", 0) + 1
+
                     if is_end:
                         closed_vad_session_id = vad_session_id
                         closed_vad_seq_id = sent_seq.get(vad_session_id, 0)
@@ -466,6 +573,10 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
                         # must stay registered.
                         if self.active_sessions.get(base_session_id) == vad_session_id:
                             self.active_sessions.pop(base_session_id, None)
+
+                        # Stage 6: one [SESSION-END-METRICS] line per closed
+                        # session (no per-chunk logging).
+                        self._emit_session_end_metrics(vad_session_id, "vad_end")
                 
                 # Update per-mic sample counter
                 self._sample_counters[base_session_id] = current_sample_start + num_samples
@@ -501,6 +612,63 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
                 self._preroll_buffers.pop(current_base_session_id, None)
                 self._sample_counters.pop(current_base_session_id, None)
                 self._last_used_sample_end.pop(current_base_session_id, None)
+                self._empty_chunk_counts.pop(current_base_session_id, None)
+                # Stage 6: sessions still open when the mic stream ends
+                # (store reconnect without a VAD END mark) are closed in the
+                # log with end_reason=stream_end. No audio is affected:
+                # everything received was already delivered above.
+                for sid in [s for s, m in self._session_metrics.items()
+                            if m["mic"] == current_base_session_id]:
+                    self._emit_session_end_metrics(sid, "stream_end")
+                self._last_session_end_ts.pop(current_base_session_id, None)
+
+    def _emit_session_end_metrics(self, vad_session_id: str, end_reason: str) -> None:
+        """Stage 6 (PART 6): emit the per-session metric line and free state.
+
+        One line per session close — log volume stays O(sessions), never
+        O(chunks). Field names follow PART 6 of the AUDIO CONTINUITY task.
+        `missing_chunk_count` is not measurable client-side: MicChunk carries
+        no per-chunk sequence number (proto/bridge.proto), so gaps in the
+        mic feed cannot be detected here — the S3-side audit (Stage C)
+        measured 0 intra-session resends / no gaps on stored audio.
+        `at_max_speech_estimate` flags sessions whose delivered duration
+        reaches the 30 s Triton cap (measured signature, audit Stage C);
+        the cap itself is server-side, so the flag is an estimate, not a
+        Triton-provided reason.
+        """
+        m = self._session_metrics.pop(vad_session_id, None)
+        if m is None:
+            return
+        first_ts = m.get("first_chunk_ts_ms")
+        last_ts = m.get("last_chunk_ts_ms")
+        duration_ms = (
+            last_ts - first_ts if (first_ts is not None and last_ts is not None) else -1
+        )
+        min_silence_ms = int(np.int16(VAD_MIN_SILENCE_ARRAY[0][0]))
+        tail_ms = m.get("post_roll_tail_ms", -1)
+        post_roll_actual_ms = (min_silence_ms + tail_ms) if tail_ms >= 0 else -1
+        print(
+            f"[SESSION-END-METRICS] mic={m['mic']!r} session={vad_session_id} "
+            f"end_reason={end_reason} "
+            f"chunk_count={m.get('chunk_count', 0)} "
+            f"first_chunk_ts_ms={first_ts if first_ts is not None else -1} "
+            f"last_chunk_ts_ms={last_ts if last_ts is not None else -1} "
+            f"duration_ms={duration_ms} "
+            f"pre_roll_requested_ms={m['pre_roll_requested_ms']} "
+            f"pre_roll_actual_ms={m['pre_roll_actual_ms']} "
+            f"pre_roll_reason={m['pre_roll_reason']} "
+            f"prev_end_gap_ms={m['prev_end_gap_ms']} "
+            f"min_silence_ms={min_silence_ms} "
+            f"end_mark_offset_ms={m.get('end_mark_offset_ms', -1)} "
+            f"post_roll_tail_ms={tail_ms} "
+            f"post_roll_actual_ms={post_roll_actual_ms} "
+            f"boundary_chunk_count={m['boundary_first_chunk'] + m.get('boundary_last_chunk', 0)} "
+            f"duplicate_chunk_count={m['duplicate_chunk_count']} "
+            f"missing_chunk_count=unknown_no_chunk_seq_in_MicChunk "
+            f"at_max_speech_estimate={str(duration_ms >= 29500).lower()}",
+            flush=True,
+        )
+
 
 async def serve():
     channel = grpc.aio.insecure_channel("worker:50051")
