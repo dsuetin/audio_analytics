@@ -2,7 +2,60 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
-> Последнее обновление: 2026-11-25 (**DAILY SPEAKER IDENTITY: дизайн-документ
+> Последнее обновление: 2026-11-26 (**P1 SPEAKER IDENTITY: батченный
+> WavLM/ECAPA (Triton v2) + SV-движок + UI — CPU-верификация пройдена;
+> деплой v2 ждёт согласования рестарта Triton; E2E/Online/замеры — впереди**):
+> HTTP 400 offline (78 MB > 64 MB) — корень: «offline»-субмод отправлял
+> весь PCM как JSON-список INT16; фикс — **binary-протокол** в
+> `TritonHTTP.infer` (`nemotron_offline.py`; бит-в-бит верифицирован на
+> :18000, 2026-11-26). Лимиты: MAX_UPLOAD 200 MB / 3600 s,
+> OFFLINE_MAX_DURATION 1500 s. **wavlm_ecapa v2**
+> (`model_repository/wavlm_ecapa/2/`, веса — hardlinks v1, те же inode):
+> B==1 — оригинальный forward (бит-в-бит v1); B>1 —
+> `masked_batch_forward` (`2/models/speaker_similarity/batch_forward.py`):
+> точная формула `feat_len` (no-padding conv-каскад [(10,5)]+[(3,2)]×4+
+> [(2,2)]×2: f(35040)=109, f(93120)=290, f(120000)=374 — подтверждено
+> эмпирикой), feature-mask по точным f(L_i) (обход sample-mask
+> expert.forward/`forward_padding_mask` — их `interpolate`+`.all(-1)`
+> давали лишний «валидный» хвостовой кадр → cos 0.94 на коротких
+> сегментах), masked InstanceNorm/SE/AttentiveStatsPool, TDNN convs
+> с симм. padding на zero-padded строках (окна valid-кадров == single).
+> **CPU-верификация (реальные сегменты baseline2, GPU не трогался)**:
+> frontend bit-в-бит (maxdiff 0.0); batch vs single cos ∈ [0.9996, 1.0000]
+> (B=2..4, партнёры 2..75 s; остаток — fp32-шум batched-ядер + near-tie
+> softmax, НЕ зависит от T'/партнёра/порядка, при T'==f cos=1.0000000;
+> детерминизм бит-в-бит maxdiff 0.0; перестановка входов = перестановка
+> выходов ≤1.1e-6); наивный zero-padding batch — cos 0.53 (H1 подтверждён).
+> v2 config: max_batch_size 16, preferred [8,4,2], queue 100 ms.
+> **`stats_service/speaker_verification.py`** (новый P1-движок): bucketing
+> по длине, волны ≤ batch_size (`SHIM_MAX_BATCH`=16), per-item изоляция
+> ошибок, агрегация эмбеддингов по спикеру (слишком короткие/плохие
+> исключаем), STAGE7-пороги 0.65/0.45/margin 0.10 НЕ тронуты,
+> force-manual → UNKNOWN, приоритет False Merge → UNKNOWN;
+> P0-контракт (employee_key/employee_name/candidate2) сохранён,
+> прогресс-контракт `st.progress.sv` (n_segments_total/eligible/to_embed/
+> done, n_waves, batch_size, summary). **`nemotron_offline.py`**:
+> `_employee_identity` — P1 primary + проверка полного coverage +
+> fallback P0 (`fallback="P0"`), флаг `NEMOTRON_SPEAKER_VERIFICATION=0`
+> отключает P1. **UI (`nemotron_offline_page.py`)**: реальный прогресс SV
+> (сегменты/волны/batch/найдено-UNKNOWN-AMBIGUOUS, без таймеров),
+> реальные имена в транскрипте (SPEAKER N — только диагностика), stale
+> Pseudo-Offline-статус embedder'а удалён из init (эндпоинты
+> pseudo_offline.py не тронуты). Shim :8011: `/embed-batch` (multipart,
+> волна сегментов параллельно → один Triton-forward, per-item ошибки;
+> 404 → деградация в последовательные `/embed`) + binary infer;
+> `server.py` — bind-mount (рестарт подхватит изменения).
+> Бэкап всего до изменений: `backups/p1_speaker_identity_20261126_162005/`.
+> **НЕ выполнено (след. шаги)**: деплой v2 требует **рестарта Triton 2.75**
+> (explicit model control: репо индексируется ТОЛЬКО при старте;
+> `--load-model=wavlm_ecapa` подтянет v2 по latest-policy num_versions=1;
+> v1 остаётся rollback-путём через explicit load `.../wavlm_ecapa/1/load`)
+> + рестарт `wavlm-embedder-shim`; затем E2E 600 s через :8010
+> (рестарт `daily-stats-api-test`), GPU-замеры throughput/VRAM для
+> batch 1/2/4/8/16, false match/split/merge тесты, Online-накопитель
+> (cumulative SV), 20-пунктный итоговый отчёт. Коммитов нет;
+> production :8000 не тронут.
+> Предыдущее обновление 2026-11-25 (**DAILY SPEAKER IDENTITY: дизайн-документ
 > готов, реализации нет, production не тронут**):
 > `diarization-triton-275/DAILY_SPEAKER_IDENTITY_ARCHITECTURE.md` (22 раздела,
 > 3 mermaid-схемы) — единая идентичность «человек × магазин × день» поверх

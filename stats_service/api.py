@@ -953,13 +953,18 @@ AUDIO_PAGE_HTML = """<!doctype html>
   /* Прогрессбар загрузки внутри строки: отступы берёт gap .audio-controls */
   .audio-controls .player-load { margin-top: 0; }
   .audio-controls .player-load-text { margin-top: 2px; }
-  /* Блок плеера в строке: скорость ×1..×8 + скачать (виден у активного диалога) */
+  /* Блок плеера в строке (виден у активного диалога): скорости и «Скачать»
+     одной горизонтальной строкой — [×1][×1.5][×2]        [↓ Скачать] */
   .player-extra {
     display: none;
-    flex-direction: column;
-    gap: 4px;
   }
-  .player-extra.visible { display: flex; }
+  .player-extra.visible { display: block; }
+  .speed-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
   .speed-group { display: flex; gap: 4px; }
   .speed-btn {
     padding: 2px 7px;
@@ -979,7 +984,6 @@ AUDIO_PAGE_HTML = """<!doctype html>
     border-color: var(--accent);
   }
   .btn-download {
-    align-self: flex-start;
     padding: 3px 10px;
     font-size: 12px;
     font-weight: 600;
@@ -1455,18 +1459,20 @@ AUDIO_PAGE_HTML = """<!doctype html>
   var previewBlobUrl = null;  // текущий object URL предпросмотра
   var previewReady = false;   // аудио предпросмотра уже загружено (можно play в жесте)
 
-  // Блок плеера в строке (виден только у активного диалога): скорость ×1..×8
-  // и кнопка «Скачать». Прогрессбар загрузки #player-load вставляется
+  // Блок плеера в строке (виден только у активного диалога): скорости
+  // ×1/×1.5/×2 и кнопка «Скачать» одной горизонтальной строкой, справа
+  // от скоростей. Прогрессбар загрузки #player-load вставляется
   // AudioController непосредственно под кнопку Play (между кнопкой и этим блоком).
   var PLAYER_EXTRA_HTML =
     '<div class="player-extra">' +
+    '<div class="speed-row">' +
     '<div class="speed-group">' +
     '<button type="button" class="speed-btn" data-rate="1">×1</button>' +
+    '<button type="button" class="speed-btn" data-rate="1.5">×1.5</button>' +
     '<button type="button" class="speed-btn" data-rate="2">×2</button>' +
-    '<button type="button" class="speed-btn" data-rate="4">×4</button>' +
-    '<button type="button" class="speed-btn" data-rate="8">×8</button>' +
     '</div>' +
     '<button type="button" class="btn-download" disabled>⬇ Скачать</button>' +
+    '</div>' +
     '</div>';
 
   function showError(message) {
@@ -1861,7 +1867,7 @@ AUDIO_PAGE_HTML = """<!doctype html>
           loadTextEl.textContent = '';
         }
 
-        // ---- Скорость воспроизведения ×1..×8 ----
+        // ---- Скорость воспроизведения ×1/×1.5/×2 ----
         // Глобальный выбор: применяется немедленно (штатный playbackRate),
         // сохраняется при Pause/Resume (свойство элемента не сбрасывается
         // паузой) и при переключении диалога (применяется к каждому новому
@@ -2323,7 +2329,7 @@ AUDIO_PAGE_HTML = """<!doctype html>
             });
           }
            
-          // Скорость ×1/×2/×4/×8: глобальный выбор, применяется немедленно
+          // Скорость ×1/×1.5/×2: глобальный выбор, применяется немедленно
           var speedBtns = control.querySelectorAll('.speed-btn');
           for (var s = 0; s < speedBtns.length; s++) {
             (function(btn) {

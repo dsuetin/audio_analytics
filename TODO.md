@@ -86,19 +86,23 @@
       вердиктов (P2), ручное дожатие MANUAL_REVIEW_TABLE.md ПЕРЕД
       расширением авто-назначений, GT-регрессия на новых выгрузках.
 
-- [ ] **P1 Daily Speaker Identity: all-segment embeddings (не начато).**
+- [ ] **P1 Daily Speaker Identity: all-segment embeddings (В РАБОТЕ, 2026-11-26).**
       Из `diarization-triton-275/DAILY_SPEAKER_IDENTITY_ARCHITECTURE.md`
-      (P0 выполнен 2026-11-26, см. пункт выше и отчёт):
-      1) embedding per segment (>=500 ms) с файловым кэшем на эксперимент
-         (`embeddings_cache.json`; повторный прогон файла = 0 запросов);
-      2) скоринг+`decide()` per segment, агрегация на speaker_id
-         (медиана/доля EMPLOYEE_MATCH-сегментов) — защита от ошибочной
-         diarization (смешанный ID = два человека);
-      3) GT-регрессия (recall реальных покупок + ложные назначения) на
-         каждой новой GT-выгрузке — главный критерий качества;
-      4) батчинг embedder — только после согласования + новой версии модели
-         (отчёт P0 §9: что нужно); P2 (daily registry) / P3 (cross-session)
-         / P4 (калибровка порогов) / P5 (full-day test) — по архитектуре.
+      (P0 выполнен 2026-11-26, см. пункт выше и отчёт). Готово (детали —
+      CURRENT_STATUS.md, сессия 2026-11-26 P1): HTTP 400 offline → binary-
+      протокол; **wavlm_ecapa v2** (батч до 16, masked forward; CPU-
+      верификация: cos batch-vs-single ∈ [0.9996, 1.0000], frontend
+      bit-в-бит, детерминизм бит-в-бит); P1-движок
+      `stats_service/speaker_verification.py` (bucketing/волны/агрегация,
+      пороги STAGE7 не тронуты, P0-fallback); UI — реальный прогресс SV +
+      имена. Осталось: **деплой v2 (рестарт Triton 2.75 — ЖДЁТ СОГЛАСОВАНИЯ
+      пользователем; v1 = rollback через explicit load)** → E2E 600 s :8010
+      (имена/UNKNOWN, protection-кейсы 0.6707/0.7301 не назначаются) →
+      GPU-замеры batch 1/2/4/8/16 (throughput/VRAM) → false match/split/
+      merge тесты → Online-накопитель (cumulative SV, session-local ID ≠
+      глобальная идентичность) → 20-пунктный отчёт. Далее по пунктам 1–4
+      ниже (кэш, GT-регрессия) и P2 (daily registry) / P3 (cross-session)
+      / P4 (калибровка порогов) / P5 (full-day test) — по архитектуре.
 
 - [x] **employe_db: изолированная БД голосовых профилей сотрудников (2026-11-25) — DONE (Stages 1–8).**
       Задача: восстановить реальные auth-фразы «имя консультанта ФИО» из
