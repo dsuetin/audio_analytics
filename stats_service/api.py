@@ -10,11 +10,31 @@ import json
 from typing import Optional
 import pandas as pd
 
-from fastapi import FastAPI, HTTPException, Query, Form
+from fastapi import FastAPI, HTTPException, Query, Request, Form
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from stats_service.stores import get_all_stores, match_store_id, normalize_store_id, get_full_store
 
 app = FastAPI(title="Stats Service")
+
+# Favicon: логотип магазина «Батарейка» (исходник stats_service/batareyka.jpg,
+# сгенерирован favicon.ico с кадрами 16/32/48). Файл лежит рядом с api.py —
+# в контейнере каталог смонтирован из ./stats_service, раздача без пересборки.
+_FAVICON_PATH = Path(__file__).resolve().parent / "favicon.ico"
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    if _FAVICON_PATH.is_file():
+        # no-cache: браузеры хранят favicon в отдельном profile-кэше (до фикса
+        # /favicon.ico отдавал 404 и старый профиль мог долго не подхватить
+        # иконку). no-cache заставляет ревалидировать, не запрещая кэш.
+        return FileResponse(
+            _FAVICON_PATH,
+            media_type="image/x-icon",
+            headers={"Cache-Control": "no-cache"},
+        )
+    return Response(status_code=404)
 
 # Страница тестирования PF-модели /diarization-test (отдельный модуль).
 # Guarded import: production-образ stats_service может не содержать
@@ -96,6 +116,13 @@ try:
     from stats_service import nemotron_offline as _nemotron_offline
 
     app.include_router(_nemotron_offline.router)
+
+    # Pseudo-Offline режим (чанки 60 c + персистентное состояние спикеров,
+    # механизм C): те же маршруты /nemotron-offline/api/pseudo/* — отдельный
+    # модуль, offline/streaming-эндпоинты не изменяются.
+    from stats_service import pseudo_offline as _pseudo_offline
+
+    app.include_router(_pseudo_offline.router)
 
     @app.get("/nemotron-offline", response_class=HTMLResponse)
     def _nemotron_offline_page():
@@ -246,20 +273,30 @@ def list_sessions_for_store(s3_client, date_str: str, store_name: str):
 
     # Try to get full store name if truncated version is provided
     full_store_name = get_full_store(store_name) or store_name
-    
+
+    def _add(session):
+        if not session or session in sessions:
+            return
+        # Extract store_id from session_id
+        session_store_id = extract_store_id_from_session(session)
+        if session_store_id and match_store_id(session_store_id, full_store_name):
+            sessions.append(session)
+
+    # Delimiter="/": перечисляем только каталоги сессий (CommonPrefixes),
+    # а не ВСЕ чанки дня (сотни тысяч объектов) — иначе один LIST
+    # занимал ~90 с и блокировал preview/download.
     paginator = s3_client.get_paginator("list_objects_v2")
-    for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=date_prefix):
+    for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=date_prefix, Delimiter="/"):
+        for cp in page.get("CommonPrefixes", []):
+            parts = cp["Prefix"].split("/")
+            if len(parts) >= 2:
+                _add(parts[1])
+        # Сторож: плоские ключи без подкаталога (как в старой логике)
         if "Contents" in page:
             for obj in page["Contents"]:
-                key = obj["Key"]
-                parts = key.split("/")
-                if len(parts) >= 2:
-                    session = parts[1]
-                    # Extract store_id from session_id
-                    session_store_id = extract_store_id_from_session(session)
-                    if session_store_id and match_store_id(session_store_id, full_store_name):
-                        if session not in sessions:
-                            sessions.append(session)
+                rest = obj["Key"][len(date_prefix):]
+                if rest and "/" not in rest:
+                    _add(rest)
 
     return sorted(sessions)
 
@@ -288,14 +325,18 @@ def get_session_time_seconds(session_id: str):
 
 
 def get_session_duration_seconds(s3_client, session_id: str) -> float:
-    """Get session duration in seconds by counting samples from S3 chunks.
-    
-    Returns duration in seconds or 0.0 if unable to calculate.
+    """Get session duration in seconds from S3 chunk sizes (fast, LIST only).
+
+    Все чанки конвейера — WAV 16 kHz mono 16-bit (44-байтовый заголовок + PCM),
+    поэтому duration = (size - 44) / 2 / 16000. Проверено: расхождение с точным
+    подсчётом фреймов по скачанным чанкам — 0 (31.05 с = 31.05 с).
+    Точности более чем достаточно для overlap-проверок интервалов.
     """
     import re
-    
+
     session_prefix = f"audio/{session_id}/"
-    chunk_files = []
+    total_payload_bytes = 0
+    n_chunks = 0
 
     paginator = s3_client.get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=session_prefix):
@@ -306,27 +347,14 @@ def get_session_duration_seconds(s3_client, session_id: str) -> float:
                 if len(parts) >= 3:
                     filename = parts[2]
                     if re.fullmatch(r"\d+\.wav", filename):
-                        chunk_files.append((filename, key))
+                        n_chunks += 1
+                        total_payload_bytes += max(0, obj.get("Size", 0) - 44)
 
-    if not chunk_files:
+    if n_chunks == 0:
         return 0.0
-    
-    chunk_files.sort(key=lambda x: int(os.path.splitext(x[0])[0]))
-    total_samples = 0
+
     sample_rate = 16000
-
-    for filename, chunk_key in chunk_files:
-        try:
-            obj = s3_client.get_object(Bucket=S3_BUCKET, Key=chunk_key)
-            chunk_data = obj["Body"].read()
-            
-            with io.BytesIO(chunk_data) as bio, wave.open(bio, "rb") as wf:
-                total_samples += wf.getnframes()
-                sample_rate = wf.getframerate()
-        except Exception:
-            pass
-
-    return total_samples / sample_rate if sample_rate > 0 else 0.0
+    return (total_payload_bytes // 2) / sample_rate
 
 
 def download_session_chunks(s3_client, session_id: str) -> bytes:
@@ -398,6 +426,7 @@ INDEX_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Статистика — отчёт за день</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <style>
   :root {
     --bg: #f3f5f9;
@@ -654,6 +683,7 @@ AUDIO_PAGE_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Аудио по отчётам — Audio Analytics</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <style>
   :root {
     --bg: #f3f5f9;
@@ -825,6 +855,53 @@ AUDIO_PAGE_HTML = """<!doctype html>
     margin-top: 16px;
   }
   .alert.visible { display: block; }
+  .player-status {
+    display: none;
+    margin-top: 16px;
+    padding: 10px 12px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: #3730a3;
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 10px;
+  }
+  .player-status.visible { display: block; }
+  /* Прогрессбар загрузки аудио: реальные байты, без имитации % */
+  .player-load {
+    display: none;
+    margin-top: 12px;
+  }
+  .player-load.visible { display: block; }
+  .player-load-bar {
+    position: relative;
+    width: 100%;
+    height: 6px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .player-load-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    border-radius: 3px;
+    transition: width 0.15s linear;
+  }
+  /* Размер неизвестен (нет Content-Length): бегущий индикатор */
+  .player-load-bar.indeterminate .player-load-fill {
+    width: 35%;
+    animation: player-load-slide 1.2s ease-in-out infinite;
+  }
+  @keyframes player-load-slide {
+    0% { margin-left: -35%; }
+    100% { margin-left: 100%; }
+  }
+  .player-load-text {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
   .nav-link {
     display: inline-block;
     margin-top: 12px;
@@ -1198,6 +1275,11 @@ AUDIO_PAGE_HTML = """<!doctype html>
        </div>
 
        <div class="alert" id="alert" role="alert"></div>
+       <div class="player-load" id="player-load">
+         <div class="player-load-bar" id="player-load-bar"><div class="player-load-fill" id="player-load-fill"></div></div>
+         <div class="player-load-text" id="player-load-text"></div>
+       </div>
+       <div class="player-status" id="player-status" role="status"></div>
 
          <div class="modal-overlay" id="modal-overlay">
           <div class="modal">
@@ -1230,8 +1312,12 @@ AUDIO_PAGE_HTML = """<!doctype html>
               </div>
                <div class="form-group">
                  <button type="button" class="btn-preview" id="modal-preview">▶ Прослушать</button>
-                 <div id="audio-preview-container" style="display:none;margin-top:8px;">
+                 <div id="audio-preview-container" class="" style="margin-top:8px;">
                    <audio id="audio-preview" controls></audio>
+                   <div class="player-load" id="preview-load">
+                     <div class="player-load-bar" id="preview-load-bar"><div class="player-load-fill" id="preview-load-fill"></div></div>
+                     <div class="player-load-text" id="preview-load-text"></div>
+                   </div>
                  </div>
                </div>
                <div class="form-group">
@@ -1273,6 +1359,8 @@ AUDIO_PAGE_HTML = """<!doctype html>
   var sliderMaxSeconds = 86400;
   var isDragging = null;
   var audioPreview = null;
+  var previewBlobUrl = null;  // текущий object URL предпросмотра
+  var previewReady = false;   // аудио предпросмотра уже загружено (можно play в жесте)
 
   function showError(message) {
     console.log('[SHOWERROR] Вызов showError с сообщением:', message);
@@ -1283,7 +1371,6 @@ AUDIO_PAGE_HTML = """<!doctype html>
       alertBox = document.getElementById("alert");
       if (!alertBox) {
         console.error('[SHOWERROR] alertBox всё ещё null!');
-        alert('ОШИБКА: alertBox не найден');
         return;
       }
     }
@@ -1293,7 +1380,6 @@ AUDIO_PAGE_HTML = """<!doctype html>
     alertBox.style.opacity = '1';
     alertBox.classList.add("visible");
     console.log('[SHOWERROR] Уведомление показано. alertBox.style.display:', alertBox.style.display);
-    alert(message);
   }
 
   function hideError() {
@@ -1304,6 +1390,53 @@ AUDIO_PAGE_HTML = """<!doctype html>
 
   window.showError = showError;
 
+  function fmtLoadBytes(n) {
+    if (n >= 1048576) { return (n / 1048576).toFixed(1) + ' MB'; }
+    if (n >= 1024) { return Math.round(n / 1024) + ' KB'; }
+    return n + ' B';
+  }
+
+  // Читает тело ответа ПОТОКОМ (fetch + ReadableStream) и считает реально
+  // полученные байты — для честного прогрессбара без имитации процентов.
+  // onProgress(received, total, done): total = 0, если Content-Length не
+  // известен (тогда UI показывает indeterminate). Возвращает Promise<Blob>.
+  // Если ReadableStream в браузере недоступен — fallback на blob() без
+  // промежуточного прогресса.
+  function streamResponseToBlob(response, onProgress) {
+    var totalHeader = response.headers.get('Content-Length');
+    var total = totalHeader ? parseInt(totalHeader, 10) : 0;
+    if (!total || isNaN(total) || total < 0) { total = 0; }
+    if (response.body && typeof response.body.getReader === 'function') {
+      var reader = response.body.getReader();
+      var chunks = [];
+      var received = 0;
+      var lastTick = 0;
+      var TICK_MS = 100; // троттлинг DOM-обновлений: не на каждый chunk
+      function tick() {
+        return reader.read().then(function(res) {
+          if (res.done) {
+            var blob = new Blob(chunks, { type: response.headers.get('Content-Type') || 'application/octet-stream' });
+            try { onProgress(blob.size, total, true); } catch (e) {}
+            return blob;
+          }
+          chunks.push(res.value);
+          received += res.value.byteLength;
+          var now = Date.now();
+          if (now - lastTick >= TICK_MS) {
+            lastTick = now;
+            try { onProgress(received, total, false); } catch (e) {}
+          }
+          return tick();
+        });
+      }
+      return tick();
+    }
+    return response.blob().then(function(blob) {
+      try { onProgress(blob.size, 0, true); } catch (e) {}
+      return blob;
+    });
+  }
+
   function formatDuration(seconds) {
     var mins = Math.floor(seconds / 60);
     var secs = Math.floor(seconds % 60);
@@ -1311,6 +1444,14 @@ AUDIO_PAGE_HTML = """<!doctype html>
   }
 
   function renderTable(dialogs) {
+    // Останавливаем аудио предыдущего контроллера (фикс «призрачного»
+    // воспроизведения при перерисовке таблицы: смена даты/магазина,
+    // удаление диалога, повторная загрузка отчёта)
+    if (window.AudioController) {
+      try {
+        window.AudioController.stop();
+      } catch (e) {}
+    }
     var dateStr = dateSelect.value;
     var storeId = storeSelect.value === "all" ? null : storeSelect.value;
     
@@ -1464,11 +1605,18 @@ AUDIO_PAGE_HTML = """<!doctype html>
     // Global AudioController - single audio element with cache for the entire page
     var AudioController = (function() {
       var audio = null;
-      var currentState = 'idle';
-      var currentRequestId = null;
+      var currentState = 'idle';  // idle | loading | ready | playing | paused | error
       var currentDialogId = null;
+      var audioDataForCurrent = null;  // audioData текущего диалога (для повторов)
       var isLoading = false;
       var audioCache = {};  // dialogId -> { audio, url, duration }
+      var cacheOrder = [];  // dialogId в порядке вставки (LRU)
+      var MAX_CACHE_ENTRIES = 8;  // максимум Blob-элементов в кэше
+      var requestToken = 0;  // токен для отбрасывания устаревших ответов
+      var abortController = null;  // AbortController для in-flight запроса
+      // ЖЁСТКОГО таймаута загрузки нет намеренно: длинные диалоги (30+ минут,
+      // десятки МБ) легитимно загружаются дольше. Потеря соединения — ошибка
+      // fetch в .catch; отмена при переключении диалога — AbortController.
       var retryCount = 0;  // Счётчик попыток перезагрузки
       var MAX_RETRIES = 3;  // Максимум 3 попытки
       var RETRY_DELAY = 2000;  // Задержка между попытками 2 секунды
@@ -1499,284 +1647,414 @@ AUDIO_PAGE_HTML = """<!doctype html>
         }
       }
       
-        function play(dialogId, audioData) {
-         // Сброс счётчика при смене диалога
-         if (currentDialogId !== dialogId) {
-           retryCount = 0;
-         }
-         
-         // If already loading this dialog, do nothing
-         if (isLoading && currentDialogId === dialogId) {
-           return;
-         }
-         
-         // If already playing or paused this dialog, just resume/toggle
-         if ((currentState === 'playing' || currentState === 'paused') && currentDialogId === dialogId) {
-           if (currentState === 'playing') {
-             pause();
-           } else {
-             resume();
-           }
-           return;
-         }
-         
-          // Check cache first
-          if (audioCache[dialogId] && audioCache[dialogId].audio) {
-            if (audio) {
-              audio.pause();
-            }
-            audio = audioCache[dialogId].audio;
-            currentDialogId = dialogId;
-            currentState = 'ready';
-            isLoading = false;
-            retryCount = 0;
-            audio.play().catch(function(err) {
-              currentState = 'error';
-              window.showError('Ошибка воспроизведения: ' + err.message);
-            });
+        var statusBox = null;
+
+        function showStatus(message) {
+          if (!statusBox) {
+            statusBox = document.getElementById('player-status');
+          }
+          if (!statusBox) {
             return;
           }
-         
-         // Stop current audio if playing something else
-         if (audio) {
-           audio.pause();
-         }
-         
-         currentRequestId = Date.now() + '-' + Math.random();
-         currentDialogId = dialogId;
-         isLoading = true;
-         currentState = 'loading';
-         retryCount = 0;
-         console.log('[AUDIO] Начинаю загрузку аудио (POST)');
-         
-         var loadTimeout = setTimeout(function() {
-           if (currentDialogId === dialogId && currentState === 'loading') {
-             console.error('[AUDIO] Таймаут загрузки (>30s)');
-             isLoading = false;
-             currentState = 'error';
-             if (audio) {
-               audio.pause();
-               audio = null;
-             }
-           }
-         }, 30000);
-         
-         var clearLoadTimeout = function() {
-           if (loadTimeout) {
-             clearTimeout(loadTimeout);
-             loadTimeout = null;
-           }
-         };
-         
-          // POST запрос для загрузки аудио
-          var formData = new FormData();
-          formData.append('date_str', audioData.date);
-          
-          if (audioData.sessionIds && audioData.sessionIds.trim() !== '') {
-            formData.append('session_ids', audioData.sessionIds);
-            console.log('[AUDIO] POST с session_ids:', audioData.sessionIds);
+          if (message) {
+            statusBox.textContent = message;
+            statusBox.classList.add('visible');
           } else {
-            formData.append('store', audioData.store);
-            formData.append('start_time', audioData.start);
-            formData.append('end_time', audioData.end);
-            console.log('[AUDIO] POST с store/time:', audioData.store, audioData.start, audioData.end);
+            statusBox.textContent = '';
+            statusBox.classList.remove('visible');
           }
-          
+        }
+
+        // ---- Прогрессбар загрузки аудио (реальные байты, не имитация) ----
+        var loadBox = null, loadBarEl = null, loadFillEl = null, loadTextEl = null;
+        var hideProgressTimer = null;
+
+        function loadProgressEls() {
+          if (loadBox) { return; }
+          loadBox = document.getElementById('player-load');
+          loadBarEl = document.getElementById('player-load-bar');
+          loadFillEl = document.getElementById('player-load-fill');
+          loadTextEl = document.getElementById('player-load-text');
+        }
+
+        function showLoadProgress(received, total) {
+          loadProgressEls();
+          if (!loadBox) { return; }
+          if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
+          if (total > 0) {
+            var pct = Math.min(100, Math.floor(received * 100 / total));
+            loadBarEl.classList.remove('indeterminate');
+            loadFillEl.style.width = pct + '%';
+            loadTextEl.textContent = 'Загрузка аудио: ' + pct + '% — ' + fmtLoadBytes(received) + ' / ' + fmtLoadBytes(total);
+          } else {
+            // Content-Length неизвестен: indeterminate, без выдуманного %
+            loadBarEl.classList.add('indeterminate');
+            loadFillEl.style.width = '';
+            loadTextEl.textContent = 'Загрузка аудио: ' + fmtLoadBytes(received);
+          }
+          loadBox.classList.add('visible');
+        }
+
+        function finishLoadProgress() {
+          loadProgressEls();
+          if (!loadBox) { return; }
+          if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
+          loadBarEl.classList.remove('indeterminate');
+          loadFillEl.style.width = '100%';
+          loadTextEl.textContent = 'Загрузка аудио: 100%';
+          loadBox.classList.add('visible');
+          // 100% остаётся на мгновение видимым, затем скрывается
+          hideProgressTimer = setTimeout(function() { hideLoadProgress(); }, 600);
+        }
+
+        function hideLoadProgress() {
+          loadProgressEls();
+          if (!loadBox) { return; }
+          if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
+          loadBox.classList.remove('visible');
+          loadBarEl.classList.remove('indeterminate');
+          loadFillEl.style.width = '0%';
+          loadTextEl.textContent = '';
+        }
+
+        // Единая обработка отклонения play(): NotAllowedError (блокировка
+        // автозапуска браузером) НЕ является ошибкой — плеер переходит в READY.
+        function handlePlayRejection(err) {
+          var name = (err && err.name) ? err.name : '';
+          if (name === 'AbortError') {
+            // play() отменён (например, вызвали pause()) — не ошибка
+            return;
+          }
+          if (name === 'NotAllowedError') {
+            currentState = 'ready';
+            isLoading = false;
+            showStatus('Аудио загружено. Нажмите Play для воспроизведения.');
+            return;
+          }
+          currentState = 'error';
+          showError('Ошибка воспроизведения: ' + ((err && err.message) ? err.message : String(err)));
+        }
+
+        function tryPlay(el) {
+          var p;
+          try {
+            p = el.play();
+          } catch (e) {
+            handlePlayRejection(e);
+            return;
+          }
+          if (p && typeof p.catch === 'function') {
+            p.catch(handlePlayRejection);
+          }
+        }
+
+        function evictCacheEntry(dialogId) {
+          var entry = audioCache[dialogId];
+          if (!entry) {
+            return;
+          }
+          try { if (entry.audio) { entry.audio.pause(); } } catch (e) {}
+          try { if (entry.url) { window.URL.revokeObjectURL(entry.url); } } catch (e) {}
+          delete audioCache[dialogId];
+          var idx = cacheOrder.indexOf(dialogId);
+          if (idx !== -1) {
+            cacheOrder.splice(idx, 1);
+          }
+        }
+
+        function moveCacheEntry(dialogId) {
+          var idx = cacheOrder.indexOf(dialogId);
+          if (idx !== -1) {
+            cacheOrder.splice(idx, 1);
+            cacheOrder.push(dialogId);
+          }
+          while (cacheOrder.length > MAX_CACHE_ENTRIES) {
+            var evictId = null;
+            for (var i = 0; i < cacheOrder.length; i++) {
+              if (cacheOrder[i] !== currentDialogId) {
+                evictId = cacheOrder[i];
+                break;
+              }
+            }
+            if (!evictId) {
+              break;
+            }
+            evictCacheEntry(evictId);
+          }
+        }
+
+        function attachPlaybackHandlers(el, dialogId) {
+          // Назначаются на конкретный элемент (свойства on* перезаписываются,
+          // повторной регистрации слушателей нет)
+          el.onplaying = function() {
+            if (audio === el) {
+              currentState = 'playing';
+              showStatus('');
+              console.log('[AUDIO] Воспроизведение началось');
+            }
+          };
+          el.onpause = function() {
+            if (audio === el && currentState === 'playing') {
+              currentState = 'paused';
+            }
+          };
+          el.onended = function() {
+            if (audio === el) {
+              el.currentTime = 0;
+              currentState = 'idle';
+              showStatus('Воспроизведение остановлено');
+            }
+          };
+          el.onerror = function() {
+            if (audio !== el) { return; }
+            var msg = el.error ? el.error.message : 'неизвестная ошибка';
+            console.error('[AUDIO] Ошибка медиа/декодирования: ' + msg);
+            if (retryCount < MAX_RETRIES && currentDialogId === dialogId) {
+              retryCount++;
+              currentState = 'loading';
+              showStatus('Повторная попытка загрузки (' + retryCount + '/' + MAX_RETRIES + ')...');
+              setTimeout(function() {
+                if (currentDialogId !== dialogId || !audioDataForCurrent) { return; }
+                startLoad(dialogId, audioDataForCurrent);
+              }, RETRY_DELAY);
+            } else {
+              currentState = 'error';
+              showStatus('Ошибка воспроизведения аудио: ' + msg);
+              showError('Ошибка воспроизведения аудио: ' + msg);
+              if (currentDialogId === dialogId) {
+                evictCacheEntry(dialogId);
+                if (audio === el) { audio = null; }
+              }
+            }
+          };
+        }
+
+        function finishLoadIdle(token, message) {
+          if (token !== requestToken) { return; }
+          isLoading = false;
+          currentState = 'idle';
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus('');
+          showError(message);
+        }
+
+        function finishLoadError(token, message) {
+          if (token !== requestToken) { return; }
+          isLoading = false;
+          currentState = 'error';
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus(message);
+          showError(message);
+          // Сбрасываем сломанный/кэшированный элемент, следующее Play — новая загрузка
+          if (currentDialogId) {
+            evictCacheEntry(currentDialogId);
+          }
+          if (audio) {
+            audio = null;
+          }
+        }
+
+        function startLoad(dialogId, audioData) {
+          if (audio) {
+            try { audio.pause(); } catch (e) {}
+          }
+          if (abortController) { try { abortController.abort(); } catch (e) {} }
+          abortController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+
+          currentDialogId = dialogId;
+          audioDataForCurrent = audioData;
+          isLoading = true;
+          currentState = 'loading';
+          retryCount = 0;
+          var token = ++requestToken;
+          showStatus('Аудио загружается...');
+          // Прогрессбар виден сразу после начала запроса
+          showLoadProgress(0, 0);
+          console.log('[AUDIO] Начинаю загрузку аудио (POST JSON)');
+
+          // Колбэк прогресса: только для СВОЕГО токена (старые запросы не
+          // трогают UI). Троттлинг 100 мс — без перерисовки на каждый chunk.
+          var lastTick = 0;
+          var onProgress = function(received, total, done) {
+            if (token !== requestToken) { return; }
+            if (done) {
+              finishLoadProgress();
+              return;
+            }
+            var now = Date.now();
+            if (now - lastTick < 100) { return; }
+            lastTick = now;
+            showLoadProgress(received, total);
+          };
+
+          // JSON body: большие списки session IDs передаются в теле запроса,
+          // никогда в URL (GET с длинным query string ломал фильтрацию)
+          var payload = { date_str: audioData.date };
+          if (audioData.sessionIds && audioData.sessionIds.trim() !== '') {
+            payload.session_ids = audioData.sessionIds.split(',');
+            console.log('[AUDIO] POST JSON с session_ids:', payload.session_ids.length, 'сессий');
+          } else {
+            payload.store = audioData.store;
+            payload.start_time = audioData.start;
+            payload.end_time = audioData.end;
+            console.log('[AUDIO] POST JSON с store/time:', payload.store, payload.start_time, payload.end_time);
+          }
+
           fetch('/api/audio/download-by-dialog', {
             method: 'POST',
-            body: formData
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: abortController ? abortController.signal : undefined
           })
           .then(function(response) {
-            clearLoadTimeout();
-            
             if (!response.ok) {
               if (response.status === 404) {
                 return response.text().then(function(errorText) {
+                  if (token !== requestToken) { return null; }
+                  var detail = errorText;
                   try {
                     var errorData = JSON.parse(errorText);
-                    var errorMsg = errorData.detail || errorText;
-                    
-                    if (errorMsg && errorMsg.includes('No audio sessions found')) {
-                      console.log('[AUDIO] Аудиофайлы не найдены:', errorMsg);
-                      isLoading = false;
-                      currentState = 'idle';
-                      retryCount = 0;
-                      window.showError('За выбранный период аудиозаписи отсутствуют');
-                      return;
-                    }
+                    detail = errorData.detail || errorText;
                   } catch (e) {
                     console.error('[AUDIO] Ошибка парсинга ответа 404:', e);
                   }
+                  // 404-ветка сама завершает состояние и возвращает null —
+                  // blob-обработчик её пропускает (нет «пустого ответа» поверх)
+                  if (detail && detail.indexOf('No audio sessions found') !== -1) {
+                    console.log('[AUDIO] Аудиофайлы не найдены:', detail);
+                    finishLoadIdle(token, 'За выбранный период аудиозаписи отсутствуют');
+                  } else {
+                    finishLoadError(token, 'Ошибка загрузки аудио: ' + detail);
+                  }
+                  return null;
                 });
               }
               throw new Error('Download failed: ' + response.status);
             }
-            return response.blob();
+            // Тело читаем потоком: реальный прогресс по полученным байтам
+            return streamResponseToBlob(response, onProgress);
           })
-           .then(function(blob) {
-             if (!blob) return;
-             console.log('[AUDIO] Blob size:', blob.size);
-             var audioUrl = window.URL.createObjectURL(blob);
-             console.log('[AUDIO] Creating Audio element');
-             audio = new Audio(audioUrl);
-             console.log('[AUDIO] Audio element created:', audio !== null);
-            
-            audio.onloadstart = function() {
-              isLoading = true;
-              currentState = 'loading';
-              console.log('[AUDIO] Загрузка началась');
-            };
-            
-            audio.onloadedmetadata = function() {
-              console.log('[AUDIO] Метаданные загружены, duration: ' + audio.duration);
-              if (currentDialogId === dialogId && currentState === 'loading') {
-                isLoading = false;
-                currentState = 'ready';
-                retryCount = 0;
-                audioCache[dialogId] = { audio: audio, duration: audio.duration };
-                audio.play().catch(function(err) {
-                  if (currentDialogId === dialogId) {
-                    currentState = 'error';
-                    window.showError('Ошибка воспроизведения: ' + err.message);
-                  }
-                });
-              }
-            };
-            
-            audio.oncanplay = function() {
-              if (currentState === 'loading') {
-                isLoading = false;
-                currentState = 'ready';
-                retryCount = 0;
-                audioCache[dialogId] = { audio: audio, duration: audio.duration };
-                if (currentDialogId === dialogId) {
-                  audio.play().catch(function(err) {
-                    if (currentDialogId === dialogId) {
-                      currentState = 'error';
-                      window.showError('Ошибка воспроизведения: ' + err.message);
-                    }
-                  });
-                }
-              }
-            };
-            
-            audio.onprogress = function() {
-              if (audio.buffered.length > 0 && audio.duration > 0) {
-                console.log('[AUDIO] Прогресс: ' + Math.round(audio.buffered.end(0) / audio.duration * 100) + '%');
-              }
-            };
-            
-            audio.onplaying = function() {
-              currentState = 'playing';
-              console.log('[AUDIO] Воспроизведение началось');
-            };
-            
-            audio.onpause = function() {
-              currentState = 'paused';
-            };
-            
-            audio.onended = function() {
-              audio.currentTime = 0;
-              currentState = 'idle';
-            };
-            
-            audio.onerror = function() {
-              console.error('[AUDIO] Ошибка: ' + (audio.error ? audio.error.message : 'unknown'));
-              clearLoadTimeout();
-              if (retryCount < MAX_RETRIES && currentDialogId === dialogId) {
-                retryCount++;
-                console.log('[AUDIO] Повтор через 2s (' + retryCount + '/' + MAX_RETRIES + ')');
-                setTimeout(function() {
-                  play(dialogId, audioData);
-                }, RETRY_DELAY);
-              } else {
-                isLoading = false;
-                currentState = 'error';
-                if (audio) {
-                  audio.pause();
-                  audio = null;
-                }
-                window.showError('Ошибка воспроизведения аудио');
-              }
-            };
-          })
-            .catch(function(err) {
-              console.error('[AUDIO] Ошибка загрузки: ' + err.message);
-              clearLoadTimeout();
-              isLoading = false;
-              currentState = 'error';
-              retryCount = 0;
-              window.showError('Ошибка загрузки аудио: ' + err.message);
-            });
-        
-        audio.onplaying = function() {
-          currentState = 'playing';
-          console.log('[AUDIO] Воспроизведение началось');
-        };
-        
-        audio.onpause = function() {
-          currentState = 'paused';
-        };
-        
-        audio.onended = function() {
-          audio.currentTime = 0;
-          currentState = 'idle';
-          // Keep audio in cache, don't nullify
-        };
-        
-        audio.onerror = function() {
-          console.error('[AUDIO] Ошибка загрузки аудио: ' + (audio.error ? audio.error.message : 'unknown'));
-          clearLoadTimeout();
-          
-          // Если есть ещё попытки - пробуем снова
-          if (retryCount < MAX_RETRIES && currentDialogId === dialogId) {
-            retryCount++;
-            console.log('[AUDIO] Повторная попытка через ' + (RETRY_DELAY / 1000) + 's (' + retryCount + '/' + MAX_RETRIES + ')');
-            
-            // Показать что идёт повторная попытка
-            isLoading = true;
-            currentState = 'loading';
-            
-            setTimeout(function() {
-              // Перезагрузить аудио
-              audio = null;
-              play(dialogId, url);
-            }, RETRY_DELAY);
-          } else {
-            // Больше нет попыток
-            isLoading = false;
-            currentState = 'error';
-            retryCount = 0;  // Сброс счётчика
-            
-            // Remove from cache on error
+          .then(function(blob) {
+            if (!blob) { return; } // 404-ветка уже завершила состояние
+            if (token !== requestToken) {
+              // Устаревший ответ: пользователь уже переключился на другой диалог
+              return;
+            }
+            console.log('[AUDIO] Blob size:', blob.size);
+            // Повтор после ошибки: освобождаем старый элемент того же диалога
             if (audioCache[dialogId]) {
-              delete audioCache[dialogId];
+              evictCacheEntry(dialogId);
             }
-            
-            if (currentDialogId === dialogId) {
-              console.error('[AUDIO] Не удалось загрузить аудио после ' + MAX_RETRIES + ' попыток');
-              window.showError('Не удалось загрузить аудио. Проверьте подключение к интернету.');
-            }
+            var audioUrl = window.URL.createObjectURL(blob);
+            var el = new Audio(audioUrl);
+            // Кэш заполняется ДО play(): если браузер заблокирует автозапуск,
+            // следующее нажатие пойдёт по кэшу и запустит звук в жесте
+            audioCache[dialogId] = { audio: el, url: audioUrl, duration: 0 };
+            moveCacheEntry(dialogId);
+            audio = el;
+            attachPlaybackHandlers(el, dialogId);
+            currentState = 'ready';
+            isLoading = false;
+            // Единственный вызов play() на загрузку: браузер сам откладывает
+            // старт до готовности данных (без дублей из onloadedmetadata/oncanplay)
+            tryPlay(el);
+          })
+          .catch(function(err) {
+            if (token !== requestToken) { return; }
+            if (err && err.name === 'AbortError') { return; }
+            console.error('[AUDIO] Ошибка загрузки: ' + ((err && err.message) ? err.message : err));
+            finishLoadError(token, 'Ошибка загрузки аудио: ' + ((err && err.message) ? err.message : String(err)));
+          });
+        }
+
+        function switchToCached(dialogId) {
+          if (abortController) { try { abortController.abort(); } catch (e) {} abortController = null; }
+          requestToken++;
+          if (audio) {
+            try { audio.pause(); } catch (e) {}
           }
-        };
-      }
+          audio = audioCache[dialogId].audio;
+          currentDialogId = dialogId;
+          audioDataForCurrent = null;
+          moveCacheEntry(dialogId);
+          isLoading = false;
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus('');
+          tryPlay(audio);
+        }
+
+        function play(dialogId, audioData) {
+          // Если уже грузится этот диалог, не дублируем
+          if (isLoading && currentDialogId === dialogId) {
+            return;
+          }
+
+          // У этого диалога уже есть элемент: toggle play/pause прямо в жесте
+          if (currentDialogId === dialogId && audio &&
+              (currentState === 'playing' || currentState === 'paused' || currentState === 'ready')) {
+            if (currentState === 'playing') {
+              pause();
+            } else {
+              tryPlay(audio);
+            }
+            return;
+          }
+
+          // Попадание в кэш: синхронный play() в контексте жеста (работает в Safari/WebKit)
+          if (audioCache[dialogId] && audioCache[dialogId].audio) {
+            switchToCached(dialogId);
+            return;
+          }
+
+          // Холодный старт: загрузка Blob и создание элемента
+          startLoad(dialogId, audioData);
+        }
       
       function pause() {
         if (audio && currentState === 'playing') {
           audio.pause();
           currentState = 'paused';
+          showStatus('Воспроизведение приостановлено');
         }
       }
-      
+
         function resume() {
-         if (audio && currentState === 'paused') {
-           audio.play().catch(function(err) {
-             currentState = 'error';
-             window.showError('Ошибка воспроизведения: ' + err.message);
-           });
-         }
-       }
-      
+          if (audio && currentState === 'paused') {
+            tryPlay(audio);
+          }
+        }
+
+        // Полная остановка: отменяем in-flight запрос и останавливаем текущий
+        // элемент. Вызывается при перерисовке таблицы (смена даты/магазина) —
+        // фикс «призрачного» воспроизведения предыдущего контроллера.
+        function stop() {
+          requestToken++;
+          if (abortController) { try { abortController.abort(); } catch (e) {} abortController = null; }
+          if (audio) {
+            try { audio.pause(); } catch (e) {}
+          }
+          isLoading = false;
+          currentState = 'idle';
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus('');
+        }
+
+        // Удаляем диалог из кэша (например, после удаления ручного диалога)
+        function removeCached(dialogId) {
+          evictCacheEntry(dialogId);
+          if (currentDialogId === dialogId) {
+            audio = null;
+            currentDialogId = null;
+            currentState = 'idle';
+            isLoading = false;
+            hideLoadProgress();
+            showStatus('');
+          }
+        }
       function isCurrentDialog(dialogId) {
         return currentDialogId === dialogId;
       }
@@ -1785,20 +2063,26 @@ AUDIO_PAGE_HTML = """<!doctype html>
         return currentDialogId;
       }
       
-      return {
-        getState: getState,
-        isPlaying: isPlaying,
-        isLoading: isLoadingState,
-        play: play,
-        pause: pause,
-        resume: resume,
-        isCurrentDialog: isCurrentDialog,
-        getCurrentDialogId: getCurrentDialogId,
-        getDuration: getDuration,
-        getCurrentTime: getCurrentTime,
-        setCurrentTime: setCurrentTime
-      };
-     })();
+       return {
+         getState: getState,
+         isPlaying: isPlaying,
+         isLoading: isLoadingState,
+         play: play,
+         pause: pause,
+         resume: resume,
+         stop: stop,
+         removeCached: removeCached,
+         isCurrentDialog: isCurrentDialog,
+         getCurrentDialogId: getCurrentDialogId,
+         getDuration: getDuration,
+         getCurrentTime: getCurrentTime,
+         setCurrentTime: setCurrentTime
+       };
+      })();
+
+    // Глобальная ссылка: нужна для остановки аудио при перерисовке таблицы
+    // и при удалении ручного диалога (deleteManualDialog)
+    window.AudioController = AudioController;
     
     // Add event listeners for play/pause buttons and progress sliders
     function setupAudioControls() {
@@ -2147,7 +2431,12 @@ AUDIO_PAGE_HTML = """<!doctype html>
       editingDialogId = null;
       if (audioPreview) {
         audioPreview.pause();
-        audioPreview.src = '';
+        audioPreview.removeAttribute('src');
+        previewReady = false;
+        if (previewBlobUrl) {
+          try { URL.revokeObjectURL(previewBlobUrl); } catch (e) {}
+          previewBlobUrl = null;
+        }
         document.getElementById('audio-preview-container').classList.remove('active');
       }
     }
@@ -2282,6 +2571,12 @@ AUDIO_PAGE_HTML = """<!doctype html>
       });
   }
 
+  function showPreviewHint(message) {
+    var modalError = document.getElementById('modal-error');
+    modalError.textContent = message;
+    modalError.classList.add('active', 'info-message');
+  }
+
   function playAudioPreview(dateStr, storeId, startTime, endTime) {
     var previewBtn = document.getElementById('modal-preview');
     var previewContainer = document.getElementById('audio-preview-container');
@@ -2289,14 +2584,35 @@ AUDIO_PAGE_HTML = """<!doctype html>
     
     if (previewBtn.disabled) return;
     
+    // Аудио уже загружено: запускать синхронно в контексте жеста.
+    // (Safari/WebKit запрещают play() из асинхронных callback)
+    if (previewReady && audioPreview && audioPreview.src) {
+      modalError.classList.remove('active', 'info-message', 'warning-message');
+      previewContainer.classList.add('active');
+      pvHideProgress(); // прогресс старой загрузки не должен остаться
+      audioPreview.play().catch(function(err) {
+        if (err && err.name === 'NotAllowedError') {
+          showPreviewHint('Аудио загружено. Нажмите «Прослушать», чтобы запустить воспроизведение.');
+        } else {
+          showModalError('Ошибка воспроизведения: ' + ((err && err.message) ? err.message : String(err)));
+        }
+      });
+      return;
+    }
+    
     // Clear any previous error
-    modalError.classList.remove('active');
+    modalError.classList.remove('active', 'info-message', 'warning-message');
     modalError.textContent = '';
     
-    // Clear previous preview
+    // Clear previous preview (с освобождением старого object URL)
     if (audioPreview) {
       audioPreview.pause();
-      audioPreview.src = '';
+      audioPreview.removeAttribute('src');
+      previewReady = false;
+      if (previewBlobUrl) {
+        try { URL.revokeObjectURL(previewBlobUrl); } catch (e) {}
+        previewBlobUrl = null;
+      }
     }
     previewContainer.classList.remove('active');
     
@@ -2318,6 +2634,39 @@ AUDIO_PAGE_HTML = """<!doctype html>
               '&start_time=' + encodeURIComponent(startISO) + 
               '&end_time=' + encodeURIComponent(endISO);
     
+    // Прогрессбар предпросмотра: те же правила, что у основного плеера
+    // (реальные байты; без Content-Length — indeterminate, без имитации %)
+    var pvLoadBox = document.getElementById('preview-load');
+    var pvLoadBar = document.getElementById('preview-load-bar');
+    var pvLoadFill = document.getElementById('preview-load-fill');
+    var pvLoadText = document.getElementById('preview-load-text');
+    var pvHideTimer = null;
+    function pvShowProgress(received, total) {
+      if (pvLoadBox) { pvLoadBox.classList.add('visible'); }
+      if (!pvLoadBar || !pvLoadFill || !pvLoadText) { return; }
+      if (pvHideTimer) { clearTimeout(pvHideTimer); pvHideTimer = null; }
+      if (total > 0) {
+        var pct = Math.min(100, Math.floor(received * 100 / total));
+        pvLoadBar.classList.remove('indeterminate');
+        pvLoadFill.style.width = pct + '%';
+        pvLoadText.textContent = 'Загрузка аудио: ' + pct + '% — ' + fmtLoadBytes(received) + ' / ' + fmtLoadBytes(total);
+      } else {
+        pvLoadBar.classList.add('indeterminate');
+        pvLoadFill.style.width = '';
+        pvLoadText.textContent = 'Загрузка аудио: ' + fmtLoadBytes(received);
+      }
+    }
+    function pvHideProgress() {
+      if (pvHideTimer) { clearTimeout(pvHideTimer); pvHideTimer = null; }
+      if (pvLoadBox) { pvLoadBox.classList.remove('visible'); }
+      if (pvLoadBar) { pvLoadBar.classList.remove('indeterminate'); }
+      if (pvLoadFill) { pvLoadFill.style.width = '0%'; }
+      if (pvLoadText) { pvLoadText.textContent = ''; }
+    }
+    // Контейнер виден уже во время загрузки (прогресс + плеер)
+    previewContainer.classList.add('active');
+    pvShowProgress(0, 0);
+
     fetch(url)
       .then(function(response) {
         if (response.status === 404) {
@@ -2329,22 +2678,41 @@ AUDIO_PAGE_HTML = """<!doctype html>
         if (!response.ok) {
           throw { status: response.status, message: 'Не удалось загрузить аудио' };
         }
-        return response.blob();
+        // Тело читаем потоком — реальный прогресс загрузки
+        return streamResponseToBlob(response, pvShowProgress);
       })
       .then(function(blob) {
-        var audioUrl = URL.createObjectURL(blob);
+        pvHideTimer = setTimeout(pvHideProgress, 600);
+        previewBlobUrl = URL.createObjectURL(blob);
         audioPreview = document.getElementById('audio-preview');
-        audioPreview.src = audioUrl;
-        audioPreview.load();
-        audioPreview.play().catch(function(err) {
-          console.error('Playback error:', err);
-        });
+        audioPreview.src = previewBlobUrl;
+        // Отметка ДО play(): при блокировке автозапуска следующее нажатие
+        // пойдёт по синхронному пути выше
+        previewReady = true;
         previewContainer.classList.add('active');
         previewBtn.disabled = false;
         previewBtn.textContent = '▶ Прослушать';
+        // Единственная попытка play() на загрузку; NotAllowedError — не ошибка,
+        // а штатная блокировка автозапуска (подсказка вместо alert)
+        audioPreview.play().catch(function(err) {
+          if (err && err.name === 'NotAllowedError') {
+            showPreviewHint('Аудио загружено. Нажмите «Прослушать», чтобы запустить воспроизведение.');
+          } else {
+            console.error('Playback error:', err);
+            showModalError('Ошибка воспроизведения: ' + ((err && err.message) ? err.message : String(err)));
+          }
+        });
       })
       .catch(function(err) {
         console.error('Preview error:', err);
+        previewReady = false;
+        if (pvHideTimer) { clearTimeout(pvHideTimer); pvHideTimer = null; }
+        if (previewBlobUrl) {
+          try { URL.revokeObjectURL(previewBlobUrl); } catch (e) {}
+          previewBlobUrl = null;
+        }
+        previewContainer.classList.remove('active');
+        pvHideProgress();
         previewBtn.disabled = false;
         previewBtn.textContent = '▶ Прослушать';
         
@@ -2474,37 +2842,10 @@ AUDIO_PAGE_HTML = """<!doctype html>
     // ВАЖНО: Останавливаем аудио перед удалением диалога
     console.log('[AUDIO] Остановка аудио при удалении диалога ' + dialogId);
     if (window.AudioController) {
-      // Отменяем pending запрос
-      if (window.AudioController.abortController) {
-        window.AudioController.abortController.abort();
-        window.AudioController.abortController = null;
-      }
-      
-      // Останавливаем все аудио из кэша
-      for (var cachedDialogId in window.AudioController.audioCache || {}) {
-        var cachedAudio = window.AudioController.audioCache[cachedDialogId].audio;
-        if (cachedAudio) {
-          try {
-            cachedAudio.pause();
-            cachedAudio.currentTime = 0;
-          } catch(e) {}
-        }
-      }
-      
-      // Останавливаем текущее аудио
-      if (window.AudioController.audio) {
-        try {
-          window.AudioController.audio.pause();
-          window.AudioController.audio.src = '';
-        } catch(e) {}
-      }
-      
-      // Очищаем кэш и состояние
-      window.AudioController.audioCache = {};
-      window.AudioController.currentDialogId = null;
-      window.AudioController.currentState = 'idle';
-      window.AudioController.isLoading = false;
-      
+      // Отменяем pending запрос, останавливаем текущее аудио и
+      // освобождаем Blob URL кэшированного элемента этого диалога
+      window.AudioController.stop();
+      window.AudioController.removeCached(dialogId);
       console.log('[AUDIO] Все аудио остановлены');
     }
     
@@ -2650,6 +2991,7 @@ AUDIO_TIME_RANGE_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Скачать аудио по времени — Audio Analytics</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
 <style>
   :root {
     --bg: #f3f5f9;
@@ -2965,6 +3307,7 @@ MIC_MONITORING_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Мониторинг микрофонов — Audio Analytics</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
   <style>
     :root {
       --bg: #f3f5f9;
@@ -3855,56 +4198,162 @@ def download_audio(
     )
 
 
+def _parse_session_ids_raw(raw):
+    """Нормализация списка сессий: запятая-разделённая строка (GET/form)
+    или массив строк (JSON body)."""
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        return [str(s).strip() for s in raw if str(s).strip()]
+    return [s.strip() for s in str(raw).split(",") if s.strip()]
+
+
+def _session_ids_raw_empty(raw) -> bool:
+    if raw is None:
+        return True
+    if isinstance(raw, (list, tuple)):
+        return len(raw) == 0
+    return str(raw).strip() == ""
+
+
 @app.post("/api/audio/download-by-dialog")
-def download_audio_by_dialog(
-    date_str: str = Form(..., description="Date in YYYY-MM-DD format"),
-    session_ids: str = Form(None, description="Comma-separated session IDs (optional)"),
-    store: str = Form(None, description="Store name (required if session_ids not provided)"),
-    start_time: str = Form(None, description="Start time HH:MM:SS (required if session_ids not provided)"),
-    end_time: str = Form(None, description="End time HH:MM:SS (required if session_ids not provided)"),
-):
-    """Download audio for a specific dialog by session IDs or store/time range"""
-    s3_client = get_s3_client()
-    
+async def download_audio_by_dialog(request: Request):
+    """Download audio for a specific dialog by session IDs or store/time range.
+
+    Тело запроса — JSON:
+        {"date_str": "2026-11-22",
+         "session_ids": ["<id1>", "<id2>", ...]   # или строка через запятую
+         # либо для ручного диалога:
+         "store": "...", "start_time": "HH:MM:SS", "end_time": "HH:MM:SS"}
+
+    Для совместимости принимается и form data
+    (application/x-www-form-urlencoded / multipart/form-data, session_ids —
+    строка через запятую). Большие списки идентификаторов передаются ТОЛЬКО в
+    теле запроса, никогда не в URL: GET /audio/download остаётся для коротких
+    запросов (store+time, короткие списки session_ids).
+    """
+    data = {}
+    body = await request.body()
+    if body:
+        try:
+            parsed = json.loads(body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                data = parsed
+        except (ValueError, UnicodeDecodeError):
+            try:
+                form = await request.form()
+            except Exception:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Unreadable request body: expected JSON or form data",
+                )
+            data = {k: form.get(k) for k in ("date_str", "session_ids", "store", "start_time", "end_time")}
+
+    date_str = data.get("date_str")
+    if not date_str or not str(date_str).strip():
+        raise HTTPException(status_code=400, detail="date_str is required")
+    date_str = str(date_str).strip()
+    session_ids_raw = data.get("session_ids")
+    store = str(data.get("store")).strip() if data.get("store") else ""
+    start_time = str(data.get("start_time")).strip() if data.get("start_time") else ""
+    end_time = str(data.get("end_time")).strip() if data.get("end_time") else ""
+
     # Parse date
     try:
         date_obj = datetime.strptime(date_str, "%Y-%m-%d")
         date_str_s3 = date_obj.strftime("%Y%m%d")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
-    
+
+    # Тяжёлая часть (S3 LIST/GET чанков + merge WAV) — блокирующий код.
+    # Работает в threadpool, чтобы НЕ замораживать event loop uvicorn
+    # (раньше endpoint был `def` — FastAPI сам гонял его в пуле потоков).
+    return await run_in_threadpool(
+        _download_audio_by_dialog_impl,
+        date_str, date_str_s3, session_ids_raw, store, start_time, end_time,
+    )
+
+
+def _download_audio_by_dialog_impl(
+    date_str: str,
+    date_str_s3: str,
+    session_ids_raw,
+    store: str,
+    start_time: str,
+    end_time: str,
+):
+    """Тяжёлая синхронная часть /api/audio/download-by-dialog:
+    S3 LIST/GET чанков сессий + merge WAV. Вызывается через
+    run_in_threadpool из async-обёртки."""
+    s3_client = get_s3_client()
+
     # If session_ids provided, use them directly
-    if session_ids and session_ids.strip():
-        session_list = [s.strip() for s in session_ids.split(",") if s.strip()]
+    if not _session_ids_raw_empty(session_ids_raw):
+        session_list = _parse_session_ids_raw(session_ids_raw)
         if not session_list:
             raise HTTPException(status_code=400, detail="No valid session IDs provided")
-        
-        # Download and merge audio for all sessions
+
+        # Download and merge audio for all sessions.
+        # Т3/Т5: состав и порядок сессий задаёт единый аудиоманифест
+        # (session_ids из отчёта) — здесь скачиваем РОВНО эти сессии
+        # в данном порядке, без догадок. Неполные данные не скрываем:
+        # отсутствующие/пустые сессии перечисляем в заголовках ответа.
         all_audio_data = []
+        present_sessions = []
+        missing_sessions = []
+        expected_total_sec = 0.0
         for session_id in session_list:
+            # FAST-проверка наличия чанков (LIST only, без скачивания)
+            expected_total_sec += get_session_duration_seconds(s3_client, session_id)
             try:
                 audio_data = download_session_chunks(s3_client, session_id)
-                if audio_data:
-                    all_audio_data.append(audio_data)
             except Exception:
-                continue
-        
+                audio_data = b""
+            if audio_data:
+                all_audio_data.append(audio_data)
+                present_sessions.append(session_id)
+            else:
+                missing_sessions.append(session_id)
+
         if not all_audio_data:
             raise HTTPException(
                 status_code=404,
                 detail="No audio data available for the selected sessions",
             )
-        
+
         audio_buffer = merge_audio_sessions(all_audio_data)
+        size = audio_buffer.seek(0, 2)  # размер итогового WAV (bytes)
         audio_buffer.seek(0)
-        
+        # Измеренная длительность воспроизводимого аудио = PCM / sample rate.
+        # Это то, что сравнивается с dialog_duration_sec отчёта (T2).
+        measured_sec = (size - 44) / 2 / 16000
+
         safe_date = date_str.replace("-", "")
         filename = f"audio_{safe_date}_dialog.wav"
-        
+
+        headers = {
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Audio-Duration-Seconds": f"{measured_sec:.3f}",
+            "X-Audio-Expected-Duration-Seconds": f"{expected_total_sec:.3f}",
+            "X-Audio-Sessions-Total": str(len(session_list)),
+            "X-Audio-Sessions-Played": str(len(present_sessions)),
+            "X-Audio-Integrity": (
+                "OK" if not missing_sessions
+                else f"INCOMPLETE:missing={len(missing_sessions)}"
+            ),
+        }
+        if missing_sessions:
+            headers["X-Audio-Missing-Sessions"] = ",".join(missing_sessions)
+            print(
+                f"WARNING: download-by-dialog: неполное аудио: "
+                f"missing sessions: {missing_sessions}",
+                flush=True,
+            )
+
         return Response(
             content=audio_buffer.read(),
             media_type="audio/wav",
-            headers={"Content-Disposition": f'inline; filename="{filename}"'},
+            headers=headers,
         )
     
     # Otherwise use store and time range (for manual dialogs)
@@ -3933,7 +4382,15 @@ def download_audio_by_dialog(
     filtered_sessions = []
     for session in all_sessions:
         session_seconds = get_session_time_seconds(session)
-        if session_seconds is not None and start_seconds <= session_seconds < end_seconds:
+        if session_seconds is None:
+            continue
+        
+        # Та же overlap-логика, что в /audio/download: включаем сессию,
+        # если она пересекает выбранный интервал (в т.ч. если сессия
+        # началась до интервала, но продолжается в нём)
+        session_duration = get_session_duration_seconds(s3_client, session)
+        session_end = session_seconds + session_duration
+        if session_seconds < end_seconds and session_end > start_seconds:
             filtered_sessions.append(session)
     
     if not filtered_sessions:
@@ -3972,3 +4429,88 @@ def download_audio_by_dialog(
         media_type="audio/wav",
         headers={"Content-Disposition": f'inline; filename="{filename}"'},
     )
+
+
+@app.get("/api/reports/{date}/audio-integrity")
+def get_report_audio_integrity(date: str):
+    """Gate ручной проверки/релиза по диалогам отчёта (T5/T6).
+
+    Читает final-отчёт за дату. Для каждого диалога возвращает
+    ``recording_integrity_status`` и готовность к ручной проверке:
+
+    * ``RELEASE_READY`` — целостность пройдена, разрывов нет;
+    * ``RELEASE_READY_POWER_NOTE`` — пройдена, есть ПОДТВЕРЖДЁННЫЙ разрыв
+      записи (отключение питания/оборудования): НЕ блокируется, но обязан
+      быть виден в диагностике;
+    * ``RELEASE_BLOCKED_PENDING`` — аудиоманифест не строился (нет S3);
+    * ``RELEASE_BLOCKED_INTEGRITY`` — целостность FAILED.
+
+    Для старых отчётов без колонки ``recording_integrity_status``
+    статус считается ``AUDIO_INTEGRITY_PENDING`` — молча отпускать нельзя.
+    """
+    try:
+        from stats_service.audio_manifest import IntegrityStatus, release_gate
+    except ImportError:  # запуск из каталога stats_service
+        from audio_manifest import IntegrityStatus, release_gate
+
+    df = load_report_data(date)
+    if df is None:
+        raise HTTPException(status_code=404, detail=f"Report for {date} not found")
+
+    have_integrity = "recording_integrity_status" in df.columns
+    rows = []
+    for _, r in df.iterrows():
+        integrity = (
+            str(r["recording_integrity_status"])
+            if have_integrity and pd.notna(r.get("recording_integrity_status"))
+            else IntegrityStatus.PENDING
+        )
+        gap_reason = (
+            str(r["recording_gap_reason"])
+            if "recording_gap_reason" in df.columns and pd.notna(r.get("recording_gap_reason"))
+            else "NONE"
+        )
+        row = {
+            "store_id": _cell(r.get("store_id")),
+            "client_id": _cell(r.get("client_id")),
+            "dialog_start_at": _cell(r.get("dialog_start_at")),
+            "dialog_end_at": _cell(r.get("dialog_end_at")),
+            "dialog_duration_sec": _num(r.get("dialog_duration_sec")),
+            "timeline_span_sec": _num(r.get("timeline_span_sec")) if "timeline_span_sec" in df.columns else None,
+            "audio_session_count": _num(r.get("audio_session_count")) if "audio_session_count" in df.columns else None,
+            "recording_gap_duration_sec": _num(r.get("recording_gap_duration_sec")) if "recording_gap_duration_sec" in df.columns else None,
+            "recording_gap_reason": gap_reason,
+            "recording_integrity_status": integrity,
+            "manual_release_status": release_gate(integrity, gap_reason),
+        }
+        rows.append(row)
+
+    blocked = sum(1 for x in rows if x["manual_release_status"].startswith("RELEASE_BLOCKED"))
+    return {
+        "date": date,
+        "n_dialogs": len(rows),
+        "blocked_for_manual_release": blocked,
+        "rows": rows,
+    }
+
+
+def _cell(v):
+    if v is None:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if hasattr(v, "isoformat"):
+        return v.isoformat()
+    return str(v)
+
+
+def _num(v):
+    try:
+        if v is None or pd.isna(v):
+            return None
+        return round(float(v), 3)
+    except (TypeError, ValueError):
+        return None
