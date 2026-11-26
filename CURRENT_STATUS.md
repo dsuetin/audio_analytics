@@ -2,9 +2,10 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
-> Последнее обновление: 2026-11-26 (**P1 SPEAKER IDENTITY: батченный
-> WavLM/ECAPA (Triton v2) + SV-движок + UI — CPU-верификация пройдена;
-> деплой v2 ждёт согласования рестарта Triton; E2E/Online/замеры — впереди**):
+> Последнее обновление: 2026-11-26 (**P1 SPEAKER IDENTITY: v2 ДЕПЛОЕН и
+> верифицирован на GPU (бит-в-бит B==1, cos 1.0 B>1, реальные grouped
+> forwards B=2/B=6, per-item изоляция); E2E 600 s + GPU-замеры +
+> Online-накопитель + 20-пунктный отчёт — впереди**):
 > HTTP 400 offline (78 MB > 64 MB) — корень: «offline»-субмод отправлял
 > весь PCM как JSON-список INT16; фикс — **binary-протокол** в
 > `TritonHTTP.infer` (`nemotron_offline.py`; бит-в-бит верифицирован на
@@ -26,7 +27,12 @@
 > softmax, НЕ зависит от T'/партнёра/порядка, при T'==f cos=1.0000000;
 > детерминизм бит-в-бит maxdiff 0.0; перестановка входов = перестановка
 > выходов ≤1.1e-6); наивный zero-padding batch — cos 0.53 (H1 подтверждён).
-> v2 config: max_batch_size 16, preferred [8,4,2], queue 100 ms.
+> Батчинг-конфиг: Triton читает ТОЛЬКО корневой config.pbtxt
+> (per-version игнорируются — проверено по Triton core source);
+> корневой конфиг теперь max_batch_size 16, preferred [8,4,2],
+> queue 100 ms — общий для v1+v2 (v1 loop-based execute — безопасен);
+> `2/config.pbtxt` — только reference. Роллбек:
+> `version_policy { specific: { version: 1 } }` + рестарт Triton.
 > **`stats_service/speaker_verification.py`** (новый P1-движок): bucketing
 > по длине, волны ≤ batch_size (`SHIM_MAX_BATCH`=16), per-item изоляция
 > ошибок, агрегация эмбеддингов по спикеру (слишком короткие/плохие
@@ -45,16 +51,39 @@
 > волна сегментов параллельно → один Triton-forward, per-item ошибки;
 > 404 → деградация в последовательные `/embed`) + binary infer;
 > `server.py` — bind-mount (рестарт подхватит изменения).
-> Бэкап всего до изменений: `backups/p1_speaker_identity_20261126_162005/`.
-> **НЕ выполнено (след. шаги)**: деплой v2 требует **рестарта Triton 2.75**
-> (explicit model control: репо индексируется ТОЛЬКО при старте;
-> `--load-model=wavlm_ecapa` подтянет v2 по latest-policy num_versions=1;
-> v1 остаётся rollback-путём через explicit load `.../wavlm_ecapa/1/load`)
-> + рестарт `wavlm-embedder-shim`; затем E2E 600 s через :8010
-> (рестарт `daily-stats-api-test`), GPU-замеры throughput/VRAM для
-> batch 1/2/4/8/16, false match/split/merge тесты, Online-накопитель
-> (cumulative SV), 20-пунктный итоговый отчёт. Коммитов нет;
-> production :8000 не тронут.
+> Бэкап всего до изменений: `backups/p1_speaker_identity_20261126_162005/`
+> (+ `shim_server.py.postfix_20261126` — shim с фиксом cgi.getlist).
+> **Деплой (2026-11-26 19:05–19:20 MSK, согласовано пользователем)**:
+> `docker restart triton275-gpu1-nemotron` (тот же контейнер, без
+> пересоздания; explicit model control: репо индексируется при старте,
+> `--load-model=wavlm_ecapa` без версии → latest-policy num_versions=1 →
+> **v2 загружен**; подтверждено `POST /v2/repository/index`:
+> wavlm_ecapa version "2" READY, nemotron_diarization v1 READY;
+> versioned-роуты: `versions/2/ready`=200, `versions/1/ready`=400).
+> `docker restart wavlm-embedder-shim` (новый процесс с /embed-batch).
+> **GPU-верификация v2**: (1) B==1 бит-в-бит v1 — anchor 2.19 s:
+> sha256_16 `a731b4c1960027d0` и norm 1.976572 в точности как v1
+> (до-рестартный baseline с живого v1); (2) волна B=2: cos(item0 vs
+> single)=1.000000; (3) волна 8×1.2 s: Triton-лог показал РЕАЛЬНЫЕ
+> grouped forwards «executing 2 requests» + «executing 6 requests»
+> (idle-батчер сразу уводит первый запрос — 8 запросов ушли как 2
+> forward'а, не 8); cos(batch vs single)=1.000000 для всех 8; (4)
+> per-item изоляция: corrupt-WAV в волне → ok=false (400 decode),
+> соседний сегмент ok=true, HTTP 200. **Обнаруженный фикс**:
+> `cgi.FieldStorage.getlist()` в Python 3.11 возвращает `.value` (bytes)
+> для file-частей, а не FieldStorage — `/embed-batch` читает части
+> напрямую из `fs.list` (проверено эмпирикой в контейнере shim).
+> **ВАЖНО (GPU1 занят)**: другие workload'ы держат GPU1 на 96–97% util,
+> absolute inference_ms шумит (28 ms → 1453 ms на том же forward);
+> throughput-замеры интерпретировать с поправкой на contention.
+> **НЕ выполнено (след. шаги)**: E2E 600 s через :8010 (рестарт
+> `daily-stats-api-test` — контейнер ~7.5 ч, pre-edit код),
+> GPU-замеры throughput/VRAM batch 1/2/4/8/16 (короткие, VRAM-check
+> перед каждым), false match/split/merge тесты на реальных данных,
+> Online-накопитель (cumulative SV), 20-пунктный итоговый отчёт.
+> Коммитов нет; production :8000 кодом не тронут (уже работает на
+> новом P1-коде — старт 17:39 после всех правок; после рестарта shim
+> получает реальный /embed-batch вместо 404-fallback в /embed).
 > Предыдущее обновление 2026-11-25 (**DAILY SPEAKER IDENTITY: дизайн-документ
 > готов, реализации нет, production не тронут**):
 > `diarization-triton-275/DAILY_SPEAKER_IDENTITY_ARCHITECTURE.md` (22 раздела,

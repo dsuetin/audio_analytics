@@ -55,7 +55,7 @@ reports/*
 *.pcm
 *.jsonl
 logs/*
-expirements/*
+experiments/*
 .svg
 diarization_worker/*
 diarization-triton/*

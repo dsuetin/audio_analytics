@@ -36,6 +36,21 @@ if str(_STATS_DIR) not in sys.path:
 
 from client_numbering import assign_display_client_ids
 
+# Единый аудиоманифест: единственный источник длительности (PCM) и состава
+# аудио диалога для отчёта и воспроизведения.
+try:
+    from stats_service.audio_manifest import (
+        IntegrityStatus,
+        build_dialog_manifest,
+        list_store_sessions,
+    )
+except ImportError:
+    from audio_manifest import (
+        IntegrityStatus,
+        build_dialog_manifest,
+        list_store_sessions,
+    )
+
 from offline_analysis.llm import OllamaClient, OllamaError, extract_json
 from offline_analysis.pdf_report import generate_pdf_report
 from offline_analysis.prompt import (
@@ -115,10 +130,52 @@ REPORT_COLUMNS = [
     "is_alarm_triggered",
     "dialog_start_at",
     "dialog_end_at",
+    # ОСНОВНОЕ поле: фактическая длительность воспроизводимого аудио (PCM из S3),
+    # считается единым аудиоманифестом (stats_service/audio_manifest.py) —
+    # НЕ по размаху временных меток транскрипта.
     "dialog_duration_sec",
-    "session_ids",
+    # временной размах транскрипта (последняя реплика - первая реплика);
+    # это НЕ длительность аудио
+    "timeline_span_sec",
+    "session_ids",          # состав аудио по манифесту (core + тихие bridge-сессии)
+    "audio_session_count",
+    "audio_chunk_count",
+    "recording_gap_duration_sec",
+    "recording_gap_count",
+    "recording_gap_reason",
+    "recording_integrity_status",
     "model_reasoning",
 ]
+
+
+def _open_s3_for_manifests(args):
+    """Открывает S3 для построения аудиоманифестов.
+
+    Возвращает (s3_client, s3_bucket) или (None, None), если манифесты
+    отключены флагом или S3 недоступен. Конфигурация — из существующих
+    env-переменных (те же, что использует stats_service.api).
+    """
+    if getattr(args, "no_audio_manifest", False):
+        return None, None
+    try:
+        import boto3
+    except ImportError:
+        print("[WARN] boto3 не установлен — аудиоманифесты отключены", file=sys.stderr)
+        return None, None
+    try:
+        client = boto3.client(
+            "s3",
+            endpoint_url=os.getenv("S3_ENDPOINT_URL", "http://localhost:9000"),
+            aws_access_key_id=os.getenv("S3_ACCESS_KEY_ID", "minioadmin"),
+            aws_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY", "minioadmin"),
+        )
+        bucket = os.getenv("S3_BUCKET", "audio-sessions")
+        # Проверка доступности до построения манифестов.
+        client.list_buckets()
+        return client, bucket
+    except Exception as exc:  # noqa: BLE001 — деградируем в PENDING, не падаем
+        print(f"[WARN] S3 недоступен ({exc!r}) — аудиоманифесты отключены", file=sys.stderr)
+        return None, None
 
 
 # ---------------------------------------------------------------------------
@@ -296,15 +353,31 @@ def build_final_rows(
     segments: list[Segment],
     all_results: dict[int, dict],
     confidence_min: float,
+    s3_client=None,
+    s3_bucket: str | None = None,
+    report_date: str | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Возвращает (rows_для_отчёта, отклонённые сегменты).
 
     1 строка отчёта = 1 клиентский диалог-сегмент.
     display client_id (client_001, client_002, ...) назначается ПОСЛЕ
     segmentation (через assign_display_client_ids), а НЕ из старого realtime ID.
+
+    Если переданы ``s3_client`` + ``s3_bucket`` + ``report_date`` — для каждого
+    диалога строится ЕДИНЫЙ аудиоманифест (stats_service/audio_manifest.py):
+      * ``dialog_duration_sec``  = фактическая длительность PCM из S3
+        (== воспроизведению), а НЕ размах меток транскрипта;
+      * ``session_ids``          = состав аудио по манифесту (core + тихие
+        bridge-сессии внутри размаха диалога);
+      * добавляются диагностические поля (timeline_span_sec,
+        recording_gap_*, recording_integrity_status).
+    Без S3 длительность остаётся по размаху транскрипта, а
+    ``recording_integrity_status`` = AUDIO_INTEGRITY_PENDING (проверка
+    не выполнялась — передача на ручную проверку блокируется).
     """
     rows = []
     rejected = []
+    manifest_cache: dict[str, list[str]] = {}
 
     for idx, segment in enumerate(segments):
         r = all_results.get(idx)
@@ -331,7 +404,7 @@ def build_final_rows(
         if not dt or not str(dt).strip():
             dt = MISSION_TO_DIALOG_TYPE["Прочее"]
 
-        rows.append({
+        row = {
             "store_id": segment.store_id,
             "seller_id": segment.seller_id,
             "client_id": None,
@@ -346,7 +419,57 @@ def build_final_rows(
             "dialog_duration_sec": round(duration, 3),
             "session_ids": session_ids,
             "model_reasoning": r.get("reason") if isinstance(r.get("reason"), str) and r.get("reason", "").strip() else None,
-        })
+        }
+
+        # --- единый аудиоманифест (T1/T2/T5/T6) ---------------------------
+        # Основной dialog_duration_sec и session_ids перезаписываются из
+        # манифеста: отчёт описывает ровно то аудио, которое воспроизводится.
+        use_manifest = (
+            s3_client is not None
+            and s3_bucket
+            and report_date
+            and segment.session_ids
+        )
+        if use_manifest:
+            try:
+                # кэш на (дата, магазин): список сессий дня общий для диалогов
+                chain_key = (report_date, segment.store_id)
+                chain = manifest_cache.get(chain_key)
+                if chain is None:
+                    chain = list_store_sessions(
+                        s3_client, s3_bucket, report_date, segment.store_id,
+                    )
+                    manifest_cache[chain_key] = chain
+                manifest = build_dialog_manifest(
+                    s3_client,
+                    s3_bucket,
+                    report_date,
+                    segment.store_id,
+                    segment.session_ids,
+                    client_id=segment.segment_id,
+                    chain=chain,
+                )
+                row.update(manifest.report_fields(start, end))
+                row["audio_manifest"] = manifest.to_dict()
+            except Exception as exc:  # noqa: BLE001 — молча не прощаем
+                row["recording_integrity_status"] = IntegrityStatus.FAILED
+                row["audio_manifest"] = {"error": repr(exc)}
+        else:
+            # Манифест не строился (нет S3 / --no-audio-manifest):
+            # длительность остаётся по размаху транскрипта, схема отчёта
+            # сохраняется, но статус — PENDING (ручной релиз блокируется).
+            row["timeline_span_sec"] = (
+                round(duration, 3) if duration is not None else None
+            )
+            row["audio_session_count"] = None
+            row["audio_chunk_count"] = None
+            row["recording_gap_duration_sec"] = None
+            row["recording_gap_count"] = None
+            row["recording_gap_reason"] = "NONE"
+            row["recording_integrity_status"] = IntegrityStatus.PENDING
+            row["audio_manifest"] = None
+
+        rows.append(row)
 
     # display client_id назначается ПОСЛЕ segmentation: последовательность
     # внутри магазина по уникальному ключу сегмента (segment_XXX).
@@ -709,6 +832,8 @@ def run(args) -> int:
     output_pdf = str(Path(output_file).with_suffix(".pdf"))
     # Дата отчёта из имени файла (YYYY-MM-DD); fallback — текущая (как в input_file_path_to_final)
     output_date = extract_report_date(output_file)
+    # Единая дата для аудиоманифестов (S3) — нужна независимо от --sales-ground-truth
+    report_date = extract_report_date(output_file or args.input)
     debug_path = args.debug or str(Path(output_file).with_name(Path(output_file).stem + "_debug.json"))
 
     # 1) SEGMENTATION (без client_id)
@@ -990,7 +1115,21 @@ def run(args) -> int:
             )
 
     # 3) финальный отчёт (display client_id назначается ПОСЛЕ segmentation)
-    final_rows, rejected = build_final_rows(all_segments, all_results, args.confidence_min)
+    # Единый аудиоманифест: длительность/состав аудио — по S3 (PCM),
+    # а не по размаху меток транскрипта. Без --no-audio-manifest и без S3
+    # строится отчёт с recording_integrity_status=AUDIO_INTEGRITY_PENDING.
+    s3_client, s3_bucket = _open_s3_for_manifests(args)
+    final_rows, rejected = build_final_rows(
+        all_segments, all_results, args.confidence_min,
+        s3_client=s3_client, s3_bucket=s3_bucket, report_date=report_date,
+    )
+    if s3_client is None:
+        print(
+            "[WARN] Аудиоманифесты не построены: "
+            f"recording_integrity_status=AUDIO_INTEGRITY_PENDING "
+            "для всех строк (длительность по размаху транскрипта).",
+            file=sys.stderr,
+        )
 
     # --- EXPERIMENT: sales ground-truth postprocessing ---
     # Сопоставляем sales-записи с final-диалогами. Применяем принудительные
@@ -1130,6 +1269,12 @@ def main() -> int:
     parser.add_argument("--first-segments", type=int, default=10, help="сколько первых сегментов показать")
     parser.add_argument("--quiet", action="store_true", help="не печатать построчно")
     parser.add_argument("--no-examples", action="store_true", help="не показывать сегменты")
+    parser.add_argument(
+        "--no-audio-manifest",
+        action="store_true",
+        help="не строить аудиоманифесты (длительность по размаху транскрипта, "
+             "recording_integrity_status=AUDIO_INTEGRITY_PENDING)",
+    )
     parser.add_argument(
         "--no-pdf", action="store_true",
         help="пропустить генерацию PDF-отчёта (Excel создаётся всегда)",
