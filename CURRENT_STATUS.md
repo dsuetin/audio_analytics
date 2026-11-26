@@ -2,10 +2,12 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
-> Последнее обновление: 2026-11-26 (**P1 SPEAKER IDENTITY: v2 ДЕПЛОЕН и
-> верифицирован на GPU (бит-в-бит B==1, cos 1.0 B>1, реальные grouped
-> forwards B=2/B=6, per-item изоляция); E2E 600 s + GPU-замеры +
-> Online-накопитель + 20-пунктный отчёт — впереди**):
+> Последнее обновление: 2026-11-26 (**P1 SPEAKER IDENTITY: ГОТОВО —
+> v2 ДЕПЛОЕН и верифицирован на GPU (бит-в-бит B==1, cos 1.0 B>1,
+> реальные grouped forwards, per-item изоляция); E2E 600 s OFFLINE +
+> ONLINE (streaming, cumulative no-flip) — 0 ложных назначений, защита
+> force-manual/AMBIGUOUS держится; GPU-замеры 1/2/4/8/16 пройдены;
+> осталось — 20-пунктный итоговый отчёт**):
 > HTTP 400 offline (78 MB > 64 MB) — корень: «offline»-субмод отправлял
 > весь PCM как JSON-список INT16; фикс — **binary-протокол** в
 > `TritonHTTP.infer` (`nemotron_offline.py`; бит-в-бит верифицирован на
@@ -76,14 +78,43 @@
 > **ВАЖНО (GPU1 занят)**: другие workload'ы держат GPU1 на 96–97% util,
 > absolute inference_ms шумит (28 ms → 1453 ms на том же forward);
 > throughput-замеры интерпретировать с поправкой на contention.
-> **НЕ выполнено (след. шаги)**: E2E 600 s через :8010 (рестарт
-> `daily-stats-api-test` — контейнер ~7.5 ч, pre-edit код),
-> GPU-замеры throughput/VRAM batch 1/2/4/8/16 (короткие, VRAM-check
-> перед каждым), false match/split/merge тесты на реальных данных,
-> Online-накопитель (cumulative SV), 20-пунктный итоговый отчёт.
-> Коммитов нет; production :8000 кодом не тронут (уже работает на
-> новом P1-коде — старт 17:39 после всех правок; после рестарта shim
-> получает реальный /embed-batch вместо 404-fallback в /embed).
+> **Выполнено после деплоя (2026-11-26 19:2x–19:5x MSK):**
+> (A) **E2E OFFLINE 600 s** через :8010 — P1-движок: 82 сегм. / 11 волн /
+> 3.2 s, 0 ложных назначений; защита: spk1 s1=0.7065 (Парменов,
+> force-manual) → UNKNOWN; spk4 s1=0.726 margin 0.061 < 0.10 → AMBIGUOUS.
+> **Найден и исправлен скрытый баг**: `speaker_verification.py` импортировал
+> сиблинга bare-импортом `from employee_identity import ...` — при загрузке
+> как `stats_service.speaker_verification` это падало, и P1 МОЛЧНО
+> деградировал в P0 (без метки fallback). Фикс — относительный импорт
+> `from .employee_identity import ...` + bare-fallback (проверено в контейнере:
+> тот же объект модуля).
+> (B) **Pozitive-path (decision-level)**: 3 реальных сотрудника →
+> EMPLOYEE_MATCH с именами (s1≈0.996); 3 force-manual → НИКОГДА не MATCH
+> (UNKNOWN при s1≈0.996); случайный вектор → NO_MATCH. Все PASS.
+> (C) **GPU-замеры batch 1/2/4/8/16** (короткие, VRAM-check): все 16/16 OK,
+> реальные grouped forwards (2/4/9/5) в Triton-логе, VRAM-safe (пик B=16
+> ≈ +678 MiB, 2611→1933 MiB, без OOM); realtime-фактор 23×(B1, cold) →
+> 252×(B8). `gpu_bench_results.json`.
+> (D) **ONLINE cumulative no-flip движок** (новый, `speaker_verification.py`
+> → `CumulativeIdentityEngine`): накопление пригодной речи по локальному
+> (session-local) speaker_id, batch-верификация при ≥5 s (первая) / ≥10 s
+> (повторная), re-агрегация профиля по всем эмбеддингам, **no-flip gate**
+> (уверенный EMPLOYEE_MATCH не меняется одной верификацией: тот же
+> кандидат→refine; другой→только если new_s1≥old_s1+0.05 и margin≥0.10,
+> иначе hold; неуверенный→hold; неуверенное состояние→redecide) + финальный
+> flush хвоста. Подключён в `_employee_identity` для mode=streaming
+> (offline — прежний one-shot P1). Юнит-тесты (decision-level, реальные
+> референсы PG): REFINE стабильно ['assign','refine'], CONSISTENCY
+> cumulative==one-shot, NO false flip на шумном сегменте, FLIP GATE
+> (refine/flip/flip_blocked/hold/redecide) — все PASS. **E2E ONLINE 600 s
+> (streaming, chunk 8 s)**: mode=online_cumulative, version 2, 71/71 сегм.
+> встроено, 0 ошибок, 17 верификаций, 0 flips, **n_employee_match=0**;
+> spk2 s1=0.6951 margin 0.1447 (Парменов force-manual) → UNKNOWN (задержка
+> работает); flip_history показывает корректную накопительную динамику.
+> **НЕ выполнено**: только 20-пунктный итоговый отчёт.
+> Коммитов нет; production :8000 кодом не тронут (работает на новом P1-коде
+> — старт 17:39; после рестарта shim получил реальный /embed-batch вместо
+> 404-fallback).
 > Предыдущее обновление 2026-11-25 (**DAILY SPEAKER IDENTITY: дизайн-документ
 > готов, реализации нет, production не тронут**):
 > `diarization-triton-275/DAILY_SPEAKER_IDENTITY_ARCHITECTURE.md` (22 раздела,
