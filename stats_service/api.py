@@ -36,6 +36,23 @@ def favicon():
         )
     return Response(status_code=404)
 
+# Логотип «Батарейка» (stats_service/batareyka.jpg): эмблема в шапках страниц
+# «/» (отчёт за день) и «/audio». Исходное изображение не модифицируется —
+# раздаётся как есть (файл рядом с api.py, в контейнере смонтирован из
+# ./stats_service — раздача без пересборки).
+_LOGO_PATH = Path(__file__).resolve().parent / "batareyka.jpg"
+
+
+@app.get("/logo", include_in_schema=False)
+def logo():
+    if _LOGO_PATH.is_file():
+        return FileResponse(
+            _LOGO_PATH,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-cache"},
+        )
+    return Response(status_code=404)
+
 # Страница тестирования PF-модели /diarization-test (отдельный модуль).
 # Guarded import: production-образ stats_service может не содержать
 # gRPC-зависимости (grpcio/tritonclient) — тогда страница отключается,
@@ -557,11 +574,28 @@ INDEX_HTML = """<!doctype html>
     gap: 8px;
     margin-top: 12px;
   }
+  .page-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 8px;
+  }
+  .page-header img {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    object-fit: cover;
+    flex: 0 0 auto;
+  }
+  .page-header h1 { margin-bottom: 0; }
 </style>
 </head>
 <body>
   <main class="card">
-    <h1>Отчёт за день</h1>
+    <div class="page-header">
+      <img src="/logo" alt="Батарейка" width="44" height="44">
+      <h1>Отчёт за день</h1>
+    </div>
     <p class="subtitle">Выберите дату — файл отчёта будет сформирован и скачан автоматически.</p>
 
     <form id="report-form">
@@ -730,6 +764,20 @@ AUDIO_PAGE_HTML = """<!doctype html>
     font-size: 15px;
     line-height: 1.5;
   }
+  .page-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 8px;
+  }
+  .page-header img {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    object-fit: cover;
+    flex: 0 0 auto;
+  }
+  .page-header h1 { margin-bottom: 0; }
   label {
     display: block;
     margin: 0 0 8px;
@@ -902,6 +950,48 @@ AUDIO_PAGE_HTML = """<!doctype html>
     font-size: 12px;
     color: var(--muted);
   }
+  /* Прогрессбар загрузки внутри строки: отступы берёт gap .audio-controls */
+  .audio-controls .player-load { margin-top: 0; }
+  .audio-controls .player-load-text { margin-top: 2px; }
+  /* Блок плеера в строке: скорость ×1..×8 + скачать (виден у активного диалога) */
+  .player-extra {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .player-extra.visible { display: flex; }
+  .speed-group { display: flex; gap: 4px; }
+  .speed-btn {
+    padding: 2px 7px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--text);
+    background: #f3f4f6;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .speed-btn:hover { background: #e5e7eb; }
+  .speed-btn.active {
+    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .btn-download {
+    align-self: flex-start;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--accent);
+    background: #fff;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .btn-download:hover:not(:disabled) { background: rgba(37, 99, 235, 0.08); }
+  .btn-download:disabled { opacity: 0.5; cursor: not-allowed; }
   .nav-link {
     display: inline-block;
     margin-top: 12px;
@@ -1251,7 +1341,10 @@ AUDIO_PAGE_HTML = """<!doctype html>
 <body>
   <div class="container">
     <div class="card">
-      <h1>Аудио по отчётам</h1>
+      <div class="page-header">
+        <img src="/logo" alt="Батарейка" width="44" height="44">
+        <h1>Аудио по отчётам</h1>
+      </div>
       <p class="subtitle">Выберите дату отчёта, магазин и клиента для просмотра доступных аудиозаписей.</p>
 
       <div class="filters">
@@ -1361,6 +1454,20 @@ AUDIO_PAGE_HTML = """<!doctype html>
   var audioPreview = null;
   var previewBlobUrl = null;  // текущий object URL предпросмотра
   var previewReady = false;   // аудио предпросмотра уже загружено (можно play в жесте)
+
+  // Блок плеера в строке (виден только у активного диалога): скорость ×1..×8
+  // и кнопка «Скачать». Прогрессбар загрузки #player-load вставляется
+  // AudioController непосредственно под кнопку Play (между кнопкой и этим блоком).
+  var PLAYER_EXTRA_HTML =
+    '<div class="player-extra">' +
+    '<div class="speed-group">' +
+    '<button type="button" class="speed-btn" data-rate="1">×1</button>' +
+    '<button type="button" class="speed-btn" data-rate="2">×2</button>' +
+    '<button type="button" class="speed-btn" data-rate="4">×4</button>' +
+    '<button type="button" class="speed-btn" data-rate="8">×8</button>' +
+    '</div>' +
+    '<button type="button" class="btn-download" disabled>⬇ Скачать</button>' +
+    '</div>';
 
   function showError(message) {
     console.log('[SHOWERROR] Вызов showError с сообщением:', message);
@@ -1532,7 +1639,7 @@ AUDIO_PAGE_HTML = """<!doctype html>
             '<td style="width: 300px;">' +
               '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" />' +
             '</td>' +
-             '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-store="' + escapeHtml(d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button><div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
+             '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-store="' + escapeHtml(d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
             '<td><div class="action-buttons">' +
               '<button class="edit-btn" data-manual-id="' + d.manual_id + '" onclick="editManualDialog(this.dataset.manualId || this.getAttribute(&quot;data-manual-id&quot;))" title="Изменить">✏️</button>' +
               '<button class="delete-btn" data-manual-id="' + d.manual_id + '" onclick="deleteManualDialog(this.dataset.manualId || this.getAttribute(&quot;data-manual-id&quot;))" title="Удалить">❌</button>' +
@@ -1565,7 +1672,7 @@ AUDIO_PAGE_HTML = """<!doctype html>
               '<td style="width: 300px;">' +
                 '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" />' +
               '</td>' +
-                '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button><div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
+                '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
             '</tr>' +
            '</tbody></table>';
        }
@@ -1666,15 +1773,50 @@ AUDIO_PAGE_HTML = """<!doctype html>
         }
 
         // ---- Прогрессбар загрузки аудио (реальные байты, не имитация) ----
+        // Единый узел #player-load живёт В СТРОКЕ активного диалога:
+        // непосредственно под кнопкой Play (внутри .audio-controls,
+        // вставляется placeLoadProgress). Таблица перерисовывается innerHTML,
+        // поэтому узел может быть уничтожен вместе со строкой — в этом случае
+        // loadProgressEls восстанавливает его из шаблона.
+        var LOAD_BAR_HTML = '<div class="player-load" id="player-load">' +
+          '<div class="player-load-bar" id="player-load-bar">' +
+          '<div class="player-load-fill" id="player-load-fill"></div></div>' +
+          '<div class="player-load-text" id="player-load-text"></div></div>';
         var loadBox = null, loadBarEl = null, loadFillEl = null, loadTextEl = null;
         var hideProgressTimer = null;
 
         function loadProgressEls() {
-          if (loadBox) { return; }
           loadBox = document.getElementById('player-load');
-          loadBarEl = document.getElementById('player-load-bar');
-          loadFillEl = document.getElementById('player-load-fill');
-          loadTextEl = document.getElementById('player-load-text');
+          if (loadBox) {
+            loadBarEl = loadBox.querySelector('.player-load-bar');
+            loadFillEl = loadBox.querySelector('.player-load-fill');
+            loadTextEl = loadBox.querySelector('.player-load-text');
+            return;
+          }
+          // Узел уничтожен перерисовкой таблицы — восстанавливаем из шаблона
+          var holder = document.createElement('div');
+          holder.innerHTML = LOAD_BAR_HTML;
+          loadBox = holder.firstChild;
+          loadBarEl = loadBox.querySelector('.player-load-bar');
+          loadFillEl = loadBox.querySelector('.player-load-fill');
+          loadTextEl = loadBox.querySelector('.player-load-text');
+        }
+
+        function placeLoadProgress() {
+          if (!currentDialogId) { return; }
+          var controls = tableContainer.querySelectorAll('.audio-controls');
+          var control = null;
+          for (var i = 0; i < controls.length; i++) {
+            if (controls[i].dataset.dialogId === currentDialogId) {
+              control = controls[i];
+              break;
+            }
+          }
+          if (!control) { return; }
+          var btn = control.querySelector('.btn-playpause');
+          if (loadBox.parentNode !== control || loadBox.previousSibling !== btn) {
+            control.insertBefore(loadBox, btn ? btn.nextSibling : null);
+          }
         }
 
         function showLoadProgress(received, total) {
@@ -1693,6 +1835,7 @@ AUDIO_PAGE_HTML = """<!doctype html>
             loadTextEl.textContent = 'Загрузка аудио: ' + fmtLoadBytes(received);
           }
           loadBox.classList.add('visible');
+          placeLoadProgress();
         }
 
         function finishLoadProgress() {
@@ -1703,6 +1846,7 @@ AUDIO_PAGE_HTML = """<!doctype html>
           loadFillEl.style.width = '100%';
           loadTextEl.textContent = 'Загрузка аудио: 100%';
           loadBox.classList.add('visible');
+          placeLoadProgress();
           // 100% остаётся на мгновение видимым, затем скрывается
           hideProgressTimer = setTimeout(function() { hideLoadProgress(); }, 600);
         }
@@ -1715,6 +1859,45 @@ AUDIO_PAGE_HTML = """<!doctype html>
           loadBarEl.classList.remove('indeterminate');
           loadFillEl.style.width = '0%';
           loadTextEl.textContent = '';
+        }
+
+        // ---- Скорость воспроизведения ×1..×8 ----
+        // Глобальный выбор: применяется немедленно (штатный playbackRate),
+        // сохраняется при Pause/Resume (свойство элемента не сбрасывается
+        // паузой) и при переключении диалога (применяется к каждому новому
+        // или переиспользуемому Audio-элементу — см. startLoad/switchToCached).
+        var playbackRate = 1;
+
+        function setPlaybackRate(rate) {
+          playbackRate = rate;
+          if (audio) {
+            try { audio.playbackRate = rate; } catch (e) {}
+          }
+        }
+
+        function getPlaybackRate() {
+          return playbackRate;
+        }
+
+        // «Скачать аудио»: отдаёт уже загруженный Blob (object URL из кэша) —
+        // без повторного запроса к S3 и без влияния на воспроизведение.
+        // Имя файла: audio_<dialog_id>.wav (dialog_id = дата-магазин-начало-конец).
+        function downloadAudio(dialogId) {
+          var entry = (dialogId && audioCache[dialogId]) ? audioCache[dialogId] : null;
+          if (!entry || !entry.url) {
+            showStatus('Скачивание недоступно: аудио ещё не загружено');
+            return false;
+          }
+          var name = 'audio_' + String(dialogId)
+            .replace(/[:\\\\/]+/g, '-')
+            .replace(/[^0-9A-Za-zА-Яа-яёЁ_-]+/g, '_') + '.wav';
+          var link = document.createElement('a');
+          link.href = entry.url;
+          link.download = name;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          return true;
         }
 
         // Единая обработка отклонения play(): NotAllowedError (блокировка
@@ -1955,6 +2138,8 @@ AUDIO_PAGE_HTML = """<!doctype html>
             moveCacheEntry(dialogId);
             audio = el;
             attachPlaybackHandlers(el, dialogId);
+            // Скорость не сбрасывается при (пере)создании Audio-элемента
+            try { el.playbackRate = playbackRate; } catch (e) {}
             currentState = 'ready';
             isLoading = false;
             // Единственный вызов play() на загрузку: браузер сам откладывает
@@ -1976,6 +2161,8 @@ AUDIO_PAGE_HTML = """<!doctype html>
             try { audio.pause(); } catch (e) {}
           }
           audio = audioCache[dialogId].audio;
+          // Глобальная скорость сохраняется при переключении диалога
+          try { audio.playbackRate = playbackRate; } catch (e) {}
           currentDialogId = dialogId;
           audioDataForCurrent = null;
           moveCacheEntry(dialogId);
@@ -2076,7 +2263,10 @@ AUDIO_PAGE_HTML = """<!doctype html>
          getCurrentDialogId: getCurrentDialogId,
          getDuration: getDuration,
          getCurrentTime: getCurrentTime,
-         setCurrentTime: setCurrentTime
+         setCurrentTime: setCurrentTime,
+         setPlaybackRate: setPlaybackRate,
+         getPlaybackRate: getPlaybackRate,
+         downloadAudio: downloadAudio
        };
       })();
 
@@ -2132,6 +2322,37 @@ AUDIO_PAGE_HTML = """<!doctype html>
               }
             });
           }
+           
+          // Скорость ×1/×2/×4/×8: глобальный выбор, применяется немедленно
+          var speedBtns = control.querySelectorAll('.speed-btn');
+          for (var s = 0; s < speedBtns.length; s++) {
+            (function(btn) {
+              btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                var rate = parseFloat(btn.dataset.rate);
+                if (!(rate > 0)) { return; }
+                AudioController.setPlaybackRate(rate);
+                // Немедленная подсветка (poll подхватит в течение 200 мс)
+                var allSpeedBtns = tableContainer.querySelectorAll('.speed-btn');
+                for (var k = 0; k < allSpeedBtns.length; k++) {
+                  if (parseFloat(allSpeedBtns[k].dataset.rate) === rate) {
+                    allSpeedBtns[k].classList.add('active');
+                  } else {
+                    allSpeedBtns[k].classList.remove('active');
+                  }
+                }
+              });
+            })(speedBtns[s]);
+          }
+           
+          // «Скачать»: уже загруженный Blob, без повторного запроса
+          var downloadBtn = control.querySelector('.btn-download');
+          if (downloadBtn) {
+            downloadBtn.addEventListener('click', function(e) {
+              e.preventDefault();
+              AudioController.downloadAudio(dialogId);
+            });
+          }
         })(controls[c]);
       }
     }
@@ -2166,9 +2387,29 @@ AUDIO_PAGE_HTML = """<!doctype html>
         var progressSlider = control.querySelector('.progress-slider');
         var progressTime = control.querySelector('.progress-time');
         var progressDuration = control.querySelector('.progress-duration');
+        var playerExtra = control.querySelector('.player-extra');
+        var downloadBtnEl = control.querySelector('.btn-download');
+        var speedBtnsEl = control.querySelectorAll('.speed-btn');
+        var globalRate = AudioController.getPlaybackRate();
+        for (var s = 0; s < speedBtnsEl.length; s++) {
+          if (parseFloat(speedBtnsEl[s].dataset.rate) === globalRate) {
+            speedBtnsEl[s].classList.add('active');
+          } else {
+            speedBtnsEl[s].classList.remove('active');
+          }
+        }
         
         if (dialogId === activeDialogId) {
           // This is the active dialog
+          // Блок «скорость + скачать» виден только у активного диалога;
+          // скачать доступен, когда аудио уже загружено (есть Blob в кэше)
+          if (playerExtra) {
+            playerExtra.classList.add('visible');
+            if (downloadBtnEl) {
+              downloadBtnEl.disabled = !(currentState === 'playing' ||
+                currentState === 'paused' || currentState === 'ready');
+            }
+          }
           if (currentState === 'loading') {
             playPauseBtn.textContent = '⏳ Loading...';
             playPauseBtn.disabled = true;
@@ -2221,6 +2462,10 @@ AUDIO_PAGE_HTML = """<!doctype html>
           }
           if (progressTime) progressTime.textContent = '00:00';
           if (progressDuration) progressDuration.textContent = '00:00';
+          if (playerExtra) {
+            playerExtra.classList.remove('visible');
+            if (downloadBtnEl) { downloadBtnEl.disabled = true; }
+          }
         }
       }
     }
