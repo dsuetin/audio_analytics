@@ -8,18 +8,22 @@ RUN pip install --no-cache-dir boto3
 # Copy only the retention monitor script
 COPY retention_monitor.py /app/retention_monitor.py
 
-# Create directories for logs and locks
-RUN mkdir -p /var/log/audio_retention /var/lib/audio_retention
+# Create directories for logs, locks and reports
+RUN mkdir -p /var/log/audio_retention /var/lib/audio_retention /var/retention/reports
 
-# Set environment defaults
-ENV AUDIO_RETENTION_DAYS=30
+# Set environment defaults (7-day retention; DELETE mode enabled by explicit
+# operator approval on 2026-11-26 after successful dry runs of 2026-11-25/26)
+ENV AUDIO_RETENTION_DAYS=7
 ENV TIMEZONE=Europe/Moscow
-ENV DRY_RUN=true
+ENV DRY_RUN=false
 ENV MODE=scheduled
 ENV SCHEDULE_HOUR=3
 ENV MAX_PARALLEL_DELETES=10
 ENV LOG_FILE=/var/log/audio_retention/retention.log
 ENV LOCK_FILE=/var/lib/audio_retention/retention.lock
+ENV STATE_FILE=/var/lib/audio_retention/retention_state.json
+ENV REPORT_DIR=/var/retention/reports
+ENV MOUNT_FOR_DISK=/mnt/data
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

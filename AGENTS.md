@@ -110,6 +110,10 @@ prompt/segmentation/classification.
    num_ctx **131072**, num_predict **128000**, workers **1**, retries **2**, confidence_min **0.6**
    (значения в `CURRENT_STATUS.md`; кодом задаются `OFFLINE_NUM_CTX`/`OFFLINE_NUM_PREDICT`/`taxonomy.py`).
 5. Не создавать дубликаты документации: новое состояние — в `CURRENT_STATUS.md`/`TODO.md`.
+6. **IMAGE INPUT RESTRICTION** (глобально, все агенты и субагенты): запрещено передавать
+   изображения в основную LLM (llama.cpp без `mmproj`) — полный текст правила и порядок
+   действий при `Error: image input is not supported` — в глобальном
+   `~/.config/opencode/AGENTS.md`; при работе с UI использовать DOM/HTML/логи/JSON/Playwright.
 
 ## Быстрые команды
 

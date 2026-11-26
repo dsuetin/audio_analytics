@@ -176,6 +176,10 @@ services:
     volumes:
       - ./client:/app/client
       # - ./proto:/app/proto
+      # Состояние непрерывной дневной записи (continuous_recording.json):
+      # recording_id, глобальный счётчик чанков, разрывы — переживает
+      # перезапуск vad-client. Только в bypass-режиме (VAD_ENABLED=false).
+      - ./vad_client_state:/app/state
     container_name: vad-client
     mem_limit: 512M
     memswap_limit: 1G
@@ -187,6 +191,37 @@ services:
     environment:
       STORAGE_HOST: worker:50051
       PYTHONUNBUFFERED: 1
+      # VAD parameters (read at start by client/client_vad_service.py, validated there).
+      # Rollback without code change: set 0.1 / 1500 below and recreate vad-client only.
+      VAD_THRESHOLD: "0.05"
+      VAD_MIN_SILENCE_MS: "5000"
+      # Pre-roll duration in seconds (read/validated at start by
+      # client/client_vad_service.py). Buffer = seconds * 16000 samples.
+      # Rollback without code change: set 3.0 and recreate vad-client only.
+      VAD_PRE_ROLL_SECONDS: "5.0"
+      # AUDIO MODE (read/validated at start by client/client_vad_service.py):
+      #   true  = штатная VAD-фильтрация (default; поведение без изменений)
+      #   false = CONTINUOUS_BYPASS: VAD не участвует, все непустые аудио-
+      #           чанки сохраняются и передаются дальше (тишина включительно),
+      #           сегменты по VAD_BYPASS_SESSION_SECONDS.
+      # Переключить без изменения Python-кода: VAD_ENABLED=false в .env
+      # (или --env-file), затем recreate vad-client.
+      VAD_ENABLED: ${VAD_ENABLED:-false}
+      # Длина сегмента непрерывной записи в bypass-режиме, сек (default 30 —
+      # тот же порядок длительности сессий, что у штатного VAD).
+      VAD_BYPASS_SESSION_SECONDS: ${VAD_BYPASS_SESSION_SECONDS:-30}
+      # CONTINUOUS_BYPASS: буферизация при сбое storage (read/validated at
+      # start by client/client_vad_service.py):
+      #   VAD_BYPASS_BUFFER_SECONDS — сколько секунд аудио на мик буферизовать
+      #     в RAM, пока storage недоступен; 0 = fail-fast (без буфера).
+      #   VAD_BYPASS_RETRY_BASE_SECONDS — база backoff повторов (cap 10 s).
+      #   VAD_BYPASS_HEALTH_CHECK — on/off health-проб MinIO перед отправкой.
+      #   VAD_BYPASS_STATE_DIR — состояние дневных записей (recording_id,
+      #     глобальный счётчик чанков, разрывы) — переживает перезапуск.
+      VAD_BYPASS_BUFFER_SECONDS: ${VAD_BYPASS_BUFFER_SECONDS:-600}
+      VAD_BYPASS_RETRY_BASE_SECONDS: ${VAD_BYPASS_RETRY_BASE_SECONDS:-1}
+      VAD_BYPASS_HEALTH_CHECK: ${VAD_BYPASS_HEALTH_CHECK:-on}
+      VAD_BYPASS_STATE_DIR: /app/state
 
     ports:
       - "6000:6000"
@@ -281,8 +316,8 @@ services:
     networks:
       - speech
     container_name: server_triton-speech-segmentation
-    mem_limit: 8G
-    memswap_limit: 8G
+    mem_limit: 16G
+    memswap_limit: 16G
     ulimits:
       memlock: -1
       stack: -1
@@ -290,10 +325,6 @@ services:
     working_dir: /mnt
     ports:
     - "8001:8001"
-    volumes:
-      - ./models/diarization_online_pf:/mnt/models/diarization_online_pf:ro
-      - ./models/diarization_offline_memory:/mnt/models/diarization_offline_memory:ro
-      - /mnt/data/diarization-memory:/var/lib/diarization-memory
     logging:
       driver: json-file
       options:
@@ -310,15 +341,6 @@ services:
         --load-model marblenet
         --load-model online_vad
         --load-model offline_vad
-        --load-model diarization
-        --load-model diarization_online
-        --load-model diarization_online_pf
-        --load-model pyannet
-        --load-model vad
-        --load-model embedder
-        --load-model clusterer
-        --load-model boundary_detector
-        --load-model diarization_offline_memory
       TRITON_SERVER_ARGS: >
         --model-repository=/mnt/models
         --backend-config=onnxruntime,intra_op_thread_count=1
@@ -475,10 +497,11 @@ services:
       POSTGRES_DB: speech_db
       REPORT_OUTPUT_DIR: /tests_reports
       LLAMACPP_HOST: ${LLAMACPP_HOST:-http://llama-8082:8080/v1}
-      OFFLINE_LLM_MODEL: ${OFFLINE_LLM_MODEL:-Qwen3.5-27B-UD-Q4_K_XL.gguf}
+      OFFLINE_LLM_MODEL: ${OFFLINE_LLM_MODEL:-Qwen3.8-27B-UD-Q4_K_XL.gguf}
       OFFLINE_ANALYSIS_ENABLED: ${OFFLINE_ANALYSIS_ENABLED:-1}
       OFFLINE_WORKERS: ${OFFLINE_WORKERS:-1}
       OFFLINE_LLM_TIMEOUT: ${OFFLINE_LLM_TIMEOUT:-3600}
+      NEMOTRON_TRITON_HTTP_URL: ${NEMOTRON_TRITON_HTTP_URL:-http://triton275-gpu1-nemotron:8000}
 
     restart: unless-stopped
 
@@ -553,13 +576,15 @@ services:
       - ./audio_retention:/app
       - audio_retention_logs:/var/log/audio_retention
       - audio_retention_locks:/var/lib/audio_retention
+      - ./reports/retention:/var/retention/reports
+      - /mnt/data:/mnt/data:ro
 
     environment:
       S3_ENDPOINT_URL: http://minio:9000
       S3_ACCESS_KEY_ID: minioadmin
       S3_SECRET_ACCESS_KEY: minioadmin
       S3_BUCKET: audio-sessions
-      AUDIO_RETENTION_DAYS: ${AUDIO_RETENTION_DAYS:-30}
+      AUDIO_RETENTION_DAYS: ${AUDIO_RETENTION_DAYS:-7}
       TIMEZONE: ${TIMEZONE:-Europe/Moscow}
       DRY_RUN: ${DRY_RUN:-false}
       MODE: ${RETENTION_MODE:-scheduled}
@@ -567,6 +592,9 @@ services:
       MAX_PARALLEL_DELETES: ${MAX_PARALLEL_DELETES:-10}
       LOG_FILE: /var/log/audio_retention/retention.log
       LOCK_FILE: /var/lib/audio_retention/retention.lock
+      STATE_FILE: /var/lib/audio_retention/retention_state.json
+      REPORT_DIR: /var/retention/reports
+      MOUNT_FOR_DISK: /mnt/data
 
     restart: unless-stopped
 

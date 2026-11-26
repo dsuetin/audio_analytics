@@ -2,7 +2,599 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
-> Последнее обновление: 2026-11-16 (реальный аудиотест **`nemotron_diarization`**:
+> Последнее обновление: 2026-11-25 (**DAILY SPEAKER IDENTITY: дизайн-документ
+> готов, реализации нет, production не тронут**):
+> `diarization-triton-275/DAILY_SPEAKER_IDENTITY_ARCHITECTURE.md` (22 раздела,
+> 3 mermaid-схемы) — единая идентичность «человек × магазин × день» поверх
+> Nemotron day-stream: сегментные WavLM/ECAPA-эмбеддинги (:8011) + новый
+> изолированный SQLite-дневной реестр (паттерн `diarization_offline_memory`,
+> пороги **перекалиброваны** под WavLM — пороги prior-art с ONNX-embedder'а
+> не переносятся); имена — STAGE7 read-only (0.65/0.45/margin 0.10,
+> клиенты никогда не auto-assign); локальные ID Nemotron (AOSC, лимит 8) —
+> только вторичный сигнал. Батчинг :8011 проверен по коду: **true-batching
+> невозможен** (max_batch_size=1, глобальная lock, ECAPA без masking) →
+> последовательные одиночные вызовы + параллельный CPU-preprocessing;
+> день ≈ 30–40 мин на GPU 1 (запас ~2 GB), GPU 0 дрейф 0. Чекпоинты на
+> уровне окна (sha256 среза) — resume без пересчёта (сбой на 70% → +30%).
+> Фазы F0–F4 с acceptance criteria; тесты — ehtalon 14 мин + WAV 2026-11-11
+> (факт: 186.9 мин, не 13 ч по имени). Изменений кода/моделей/таблиц/
+> отчётов нет.
+> Предыдущее обновление 2026-11-25 (**RETENTION SCHEDULER: переписан, задеплоен в DRY-RUN,
+> статус READY_FOR_APPROVAL**): корневая причина «чистка никогда не запускалась» —
+> мёртвая ветка в `wait_for_schedule` (`if now >= target: target += 1 day` делала
+> `wait_seconds > 0` всегда). `audio_retention/retention_monitor.py` переписан
+> (1062 строки; бэкап `reports/retention/backup_2026-11-25/`): scheduling через
+> `zoneinfo` 03:00 Europe/Moscow (next-run строго после now), catch-up = ОДИН
+> актуальный запуск (re-check при триггере, защита от double-run), cutoff =
+> now(UTC) − 7d (timezone-aware), общий парсер ключей (session может содержать
+> `/` — валидирован на 87k реальных ключей, 100% audio), двухфазный
+> scan→manifest→safety-gate→batched delete, unknown-ключи → журнал исключений
+> (никогда не удаляются), атомарный FileLock (O_EXCL + stale-takeover по
+> PID/возрасту), ошибки не убивают scheduler, SIGTERM graceful. Safety gate:
+> свежесть manifest (≤180 мин), sane-лимиты (5M объектов / 400 GiB / ≤80%
+> bucket), аномалия vs история (5× медианы, min 1000 — всё в env), HEAD
+> спот-чек 20 объектов (секундная точность); сбой → `ABORTED_SAFETY_CHECK`,
+> удаление не начинается. Отчёты на каждый запуск:
+> `reports/retention/retention_YYYY-MM-DD.md` + `.json` (+ `history.json`,
+> `manifests/`, `journals/`); логи `RETENTION_*`. Dockerfile/compose:
+> `AUDIO_RETENTION_DAYS=7`, **`DRY_RUN=true` по умолчанию** (DELETE — отдельный
+> шаг после явного подтверждения), mount `./reports/retention` +
+> `/mnt/data:ro`. Тесты: **56/56 passed** (fake S3, production-объекты не
+> трогались; регрессия на сигнатуру `needs-retry` botocore 1.43). Деплой:
+> build + recreate только `audio-retention-monitor`; 22 production-контейнера
+> не тронуты. Первый автоматический catch-up DRY-RUN (23:00 MSK) упал на
+> `TypeError: _on_retry() missing 'attempt'` (сигнатура needs-retry в
+> botocore 1.43: `attempts`, не `attempt`) — фикс + регрессионный тест,
+> контейнер перезапущен; ERROR-отчёт сохранён
+> (`retention_2026-11-25.run1-ERROR.*`). Второй catch-up DRY-RUN
+> 23:17–23:21 MSK — **SUCCESS**: status=DRY_RUN, scanned 2,010,148 объектов
+> (70.84 GiB), **candidates=0** (всё новее cutoff 2026-11-18T20:17Z; oldest
+> 2026-11-19T04:00:33Z), deleted=0, safety gate PASSED, scan 238.3 s;
+> state-file записал `last_success_utc` → повторный catch-up корректно
+> подавлен, следующий авто-запуск 2026-11-26 03:00 MSK. Второй артефакт
+> найден и исправлен: счётчик retries (botocore 1.43 эмитит needs-retry
+> после КАЖДОЙ попытки — считаем только attempts>1; отчёт 25.11
+> проаннотирован, retries фактические=0). **DELETE ВКЛЮЧЁН по явному
+> подтверждению 2026-11-26 12:12 MSK** (`DRY_RUN=false` в compose+Dockerfile,
+> бэкап `reports/retention/backup_2026-11-26/`, diff — только строка DRY_RUN;
+> recreate только `audio-retention-monitor`, production не тронут).
+> Штатный запуск 26.11 03:00 MSK прошёл в DRY_RUN (2,099,348 объектов,
+> candidates=0, gate PASSED — `retention_2026-11-26.md/.json`); catch-up
+> после включения корректно подавлен (target покрыт). Первый DELETE-запуск
+> — 2026-11-27 03:00 MSK (кандидаты: LM в [2026-11-19T04:00Z,
+> 2026-11-20T00:00Z); предскан-базис для post-check запущен.
+> Аудит: `reports/retention/AUDIT_2026-11-25.md`; отчёты:
+> `reports/retention/retention_2026-11-25*.md`, `retention_2026-11-26.md`.
+> Предыдущее обновление 2026-11-25 (**EMBEDDER WAVLM → TRITON 2.75.0: миграция
+> завершена, контракт :8011/:8012 сохранён побайтово**): standalone-сервис
+> `embedder-wavlm-gpu1` (WavLM-Large + ECAPA-TDNN, 256-dim) мигрирован в
+> `triton275-gpu1-nemotron` (GPU 1, тот же контейнер, что nemotron) как
+> Triton-модель **`wavlm_ecapa`** (python backend, KIND_CPU, torch
+> 2.14.1+cu130 из общего env — новых зависимостей нет). Внешний контракт:
+> новый контейнер **`wavlm-embedder-shim`** (python:3.11-slim, без GPU) на
+> порту **8011** — точная копия HTTP-слоя старого сервиса (`/health`,
+> `/info`, `/embed`, `/compare`; JSON/коды/тексты ошибок 1-в-1);
+> `speaker-similarity-lab` (8012) пересоздан с тем же образом, только
+> `EMBEDDER_URL=http://172.17.0.1:8011` (host-gateway → shim). Проверено:
+> baseline-матрица 16/16 **трижды** (старый сервис → Triton напрямую →
+> shim :8011 → E2E :8012), embeddings **бита-в-бит** (cos=1.0, max|d|=0),
+> `cos(seg_a,seg_b)=0.619844` идентично, error-тексты идентичны,
+> параллельность 5/5, Nemotron после миграции OK (READY + streaming smoke,
+> 0 CUDA-ошибок), GPU 0 без изменений (31074/1038 до=после). VRAM GPU 1:
+> llama 24938 + tritonserver 562 + nemotron-stub ~884 + wavlm-stub
+> ~1700-2600 MiB → ~29.5 GB / 32 GB (запас ~2.5 GB). Старый
+> `embedder-wavlm-gpu1` — **Exited (сохранён, НЕ удалён)**; rollback —
+> `diarization-triton-275/rollback/embedder-wavlm/ROLLBACK.md` (бэкапы:
+> веса с sha256==HF-LFS-oid, код, docker-inspect, baseline-результаты).
+> Нюансы: runtime-load моделей в этом билде Triton не работает (405) —
+> обе модели грузятся через `--load-model` (compose); первый infer
+> wavlm_ecapa после загрузки ~16 s (CUDA warmup), далее ~80-300 ms.
+> Коммитов нет. Детали:
+> `diarization-triton-275/EMBEDDER_MIGRATION_PLAN.md`.
+> Предыдущее обновление 2026-11-25 (**VOICE REVIEW: веб-каталог ручной проверки
+> голосов сотрудников — DONE**): новый сервис `voice-review` (python stdlib,
+> без GPU/модели) на порту **8013** (`http://172.16.20.111:8013`, контейнер
+> `voice-review`); данные — `/home/developer/devbox/employe_db/voice_review/`:
+> **569 WAV** (копии из `segments/`, оригиналы не тронуты; 541 сотрудники +
+> 28 unresolved), **569×256 эмбеддингов** экспортированы из `employe_db`
+> **без пересчёта** (raw, как в БД) + сохранённые центроиды. Каталог:
+> **59 сотрудников** (60 в БД; **Суетин Даниил исключён** —
+> `exclusion_status='excluded'`, причина default identity/owner voice;
+> два новых read-only-списка `exclusion_status/exclusion_reason` в
+> `employees`, удалений нет), + группа UNRESOLVED (28). Флаги: 13
+> contaminated (margin 0.08 к чужим центроидам, Суетин остаётся кандидатом
+> сравнения — 15 = 13+2 его собственных, сходится с Stage 5), 10 mixed-voice,
+> 71 shared-account (Suetin_Danill), 31 test-store. UI: список с приоритетом
+> (t0 contaminated → t6), поиск/фильтры, страница сотрудника, карточки
+> сэмплов (плеер, очередь prev/next/повтор/пробел/стрелки, один глобальный
+> Audio — наложений нет), ручная оценка сэмпла (6 статусов + комментарий,
+> автосохранение, история, переживает перезагрузку/рестарт — проверено)
+> и профиля (6 статусов + correct_name + ручное merge_into; авто-merge
+> отсутствует), сравнение A/B (cosine по сохранённым векторам, без GPU,
+> сверено вручную: server == manual), вкладка UNRESOLVED. Проверено: 0
+> (каталог чистый), UNREVIEWED: 569/59. Production не тронут: 8011/8012
+> работают, GPU-процессы не изменились, `hopeful_sanderson` не тронут
+> (Exited до начала задачи), коммитов нет. Отчёт:
+> `/home/developer/devbox/employe_db/reports/VOICE_REVIEW.md`.
+> Предыдущее обновление 2026-11-25 (**EMPLOYE_DB: изолированная БД голосовых
+> профилей сотрудников по фразам «имя консультанта ФИО» (Stages 1–8, DONE)**):
+> новый PostgreSQL `employe_db` (та же БД-контейнер, изолированно, 0 записей в
+> production-таблицы; существующей voice-profile инфраструктуры в speech_db /
+> streaming_diarization / streaming_diarization_test **нет** — проверено).
+> Dataset: 917 транскриптов с «консультант» → **751 auth-кандидат**
+> (P1 559 / P3 144 / P2 8 / P0_no_name 39; 166 — разговоры о консультанте, не
+> auth), 2026-08-27..11-25, 31 магазин; roster 63 (+ASR-варианты) →
+> **624/751 (83%)** resolved. Тиместампы: пилот **PASS 9/9**
+> (`vad_start − sid_start = 0 ms`); word-bounds есть только с 2026-11-06
+> → precise 109 / approx 576 (локальный onset + 6 s). S3: **751/751** present
+> и скачаны локально (`/home/developer/devbox/employe_db/data/audio/`,
+> 149.7 MB — снапшот от retention). Сегменты: **578 ok** (precise 96 +
+> approx 482), 0 ошибок инжеста. `employe_db`: `employees` 60,
+> `employee_voice_samples` 578 (raw 256-d WavLM+ECAPA, :8011 GPU 1,
+> 578/578 done), `employee_voice_profiles` 60 центроидов (производные).
+> Stage 5: intra (sample→own-centroid) медиана **0.832** vs inter
+> (centroid-vs-centroid) **0.333**; 15/537 contaminated-фрагментов; 8
+> mixed-voice «сотрудников» (вкл. общий аккаунт Suetin_Danill: ≥2 голоса);
+> 6% тест-магазинов; подозрительная пара тарасян≈торосян 0.875.
+> Stage 6: Lab UI :8012 пригоден для spot-check (play+cosine), без
+> изменений. Stage 7 (архитектура, без изменений в production): post-hoc
+> enrichment поверх diarization — multi-reference scoring +
+> T_HIGH 0.65 / T_LOW 0.45 / margin 0.10 → симуляция **0
+> misassignments** (89.6% CONFIRMED); клиенты НЕ auto-assign;
+> UNKNOWN_SPEAKER fallback. РИСКИ: (1) retention-монитор со scheduler-багом
+> (`if now >= target: target += 1 day` — ветка 03:00 недостижима, чистка
+> никогда не запускалась; после фикса первый прогон удалит всё старше 30
+> дней — audio уже в снапшоте, НЕ удалять); (2) seller_id = аккаунт, не
+> человек. Изменения в production-пайплайне/VAD/ASR/GPU 0 — нет; коммитов
+> нет. Отчёты: `/home/developer/devbox/employe_db/reports/`
+> (REPORT_EMPLOYE_DB.md, STAGE5_VOICE_QUALITY.md, STAGE6_LAB_UI.md,
+> STAGE7_INTEGRATION_ARCHITECTURE.md, MANUAL_REVIEW_TABLE.md).
+> Предыдущее обновление 2026-11-25 (**WEB UI: SPEAKER SIMILARITY LAB (PASS,
+> 14/14 + доп.) — отдельный веб-сервис ручного тестирования нового embedder**):
+> новый standalone-контейнер `speaker-similarity-lab` (python:3.11-slim, stdlib,
+> **без GPU/модели/ASR/LLM**) на порту **8012** (`http://172.16.20.111:8012`) —
+> 2 независимые A/B-карточки (DnD + файловый диалог, метаданные, плееры),
+> клиентская проверка 16 kHz mono по WAV-заголовку + «Подготовить» (Web Audio
+> `OfflineAudioContext` → 16k mono PCM16, длительность сохраняется, **без
+> torchaudio**), embedding (dim/norm/infer-ms/UUID + 256 значений по запросу +
+> копирование), compare через фактический `/compare` (cosine **0.619844** на
+> паре seg_a/seg_b — бито-в-бит с прямым запросом к 8011; сессия 15/15 PASS,
+> Playwright headless), история в sessionStorage, лимиты 30 MiB / 120 s и
+> понятные ошибки (too short/too long/не-WAV/>30 MiB — блокируется до запроса).
+> Браузер **не знает про 8011** (frontend чист от адресов); backend =
+> byte-прокси на embedder по IP bridge-сети (`172.17.0.2:8011`; default bridge
+> имена контейнеров не резолвит — проверено). Дизайн-система + паттерны
+> переиспользованы из `stats_service/` (`nemotron_offline_page.py`/`api.py` —
+> фактический веб-UI проекта); **autometrics_tts — чистый API без frontend,
+> из него переиспользован только API-контракт embedder** (файлы проекта не
+> тронуты). Изоляция: GPU 0 не тронут (31000 MiB, те же 4 PID); production-
+> контейнеры без рестартов (diff uptime); старый ONNX embedder md5
+> `6ffe0055…` без изменений; модель только на GPU 1 (у lab `Devices: []`),
+> новый процесс на GPU не появился (+28 MiB — рост caching allocator
+> существующего embedder'а). Сервисы запущены: `embedder-wavlm-gpu1`
+> (8011, GPU 1, 323.9M params) + `speaker-similarity-lab` (8012). Коммитов нет.
+> Отчёт (10 секций): `reports/SPEAKER_SIMILARITY_LAB_WEB_UI.md`; проект:
+> `/home/developer/devbox/speaker_similarity_lab/` (start.sh/stop.sh).
+> Предыдущее обновление 2026-11-25 (**НОВЫЙ EMBEDDER: standalone-сервис
+> `embedder-wavlm-gpu1` на GPU 1 запущен (PASS 10/10) + веса скачаны и
+> верифицированы — интеграция в Pseudo-Offline/Triton НЕ начата**): модель =
+> **ECAPA-TDNN (256-dim) на WavLM-Large** (16k mono, cosine,
+> `autometrics_tts/models/speaker_similarity/`).
+> Веса: fine-tune `wavlm_large_finetune.pth` ⇔
+> `yfyeung/wavlm-large-speaker-verification/wavlm-large.pt` (sha256
+> `51f07e3b…7f94b`; загрузка в проектную ECAPA strict=False: missing=0,
+> forward-дым на CPU OK); база `wavlm_large.pt` ⇔
+> `VelikHo/WavLM-Large/WavLM-Large.pt` (fairseq `{'cfg','model'}`, strict-load
+> OK, реальный `UpstreamExpert`: cfg 24 слоя, 25 хуков) — либо база,
+> синтезированная из бэкбона fine-tune. Файлы:
+> `…/models/speaker_similarity/checkpoints/huggingface/` (3 шт., sha256 == LFS
+> oid HF, не переименованы); MTS Artifactory больше не требуется. GPU: GPU0
+> 1078 MiB free (для новой модели запрещён), GPU1 7148 MiB free, UUID
+> `GPU-f56e8753-…` подтверждён через `nvidia-smi`. Общий Triton
+> (speech-segmentation) сидит на GPU 0 → план: **отдельный Triton-контейнер на
+> GPU 1** (образ `vad_server:latest`, python backend, переиспользование
+> nemotron-env torch 2.14.1+cu130, VRAM ≈2.0–2.4 ГБ, старый `embedder` не
+> трогается, перезапуска общего Triton нет). A/B-дизайн на том же
+> e2e_492s.wav; thresholds не менять автоматически. Аудит + план:
+> `reports/AUTOMETRICS_TTS_EMBEDDER_AUDIT.md`; веса + верификация:
+> `reports/HUGGINGFACE_WAVLM_CHECKPOINTS.md`. Интеграция (Stages 3–8) не
+> начата; система не изменялась
+> (read-only). Предыдущее обновление 2026-11-25 (**PSEUDO-OFFLINE UNKNOWN AUDIT: причина +
+> explainability, 7-stage задача закрыта**): (1) «невидимый» Pseudo-Offline —
+> серверно режим виден на :8010 и :8000 (свежая страница 90687 Б, 83 «pseudo»,
+> enabled-опция, status 200, 0 console-error); причина — клиентский кэш; фикс
+> `Cache-Control: no-store` на `page()` (`nemotron_offline.py:1941-1948`).
+> (2) Root cause роста UNKNOWN/AMBIGUOUS в Pseudo — **фрагментация
+> спикеров в per-chunk конвейере**: механизм C не связывает 2-го человека
+> между чанками (best_of_local 0.076–0.478, все < ASSIGN_MIN=0.55 →
+> 7 последовательных ID в P60), merge даёт длинные перекрывающиеся сегменты
+> двух ID → слова в пересечении → идеальная ничья `margin=0ms<20ms` →
+> AMBIGUOUS. Фрагментация старее v2 (v1 60 s: те же 10 спик./214 сегм.).
+> Пороговое решение невозможно (intra 0.18–0.48 ∩ inter 0.38–0.46) —
+> алгоритмическое направление (лучшие rep-окна) вынесено как опция, НЕ
+> реализовано. (3) Embedder **внешний**: Offline вызывает только
+> `nemotron_diarization`; Pseudo = `embedder/1/e2e-resnet-voxtube-voxceleb-LM-avg.onnx`
+> (md5 6ffe0055…, 256-dim, onnxruntime, live-подтверждено) + Nemotron;
+> встроенных speaker-embeddings в этой деплойке нет. Изменения — только
+> explainability: `alignment_stats`/`alignment_module` в offline
+> `unified.json` (gap: данные были, payload не нес); `classify_unknown()` +
+> `unknown_breakdown`/`unknown_flags` в `speaker_alignment.py` (3
+> непересекающиеся категории UNKNOWN_NO_COVERAGE/ALIGNMENT/OTHER + флаги;
+> атрибуция НЕ меняется); UI: by_method + UNKNOWN-сплит в offline/pseudo,
+> ссылки `problem_intervals.json`, client-side расчёт для старых
+> экспериментов; удалён устаревший «покрытие < 50%». Матрица (то же аудио
+> 492361 ms): C10 38 спк/13 AMB/8 UNK (7 no-coverage) · C30 16/19/1 · C60
+> 10/47/1 · C120 8/41/0 · OFF 3/10/11 (10 no-coverage); детерминизм C60
+> подтверждён; ASR 849/849 с OFF; инварианты ок во всех прогонах (absolute=
+> local+offset, нет дублей; границы — клип+merge 0 ms по дизайну); resume
+> после cancel: `asr.reused=true`, чанки пропускаются, итог идентичен.
+> Регрессия: 40+42+21 = 103/103; UI DOM (Playwright, без изображений) 20/20.
+> Отчёт (14 пунктов): `reports/PSEUDO_OFFLINE_UNKNOWN_INVESTIGATION.md`;
+> бэкапы `*.backup.unknown_inv.20261125_111440`. Не тронуты: пороги
+> `pseudo_streaming.py`, VAD, модели, production :8000, Triton (без
+> restart/load/unload); коммитов нет. Далее: согласование опции по
+> representative-окнам (п. 13 отчёта).
+> Ранее: 2026-11-24 (**CONTINUOUS DAILY RECORDING +
+> production-деплой `VAD_ENABLED=false` (18:42 MSK, только recreate
+> `vad-client`, остальные контейнеры не тронуты)**: production теперь
+> работает в CONTINUOUS_BYPASS — один логический дневной recording на мик
+> (`recording_id = YYYYMMDD-<store>-<worker>`, MSK), физические 30-с
+> сегменты без потерь на стыках, глобальный счётчик чанков не сбрасывается
+> на границах сегментов; состояние — `vad_client_state/continuous_recording.json`
+> (bind `./vad_client_state→/app/state`), переживает перезапуск; перерыв
+> >30 s → `[RECORDING-GAP]`. Сбой storage: буфер RAM 600 с аудио/мик +
+> health-проб MinIO + повторы с backoff; исчерпание бюджета — явный abort
+> с учётом потерь (`chunks_lost`, инвариант in==empty+out+lost). Клиент
+> Triton не создаётся при `VAD_ENABLED=false` (0 вызовов; последний VAD-вызов
+> в логах Triton — 15:42:07Z, до recreate). Метрики:
+> `[CONTINUOUS-RECORDING]` per-mic каждые 60 s + финальная. Изменены:
+> `client/client_vad_service.py` (1005→~1700), `.env` (`VAD_ENABLED=false` +
+> `VAD_BYPASS_BUFFER_SECONDS/RETRY_BASE_SECONDS/HEALTH_CHECK/STATE_DIR`),
+> `docker-compose.yml` (env + state volume); новый
+> `client/test_continuous_recording.py` (13 тестов: дневной id, 1h/12h
+> потоки, стыки, S3-сбой/MinIO-down/бюджет, restart+gap, rollover,
+> метрики, 0 Triton). Все сьюты: 16+18+12+9+4+13 = 72/72. Проверка
+> post-deploy: banner 3 строки, `[CONTINUOUS-RECORDING]` активен
+> (chunks_in==chunks_saved, pending/lost=0), S3 пишет в реальном времени
+> (сегмент 200 чанков/30 s), ASR consume lag ~27, 0 ошибок. ASR/storage
+> не менялись (9-частные id парсятся штатно). Commit/push — нет. Отчёт
+> (14 пунктов): `reports/VAD_SESSION_RESEARCH/CONTINUOUS_DAILY_RECORDING_REPORT.md`;
+> backups `*.backup_daily_20261124_180444`. Дальше: наблюдение
+> `[CONTINUOUS-RECORDING]` (gaps/pending) и A/B с GT (главная метрика —
+> recall реальных покупок; методика `VAD_BYPASS_REPORT.md` п. 11–12).
+> Ранее: 2026-11-23 (**VAD BYPASS реализован и протестирован —
+> `VAD_ENABLED` в compose/.env (default `true`): `true` = штатная
+> VAD-фильтрация (поведение без изменений), `false` = CONTINUOUS_BYPASS: все
+> непустые чанки (тишина включительно) → storage без VAD, 0 вызовов Triton,
+> сегменты `VAD_BYPASS_SESSION_SECONDS` (30 s) на границах чанков,
+> агрегированные `[BYPASS-METRICS]` (инвариант in==empty+out), banner
+> `[AUDIO MODE]`. Изменены: `client/client_vad_service.py` (691→1005 строк),
+> `docker-compose.yml`, `.env`, `client/test_audio_continuity.py` (pin true);
+> новый `client/test_vad_bypass.py` (16 тестов). Все сьюты: 16+18+12+9+4 =
+> 59/59. A/B-измерения (синтетика, 5 мин, эмуляция VAD-марок): VAD ON —
+> 64–90% сохранённого аудио, max_gap до 20 s; bypass — 100%, max_gap 0 s,
+> S3 +12…55%; реальный recall VAD-модели — только в живом магазине (методика
+> в отчёте, п. 11). Production НЕ тронут (`vad-client` Up на `cd3e809`,
+> `RestartCount=0`); recreate / `VAD_ENABLED=false` — только по подтверждению;
+> commit/push — нет. Отчёт (12 пунктов):
+> `reports/VAD_SESSION_RESEARCH/VAD_BYPASS_REPORT.md`; A/B-инструмент:
+> `/tmp/opencode/p01_tree_review/vad_bypass_ab_compare.py**; backups —
+> `*.backup_vad_bypass_20261123_*`).
+> Ранее: 2026-11-23 (**Deploy `cd3e809` в production:
+> контролируемый recreate `vad-client` 15:43:56–15:44:08 MSK, ~12 с
+> недоступности, 11 store-миков переподключились, 0 ошибок/0 empty
+> chunks/0 TRIM, `SESSION-BEGIN/END-METRICS` активны, S3 пишет штатно
+> (138 сессий/2022 чанка за ~5 мин наблюдения). Код в production =
+> `cd3e809` (P0-1 + per-mic pre-roll 5.0 s + Stage D empty-guard +
+> Stage 6 метрики). Build не выполнялся (bind mount `./client→/app/client`),
+> остальные контейнеры не тронуты. Кратковременное наблюдение: механизм
+> непрерывности подтверждён; полный verdict по качеству — после более
+> длинного окна по методике Stage B/C/E.**):
+> Ранее: 2026-11-21 (**AUDIO CONTINUITY: проект закрыт —
+> P0-1 (потеря аудио на `[END,BEGIN]`) устранён, инцидент Triton 11-21
+> закрыт, Stage D guard + Stage 6 метрики + 18 тестов**): ветка
+> `vad-params-ab` (локально, не запушена) — `5b1e88a` (P0-1 + per-mic
+> pre-roll 5.0 s + env-параметры VAD) и `cd3e809` (Stage D: пустой
+> `MicChunk` не доходит до Triton — причина смерти инстанса `online_vad`
+> 11-21; Stage 6: `[SESSION-BEGIN/END-METRICS]` per-session, O(сессий);
+> `client/test_audio_continuity.py`). Тесты 18/18 + 12/12 + 9/9.
+> Измерения (S3, окно 12:50–14:19 MSK): старый код 11-20 (1559 сессий) —
+> 293 B+E-жертвы, потеря 135.0 мин (56.5% записанного); новый код 11-21
+> (1818 сессий) — 1 артефакт рестарта, 3.2 s (0.0004%); 0
+> нон-континуитетов в обе эпохи; pre-roll p50 150 ms → 0 (61.8% ноль,
+> полностью классифицировано: 595 `[END,BEGIN]` + 519 тёплых + 10
+> cold); post-roll p50 4992 ms (min_silence 5 s), обрезки последнего
+> слова нет (финальный чанк целиком); 30-с потолок: 21% сессий, 92.6%
+> продолжают ≤3 s без потери. Таймлайн: новый код в `vad-client` с
+> 11-20 18:41 MSK (контейнер создан уже с новым кодом). Инцидент 11-21:
+> двойной root cause (пробы `AudioChunk` в RPC `StreamMic` → `audio=b""`
+> + latent-баг без empty-guard + sticky-window баг модели), одобренный
+> рестарт Triton 10:55:17Z, потери ~13–14 мин живого аудио
+> 10:42:20Z→10:55:5xZ. Полный отчёт (14 пунктов + 12 правил):
+> `reports/VAD_SESSION_RESEARCH/AUDIO_CONTINUITY_IMPLEMENTATION_REPORT.md`;
+> аудит — `reports/VAD_SESSION_RESEARCH/AUDIO_CONTINUITY_AUDIT.md`.
+> Не тронуты: offline-пайплайн, диаризация, ASR/LLM, Triton-модели
+> (read-only), raw-отчёты.
+> Ранее: 2026-11-21 (**Pseudo-Offline v2:
+> полный ASR-отображение как у обычного Nemotron Offline + настраиваемый
+> размер чанка — пресеты 10/15/30/60/120/300 c или произвольное целое
+> 5…1800 c, дефолт 60 c, заморожен при upload)**): ASR — один раз на
+> ВСЁМ исходном файле (тот же `asr_engine.AsrBranch`, gRPC
+> `triton-asr:8001`, `emformer_conformer_online_baseline_v1`),
+> параллельно с чанками; `asr_words.json` пишется сразу по готовности →
+> Resume НЕ перезапускает ASR (`asr_reused=True`; resume в том же
+> процессе — из памяти; прерванная ветка — перезапуск с нуля);
+> `unified.json` (`mode=pseudo_offline`, `chunk_sec`, word-level
+> транскрипт через 3-уровневое `speaker_alignment`, `alignment_stats`,
+> `asr`) рендерится штатным Offline-UI (word-level, подсветка текущего
+> слова, sync плеера, click-to-seek, автоскролл, UNKNOWN,
+> слушать-сегмент); старые эксперименты (нет unified.json) — прежний
+> вид. Чанки: `chunk_sec` в upload (5…1800 c, 400/422), размер
+> заморожен (409 в `/run`); live 492.36 s @30 s → 17 чанков
+> (16×30 s + 12.361 s). Speaker-state (механизм C) не зависит от
+> размера: каждый ID создан ровно в одном чанке, без сбросов.
+> Embedder-аудит (модель из базового образа `vad_server:latest`,
+> не менялась): `reports/EMBEDDER_MODEL_AUDIT.md`. Верификация: unit
+> 61/61 (pseudo 40 + streaming-state 21); live E2E на :8010 45/45
+> (A: 30 s полный за 15 c — 17 чанков, 850 слов, 213 сегм., 16 спк,
+> checks ok; B: 60 s cancel→resume за 5 c — asr_reused=True, чанки не
+> пересчитаны (mtime), финал = референс 214 сегм./10 спк/382 730 мс;
+> C: обычный Offline — ASR 100% по позициям 849/849, 244 vs 214
+> сегм., 3 vs 10 спк — объяснимо: единый проход vs накопление); UI
+> (Playwright, DOM only) 32/32. Не тронуты: Offline/Online-режимы,
+> `pseudo_streaming.py` (пороги), VAD, модели ASR/embedder,
+> кластеризация, Triton (без load/unload/restart), production :8000.
+> Отчёт: `reports/PSEUDO_OFFLINE_ASR_CHUNKING_REPORT.md`. Бэкапы:
+> `stats_service/pseudo_offline.py.backup.asr_chunks.20261121_134457`,
+> `stats_service/nemotron_offline_page.py.backup.asr_chunks.20261121_134457`.
+> Ранее: 2026-11-21 (**Pseudo-Offline v1: пользовательский режим
+> на `/nemotron-offline` — последовательные 60-с чанки Nemotron с
+> персистентным speaker-состоянием между чанками (механизм C,
+> `pseudo_streaming.py`)**): новый модуль `stats_service/pseudo_offline.py`
+> (router `/nemotron-offline/api/pseudo/*`; `split_chunks` 60 s, tail < 1 s
+> сливается в предыдущий чанк; `PseudoExperiment` uploaded/running/done/
+> error/cancelled; cancel между чанками; resume = union «done в
+> experiment.json ∪ фрагменты в day state»; артефакты
+> `tests/reports/NEMOTRON_PSEUDO_OFFLINE/<exp_id>/`) + UI в
+> `nemotron_offline_page.py` (карточка Pseudo-Offline: таблица статусов
+> чанков, верхний прогресс, viewer — плеер, таймлайн, спикеры с
+> длительностью/словами, UNKNOWN, выбор+фильтр спикера (dim-строки),
+> click-to-seek, play-single-segment со стопом в конце). Инвариант
+> `absolute = local + fragment_offset` без двойного офсета; partial
+> finalize БЕЗ сброса состояния на каждом чанке, full finalize — только
+> после последнего. Верификация: E2E 492.361 s → exp
+> `20261121_094445_d897b201` (9 чанков: 8×60 s + 12.361 s; 10 спк, 214 final /
+> 337 raw сегм., coverage 77.73 %, checks.ok=true; кросс-границы чанков
+> 300000/480000 мс проверены); live resume `20261121_095551_3ad5fb28`
+> (cancel на 1/9 → resume → done, 214 сегм., дублей нет, checks ok);
+> offline-регрессия (65 s clip, streaming 2 s) `20261121_094725_6af30d7d`
+> (27 сегм., 2 спк, ASR done) — существующий режим не сломан; UI 24/24
+> (Playwright); unit 19/19 `test_pseudo_offline.py` + 21/21
+> `test_pseudo_streaming_state.py`. Не тронуты: Offline/Online-режимы
+> `/nemotron-offline`, production ASR/VAD/диаризация, пороги/алгоритмы,
+> Triton (0 load/unload/restart), GPU1. Production :8000 — старый образ
+> (404 на pseudo-роутах), НЕ перезапускался. Бэкапы:
+> `stats_service/nemotron_offline.py.backup.pseudo_ui.20261121_114857`,
+> `stats_service/nemotron_offline_page.py.backup.pseudo_ui.20261121_114857`,
+> `stats_service/nemotron_offline_page.py.backup.spkfilter.20261121_125000`.
+> Ранее: 2026-11-20, часть 8 (**выравнивание ASR↔диаризация +
+> псевдоонлайн-диаризация Nemotron: итог, A/B/C на одном аудио**): новый чистый
+> модуль `stats_service/speaker_alignment` (3 уровня: EXACT_OVERLAP /
+> TEMPORAL_TOLERANCE / CONTEXT_RECOVERY; per-word method+reason; UNKNOWN/AMBIGUOUS
+> без принудительных назначений) + `stats_service/pseudo_streaming` (дневное
+> состояние `YYYY-MM-DD_STORE_ID` Moscow UTC+3: nemotron offline на 30-с
+> фрагменты + embedder-реестр, partial finalize без сброса, full finalize +
+> final_diarization.json, переживает рестарт). UNKNOWN: A 42→27, B 74→41, C
+> 38→22 (одна ASR-ветка + одно выравнивание; метрики в
+> `reports/ASR_DIARIZATION_ALIGNMENT_ABC.json`). C: 34 ID при ~3 реальных голосах
+> (зафиксировано как есть; пороги НЕ подкручены; day-слияние по центроидам
+> непригодно — domain bias). Найден/исправлен баг локальных координат merged-
+> сегментов (`end_ms` = длительность) + офлайн-ремонт артефактов C. Тесты
+> 101/101 (alignment 33 + pseudo 21 + связанные). Не тронуты: VAD, production
+> ASR, Triton (без load/unload/restart), GPU1, модель Nemotron. Итоговый отчёт:
+> `reports/ASR_DIARIZATION_ALIGNMENT_FINAL_REPORT.md`. Бэкапы:
+> `stats_service/nemotron_offline.py.backup.align.20261120_191231`,
+> `stats_service/pseudo_streaming.py.backup.mergefix.20261120_195018`.
+> Ранее: 2026-11-20, часть 7 (**VAD pre-roll 3→5 с, env
+> `VAD_PRE_ROLL_SECONDS` + фикс изоляции pre-roll по микрофонам** — код и
+> compose готовы, production НЕ перезапускался, тесты 11/11; см. секцию
+> 2026-11-20 ниже). Ранее: 2026-11-20, часть 6 (**веб-инструмент
+> `/diarization-merge`: независимое сравнение размечек `/diarization-test` +
+> `/nemotron-offline` одного WAV + LLM-примирение; стадии A–E завершены**):
+> Новый самодостаточный модуль `stats_service/diarization_merge*.py` (без
+> re-run моделей, без Triton, источники не трогаются): SHA256-идентичность
+> аудио, нормализация без потерь (389+399 сегм., 1179+1179 слов),
+> детерминированный конфликт-анализ, LLM — только примирение конфликтов.
+> v1 full-LLM (TESTFULLLLM) отклонён аудитом: каскад «Подтверждено текущей
+> картой» схлопнул dt[1,2,3]→nemo[1,3,5] в один кластер (2 спикера, UNKNOWN
+> 2.53% — metric-gaming). v2: карта тождеств ЗАМОРОЖЕНА до чанков + один
+> глобальный LLM-арбитр + детерминированный guard `_union_allowed` (9/9
+> тестов, каскад v1 блокируется). TESTFULLLLM2: 4 спикера, 1:1 карта
+> (dt:1↔nemo:3 231s, dt:3↔nemo:1 44.6s, dt:4↔nemo:4 57s, dt:2↔nemo:5 23.5s —
+> принят глобальным LLM, conf 0.85), UNKNOWN 6.62% речи (155 неразрешённых
+> конфликтов → unknown, без догадок), validation OK, 260 s. Страница:
+> Test/Nemotron/Merge/3-way, 3 трека, player+auto-highlight, inspection
+> решений, ручные правки (persist). Деплой: 8010 — полный (LLM), 8000 —
+> детерминированный (без LLM-env; дефолт-хост удалён).
+> Ранее: 2026-11-20, часть 5 (**Nemotron Offline: снят
+> искусственный лимит 600 s + устранён массовый UNKNOWN в word-атрибуции**):
+> (A) 600 s — программный guard `OFFLINE_MAX_DURATION_SEC` (не модель/конфиг):
+> 1031 s WAV давал 400; почему раньше проходило — старый 8 GiB контейнер, один
+> forward за 3.03 s. Замер на 16 GiB: пик anon ~12.5 GiB, каждый длинный
+> offline-запрос ПОСТОЯННО поднимает базу (~0.8 GiB первым, ~0.09 GiB далее) —
+> хрон. OOM-механизм. Лимит 600→1500 (env `NEMO_OFFLINE_MAX_SEC`), оба контейнера
+> READY, E2E 1031 s exp `20261120_080224_bf04e0a2` done, Triton 0 restart/0 OOM.
+> (B) UNKNOWN 23–26% → 3.6–6.3%: две причины — 0-based/0=UNKNOWN коллизия
+> (реальный спикер 0 модели = 57 сегментов) + порог 50%. Фикс: +1 remap +
+> `_attribute_words_nemotron` (любое положительное пересечение, сумма по
+> спикеру, граница 40 ms). A/B: streaming 307→74, offline 273→42, demoted=0,
+> genuine re-spk 8/5 (<1%), boundary 6/4. Live exp `20261120_084518_adc4ad85`:
+> 273→42, 176 слов ex-spk0 → SPEAKER 1, таймстемпы идентичны. `/diarization-test`
+> неизменён (byte-identical к HEAD + A/B воспроизводит эталон). Не тронуты:
+> VAD, ASR, LLM, GPU1, Triton (без load/unload/restart). Бэкапы:
+> `*.backup.offline600fix.20261120_110033`, `*.backup.unknownfix.20261120_110824`.
+> Ранее: 2026-11-18, часть 4 (**ASR в `/nemotron-offline`:
+> диагноз «ConnectionError + ASR: отменено (cancel_event)» + A/B-верификация**):
+> ошибка 13:41:50Z — `RemoteDisconnected` в offline-POST Nemotron в ту же
+> секунду OOM-kill'а контейнера (устранено частью 3: 12G, 0 OOM); «ASR:
+> отменено (cancel_event)» — **не ошибка ASR**, а политика старого `_fail()`,
+> севшего `cancel_event` при ошибке одной ветки и отменившей независимую
+> ASR-ветку (triton-asr был жив). Фикс части 4: `_fail()` не перетирает
+> `cancel_reason` пользователя в гонке cancel+error. **A/B одного WAV
+> (146.55 c)**: `/diarization-test` и `/nemotron-offline` — **238 слов, 4/4
+> seq, 911/915 чанков, текст и все таймстемпы идентичны**; ветки
+> параллельны (REQ в 1 мс друг от друга). Регрессия 10/10: cancel
+> останавливает обе ветки, ошибка Nemotron НЕ отменяет ASR (57 слов
+> сохранены), повтор после ошибки done, unit 6/6, repo 23/13 READY
+> неизменён. Инфра: 0 OOM с 15:07Z, restarts=0, 8.46/12 GiB, GPU не тронуты.
+> Не тронуты: `/diarization-test`, asr_engine.py, модели Triton, VAD, GPU1.
+> Ранее: 2026-11-18, часть 3 (**Triton OOM-kill: root cause,
+> фикс, безопасность веб-стенда**): «все модели перезапущены» + 404 на
+> :8010 (15:25) — **root cause: kernel OOM-kill 8 GiB memcg** контейнера
+> `server_triton-speech-segmentation` (`mem_limit: 8G`, без swap,
+> `restart: unless-stopped`) → рестарт контейнера → повторная загрузка всех
+> `--load-model`. 15 OOM-событий 18.11 (48 убитых task); проблема хроническая
+> (36 kills 14–16.11, 33 — 17.11 в том же scope, ещё ДО `--load-model
+> nemotron_diarization`; лимит 8G в compose с 22.10.22, commit `22d3f45`);
+> деплой Nemotron поднял idle-базу до 7.76/8 GiB (97%) и удвоил частоту.
+> 404 = опечатка URL (`/d/nemotron-offline`), 11 с после OOM-килла —
+> red herring, ничего не вызывал. Unload/load 15:03–15:10 — **ручные curl**
+> по `docs/NEMOTRON_DIARIZATION_TRITON.md` (bash history); в коде стенда
+> load/unload/restart **нет** (readiness read-only: GET /v2/health/live +
+> POST /v2/repository/index; строчка `POST .../load` в ошибке — текст
+> инструкции). **Фиксы**: (1) compose `mem_limit/memswap_limit 8G→12G`
+> (новый контейнер `f68cfd67`, started 15:07:57Z, restarts=0, 13/13 моделей
+> READY за ~72 c, **0 OOM за 3.5 c работы**, 8.35/12 GiB = 70%);
+> (2) `nemotron_offline.py`: `_fail()` больше НЕ сёт `cancel_event` (только
+> `api_cancel`), при ошибке ASR-ветка (отдельный triton-asr) доводится до
+> результата и сохраняется в experiment.json (декоплинг), фикс лога
+> «ASR-ветка запущена (0 seq)», cancel во время offline-POST →
+> state=cancelled без принятия результата, `check_ready()` — аудит-лог
+> READINESS FAIL + 503 с инструкцией, без действий над моделью;
+> (3) `nemotron_bench.py`: тот же аудит + module-хендлер. **Тесты (8010,
+> 8 сценариев + 6/6 unit)**: 404→404, corrupt→400, missing model/
+> UNAVAILABLE→503 без load, unreachable infer→локальная ошибка,
+> E2E-симуляция ошибки инференса→state=error + cancel_event=False +
+> asr_state=done (57 слов сохранены), 3×offline-прогон done (18 сегментов,
+> 52× realtime), страницы 200 (оба инстанса), параллельный прогон
+> 8000+8010 — оба done; **без рестартов, без load/unload после старта,
+> без OOM**; GPU0 6930 MiB / GPU1 24964 MiB (llama) не тронуты. Не тронуты:
+> VAD, production ASR/диаризация, LLM-пайплайн, GPU1, `/diarization-test`,
+> чужие незакоммиченные правки. Residual: triton-asr 7.6–8.0/8 GiB (хрон.
+> OOM-киллы stub'ов, контейнер не падает — см. ниже), host-процесс поллит
+> `GET /health` на 8000 каждые 30 с (404, read-only, watchdog не
+> идентифицирован). Бэкапы: `*.backup.tritonfix.20261118_175237`.
+> Ранее: 2026-11-18, вторая часть (**пересборка
+> `/nemotron-offline`: полная копия скелета `/diarization-test` +
+> word-level ASR**): страница переписана на рабочий скелет
+> `/diarization-test` (загрузка XHR-прогрессом, ДВА индикатора обработки —
+> диаризация + ASR, плеер prepared.wav, таймлайн спикеров с playhead и
+> click-seek, word-level транскрипт с атрибуцией спикера, подсветка
+> текущего слова всегда синхронно с аудио (rAF), автоскролл «К текущему
+> слову», клик по слову/строке/блоку — перемотка, карточка спикеров с
+> интервалами и числом слов, экспорт unified JSON/TXT **в том же формате,
+> что у /diarization-test**, история экспериментов). ASR — **тот же
+> механизм, что в /diarization-test**: `asr_engine.AsrBranch` (gRPC
+> triton-asr:8001, emformer online, word-таймстемпы), запущена в отдельном
+> потоке ПАРАЛЛЕЛЬНО с инференсом Nemotron; в `AsrBranch` добавлен
+> опциональный `cancel_event` (default None — поведение /diarization-test
+> не изменилось). Атрибуция слов — **прямой импорт
+> `diarization_test._attribute_words`** (max overlap, покрытие ≥50%, иначе
+> UNKNOWN=0) + `_unified_txt_from`; таймстемпы ASR не изменяются, сдвигов
+> шкалы нет. Новые артефакты: asr_words.json, transcript_attributed.json,
+> unified.json, unified.txt (+ поле asr в diarization/experiment.json).
+> Rehydrate: после рестарта сервиса транскрипция открывается С ДИСКА
+> (ASR/диаризация повторно не запускаются); эксперименты до ASR честно
+> показывают asr=missing. Сравнительный тест на том же WAV 146.55 s:
+> 238/238 слов, 0 расхождений word-таймстемпов/текста, одинаковые
+> начало/конец речи (нет дрейфа, нет потерянных слов); Nemotron streaming
+> 2 s — 3 спикера / 82 сегмента / 110.7 s речи, 16.8× realtime; reopen
+> после рестарта контейнера — OK. Изменены: `asr_engine.py` (+cancel_event),
+> `nemotron_offline.py` (ASR-ветка, атрибуция, unified, rehydrate, статус),
+> `nemotron_offline_page.py` (перезапись); `api.py` без изменений (guarded
+> include + nav уже были; оба стенда в меню). Без пересборки образа
+> (bind-mount, restart контейнера). Не тронуты: `/diarization-test`
+> (страница и API — как раньше), `/nemotron-diarization`,
+> production-диаризация/VAD/ASR-модель/LLM-пайплайн, Triton (без
+> рестартов/unload), GPU1. Бэкапы до правок: `*.backup.nemotron_asr.20261118_155229`.
+> Ранее: 2026-11-18 (**веб-стенд `/nemotron-offline` —
+> офлайн-диаризация файла с PC, v1**): `stats_service/nemotron_offline.py`
+> (новый, ~1420 строк) + `nemotron_offline_page.py` (UI-копия
+> `/diarization-test`) + `api.py` (guarded include + nav-link) +
+> `requirements.txt` (`soundfile>=0.12.0`; образ
+> `audio_analytics-daily_stats_service:latest` пересобран — в старый не
+> попали soundfile/grpcio/tritonclient). Файл WAV/MP3/FLAC/OGG
+> (≤200 МБ, ≤3600 s) → предпросмотр (плеер оригинала и prepared.wav,
+> параметры, SHA256 обоих) → прогон: streaming-чанки 1/2/4/8 s (один
+> session_id на эксперимент, состояние модели между чанками,
+> `is_last`-финализация) или offline одним вызовом → результат: спикеры,
+> сегменты, таймлайн с плеером, CSV/JSON/report/timeline-экспорт.
+> Артефакты `<REPORT_OUTPUT_DIR>/NEMOTRON_DIARIZATION_OFFLINE/<exp_id>/`
+> (original, prepared.wav, upload/progress/experiment.json,
+> diarization.json/csv, speaker_statistics.csv, report.md, timeline.html);
+> rehydrate после рестарта, повтор = НОВЫЙ эксперимент. WAV-декод —
+> точная копия `_decode_wav` из `/diarization-test` → prepared-WAV
+> идентичен (SHA256: parity FLAC↔WAV подтверждён). Triton HTTP only
+> (протокол bench). 22/22 проверок на файле 146.55 s: WAV/MP3/FLAC/OGG +
+> offline-режим — 3 спикера / 80–83 сегмента / 110–113 s речи,
+> 14.6–16.4× realtime (2 s чанки), offline 146.55 s за 1 вызов (485 ms);
+> кросс-чек с PF-стендом (тот же файл) — область речи в пределах 21%;
+> error-пути 400/409/503, модель UNAVAILABLE → чистая ошибка с командой
+> ручной загрузки, эксперименты переоткрываются после рестарта.
+> **Triton-контейнер перезапущен** (12:19 UTC, по необходимости: после
+> ручного unload/load `nemotron_diarization` инициализировалась на CPU —
+> новые процессы контейнера теряли CUDA (`cuInit → NO_DEVICE`), драйвер
+> хоста цел): модель авто-загрузилась на **cuda:0**, все 23 модели READY,
+> скорость 18.3×, результаты идентичны. Не тронуты:
+> `/diarization-test`, `/nemotron-diarization`, production-диаризация,
+> VAD, ASR, LLM-пайплайн, GPU1 (`llama-8082`), код Triton-модели.
+> Ранее: 2026-11-18 (**compose-персистентность
+> `nemotron_diarization` + уборка дубля `llama-8081`**): веса + execution-окружение
+> (5.8 GB) перенесены из writable-слоя контейнера в репозиторий —
+> `models/nemotron_diarization/model_files/` + `models/nemotron_diarization_env/`
+> (bind-mount'ы, sha256 `c074d863…63cb6` проверен), `docker-compose.yml` +3 строки
+> (2 mount'а + `--load-model nemotron_diarization`) → модель теперь
+> **авто-загружается** при старте/реcreate Triton, ручной load больше не нужен.
+> Recreate `server_triton-speech-segmentation` (по явному согласию, сбой
+> production-VAD ~1 мин): `nemotron_diarization` READY, 23 модели, все
+> production-модели READY, `vad-client` отработал и стримит дальше, свежий
+> 1-мин bench-прогон 30/30 чанков, `final_state.freed=true`, оба stats-инстанса
+> READY. После очередного внешнего рестарта Triton (~13:19 MSK 2026-11-18)
+> авто-загрузка подтверждена: все 23 модели READY, свежий 1-мин прогон
+> 12:40–12:41 (Ставрополь 43_А, 2026-11-16) — 30/30 чанков, 23 сегмента,
+> 3 спикера, 13.55× realtime, `final_state` closed, валидации зелёные.
+> **Убран неиспользуемый дубль `llama-8081`** (тот же Qwen 27B на GPU0,
+> ~25 ГБ VRAM; production-пайплайн ходит в `llama-8082` — `.env`
+> `LLAMACPP_HOST=llama-8082`; решение задокументировано в
+> `kafka_recovery_and_memory_plan.md`): сервис удалён из compose (NOTE в файле)
+> + контейнер остановлен; GPU0 теперь ~6.9 GB занято / ~25.4 GB свободно.
+> Осторожно: контейнер после простого `docker stop` вернулся сам при
+> `docker compose up -d` (convergence), поэтому убран из compose, а не просто
+> остановлен; legacy-файл `docker-compose.llama.yml` всё ещё его определяет.
+> Ранее: 2026-11-17 (веб-стенд **`/nemotron-diarization`** для
+> `nemotron_diarization`: окно из S3 → wall-clock WAV с zero-pad паузами,
+> инференс через **Triton HTTP** (`requests`, без gRPC → работает и в
+> production-образе), один `session_id` на эксперимент, чанки 1/2/4/8 с
+> (default 2 с), состояние модели освобождается `is_last` при завершении/отмене,
+> запрет параллельного запуска того же `session_id`; результаты только в
+> `reports/NEMOTRON_DIARIZATION_BENCH/<DATE>_<STORE>_<START>_<END>/`
+> (на :8010 — `tests/reports/...`). Официальный 20-мин прогон 12:23–12:43
+> (Ставрополь 43_А, 2026-11-16): **4 спикера, 224 сегмента, 298,9 с речи,
+> 10,1× realtime**, 600/600 чанков, `final_state.freed=true`, все валидации
+> зелёные; тестовый 10-мин прогон на :8010 — 3 спикера/121 сегмент/10,69×;
+> персистентность после перезапуска контейнера + error-path (модель не READY
+> → 503 с командой ручной загрузки, без авто-загрузки). Изменения только
+> additive: `stats_service/nemotron_bench.py` (+`nemotron_bench_page.py`),
+> `api.py` +25/−0; старый стенд и production-модели не тронуты.
+> Ранее: 2026-11-17 (**rollout VAD-параметров
+> `threshold=0.05` / `min_silence=5000 мс`** — A/B-валидированные, теперь
+> env-конфигурируемые `VAD_THRESHOLD`/`VAD_MIN_SILENCE_MS`, default 0.05/5000,
+> rollback без изменения кода = 0.1/1500 + recreate `vad-client`; задеплоено
+> 13:51 MSK, перезапущен **только** `vad-client`; 24h-мониторинг до
+> 2026-11-18 ~14:35 MSK (cron, `/tmp/opencode/vad_ab/monitor/`); найдена и
+> объяснена pre-existing механика `is_begin True is_end True` в
+> `client_vad_service.py` — см. секцию ниже. Ранее: 2026-11-16 (реальный
+> аудиотест **`nemotron_diarization`**:
 > 30-мин записанный магазин из S3 — **4 спикера, 331 сегмент, 409 с речи,
 > 5.85× realtime**, валидация меток 5/5; сравнение с `diarization_online`
 > на том же окне — 6 спикеров/321 сегмент/1121 с; результаты:
@@ -120,6 +712,1323 @@
 > (JS-fix страницы: SyntaxError в тернарнике; URL без `/session/`; guard кнопки до
 > загрузки; 30/30). 2026-11-12 18:40 MSK (PF-rollout: `diarization_online_pf`
 > персистентно смонтирована в Triton + автозагрузка; страница `:8010` 30/30; logging).
+
+## Итог сессии 2026-11-26 (Единый аудиоманифест: длительность отчёта == воспроизводимому аудио; контрольный магазин Мин. Воды «на Московской» 25.11 — 18/18 PASS)
+
+### Задача
+Разрыв: `dialog_duration_sec` в final-отчёте считался по размаху меток
+транскрипта (GREETING→FAREWELL), а воспроизведение — по Σ PCM указанных
+сессий; тихие (без ASR-строк) S3-сессии внутри диалога в отчёт не входили
+(на 25.11 для контрольного магазина разрыв до +58 s на диалог, в среднем
++580 с суммарно: 8759.3 → 9339.9 s по 18 диалогам).
+
+### Что сделано
+- **`stats_service/audio_manifest.py` (новый модуль)** — единый аудиоманифест:
+  `SessionAudio` (чанки/дубли/пропуски, PCM-сэмплы, параметры WAV, роли
+  core/bridge/excluded, ошибки), `DialogManifest` (`total_pcm_sec` =
+  Σ сэмплов/16 kHz — ОСНОВНОЕ поле длительности; `timeline_span_sec` —
+  размах транскрипта, отдельно), `GapEvent` + статусы
+  `RECORDING_GAP_UNKNOWN` / `POWER_OUTAGE_CONFIRMED` /
+  `EQUIPMENT_OFF_CONFIRMED` / `BOUNDARY_NOISE` (шум ≤ 5 c),
+  `IntegrityStatus` PENDING/PASSED/FAILED, `release_gate()` —
+  подтверждённое отключение питания НЕ блокирует релиз
+  (`RELEASE_READY_POWER_NOTE`), PENDING/FAILED — блокируют.
+  Состав аудио: core (сессии со строками диалога) + bridge (тихие сессии
+  строго между первой и последней core-сессией); lead/tail исключаются
+  с причиной. Тихую сессию не исключают только из-за отсутствия ASR-строк.
+  F1-детектор: размах загрузки чанков >> длительность PCM → FAILED
+  (перенос сегмента через перезапуск/день).
+- **`offline_analysis/run.py`** — `build_final_rows(...)` принимает
+  `s3_client/s3_bucket/report_date`; строит манифест на диалог,
+  `dialog_duration_sec` и `session_ids` — из манифеста; новые колонки
+  `timeline_span_sec`, `audio_session_count`, `audio_chunk_count`,
+  `recording_gap_duration_sec/_count/_reason`, `recording_integrity_status`;
+  без S3 — `AUDIO_INTEGRITY_PENDING` (молча успешный отчёт не формируется);
+  флаг `--no-audio-manifest`; S3-конфиг из тех же env, что у `stats_service.api`.
+- **`stats_service/api.py`** — `/api/audio/download-by-dialog`:
+  предпроверка наличия чанков (LIST), диагностические заголовки
+  `X-Audio-Duration-Seconds` (измеренное PCM), `X-Audio-Expected-…`,
+  `X-Audio-Integrity`, `X-Audio-Missing-Sessions`; новый GET
+  `/api/reports/{date}/audio-integrity` — gate ручной проверки по диалогам
+  (старые отчёты без колонки integrity → все PENDING → блокируются).
+- **`tests/test_audio_manifest.py` (новый, 20 тестов)** — Σ PCM без накрутки,
+  тихие сессии, lead/tail, шум границ, разрыв UNKNOWN vs подтверждённый
+  отрыв питания (состав/длительность не меняются), восстановление после
+  отключения, чужой день не подбирается (F1), пропуски/дубли чанков,
+  неверный sample rate, пустая сессия, upload-span аномалия, merge_pcm,
+  store-truncation, gate-матрица, build_final_rows ± S3.
+
+### Результаты (контрольный магазин, 25.11.2026)
+- Пересчитаны ТОЛЬКО 18 диалогов «г_Минеральные_Воды_ул_Московская_д_29_6»
+  (в отчёте обрезано до 31 символа); сегментация/границы/is_sale/тексты
+  не менялись (проверено поле-в-поле).
+- **18/18 PASS**: `report_audio_duration == s3_pcm_duration ==
+  playback_duration` (playback — фактическое скачивание чанков функциями
+  `api.download_session_chunks/merge_audio_sessions` + замер WAV),
+  306 включённых сессий (271 core + 35 bridge), 0 пропусков/дублей чанков,
+  0 реальных разрывов > 5 c, целостность PASSED, все `RELEASE_READY`.
+- Новый отчёт (рядом со старым, старый не тронут):
+  `reports/final_transcript_report_2026-11-25_corrected.xlsx`
+  (листы `report`, `control_table`, `audio_manifests`) +
+  `reports/final_transcript_report_2026-11-25_corrected_audio_manifests.json`
+  (полные манифесты). Контрольная таблица:
+  `/tmp/opencode/fix1/recalc_control_table_2026-11-25.csv`,
+  лог: `/tmp/opencode/fix1/recalc_2026-11-25.log`.
+- Старый `reports/final_transcript_report_2026-11-25.xlsx` НЕ изменялся:
+  sha256 `cff38313…2eeb08` до и после всех операций.
+
+### Не тронуты / ограничения
+- Другие 145 диалогов и другие даты/магазины — без массового пересчёта;
+  legacy `stats_service/create_final_report.py` не модифицирован
+  (production-путь — `offline_analysis/run.py`).
+- Mассовая миграция прошлых отчётов не делалась: старые отчёты при
+  `/api/reports/{date}/audio-integrity` помечаются PENDING (релиз
+  блокируется до пересчёта с манифестом).
+- Отключение питания на 25.11 в контрольном магазине НЕ зафиксировано
+  (разрывов > 5 c нет); модель T6 проверена тестами.
+- Тесты: `tests/test_audio_manifest.py` 20/20; затронутые сьюты
+  (client_numbering, offline_segmentation, manual_dialogs) — зелёные.
+  16 падений в общем сьюте — до-существующие (устаревший stub fastapi в
+  test_audio_endpoint, отсутствие pypdf, fixtures stores/phrases,
+  test_pseudo_streaming_state) — не связаны с изменениями.
+
+## Итог сессии 2026-11-26 (P0 Daily Speaker Identity: идентификация сотрудников в `/nemotron-offline`; 12/12 тестов PASS, 0 ложных назначений)
+
+### Задача
+P0 из `diarization-triton-275/DAILY_SPEAKER_IDENTITY_ARCHITECTURE.md`:
+после Nemotron-диаризации идентифицировать локальные speaker_id как
+сотрудников (STAGE7: WavLM/ECAPA :8011 + employe_db + пороги 0.65/0.45/0.10).
+Employee-only; P1–P5 не тронуты; защита от ложных назначений — приоритет.
+
+### Что сделано
+- **Новый модуль** `stats_service/employee_identity.py`: read-only
+  референсы employe_db (test-store/contaminated/excluded исключаются,
+  force-manual: 15 test/joke + Stage-5 + dynamic mixed_voice), embedder-
+  клиент :8011 (кэш embedding по sha256 образца), `build_speaker_sample()`
+  (склейка сегментов одного ID, без тишины/чужой речи, 20 s цель / 60 s
+  потолок), `decide()` (STAGE7 1:1), `EmployeeIdentityEngine.run()` —
+  никогда не падает (ошибка → UNKNOWN, диаризация жива).
+- **`nemotron_offline.py`**: `_employee_identity()` в `_finalize()` (до
+  освобождения PCM); новый ключ `employee_identity` в unified/experiment
+  JSON (backward-compat: только добавление); секция в report.md; 2 поля в
+  /api/status. Отключение: `NEMOTRON_EMPLOYEE_IDENTITY=0`.
+- **UI**: имя сотрудника при EMPLOYEE_MATCH (через существующий `spkName`),
+  технический `SPEAKER N` всегда виден (tooltip + суффикс), статус/
+  score/2-й кандидат/причина в панели спикеров; старые unified.json —
+  прежний рендер. Pseudo-offline (механизм C) без изменений.
+
+### Результаты (срез 600 s, 6 спикеров)
+- Сегменты/ASR **идентичны baseline** (P0 не меняет diarization).
+- Статусы: 4 NO_MATCH, 1 UNKNOWN (spk2: 0.671 >= T_HIGH, но force-manual
+  → авто-назначение запрещено), 1 AMBIGUOUS (margin 0.073 < 0.10).
+- **LOO self-consistency (39 сотрудников, 48 embed): 26/26 EMPLOYEE_MATCH
+  на себя, 0 ложных назначений**, 3 AMBIGUOUS (похожие голоса),
+  9 UNKNOWN (все force-manual).
+- Производительность: +0.63 s на 10 мин аудио (6 embed), повторный run —
+  0 запросов (кэш). Детерминизм: re-run bit-идентичен.
+- 12/12 тестов задания PASS (вкл. embedder-down, DB-down, изоляция
+  ошибки одного спикера, API/UI-совместимость).
+
+### Ограничения / риски
+- Батчинг НЕ включён: `max_batch_size: 1` + глобальная лочка в
+  `wavlm_ecapa/1/model.py` (config + код; padding ломает fbank-статистику
+  без валидации). Что нужно для включения — в отчёте §9.
+- Force-manual = 24 из 60 (консервативно; сужение — P4 с GT-регрессией).
+- **Production** (`daily-stats-api`) live-маунтит `stats_service`: текущий
+  процесс на старом коде, но ПЕРВЫЙ рестарт подхватит P0 (включён по
+  умолчанию) — откат до рестарта: `NEMOTRON_EMPLOYEE_IDENTITY=0` или
+  команды из отчёта §12.
+
+Детали: `diarization-triton-275/P0_EMPLOYEE_IDENTITY_REPORT.md`
+(12 пунктов + rollback). Бэкап: `backups/p0_employee_identity_20261126_110504/`.
+
+## Итог сессии 2026-11-21 (Pseudo-Offline на `/nemotron-offline`: режим 60-с чанков + speaker-фильтр + resume; E2E/UI/unit/live-resume — всё зелёное)
+
+### Задача
+Пользовательский режим Pseudo-Offline на существующей странице
+`/nemotron-offline`: аудио разбивается на последовательные чанки по 60 s
+(последний короче), каждый чанк прогоняется Nemotron **offline** (один
+forward) через механизм C (`pseudo_streaming.PseudoDayManager`), где
+speaker-состояние (embeddings, прототипы, speaker_id, история сегментов,
+кластеризация) **персистентно между чанками** — как в реальном дневном
+стриминге, но без wall-clock-времени и VAD-сессий. Требования:
+- без гэпов, без повторной обработки, без дрейфа оффсетов; инвариант
+  `absolute_time = local_time + fragment_offset` (без двойного офсета);
+- partial finalize БЕЗ сброса после каждого чанка; full finalize — после
+  последнего;
+- UI: селектор режима, таблица статусов чанков, верхний прогресс, viewer
+  (плеер, таймлайн, спикеры со счётчиком/длительностью, UNKNOWN, выбор и
+  фильтр спикера, click-to-seek, проигрывание одного сегмента со стопом в
+  конце), resume с последнего хорошего чанка;
+- существующие Offline/Online-режимы, production ASR/VAD/диаризация,
+  пороги и алгоритмы — не трогать; без load/unload/restart Triton;
+  бэкапы до изменений.
+
+### Что сделано
+- **Backend** `stats_service/pseudo_offline.py` (новый):
+  `split_chunks` (60 s; tail < `MIN_TAIL_MS`=1000 ms сливается в предыдущий
+  чанк — Nemotron отвергает фрагменты < 1 s); `PseudoTritonClient` (HTTP,
+  те же эндпоинты, что у bench); `PseudoOfflineRun` (worker-поток: на каждый
+  чанк `process_fragment` → partial finalize, persist
+  `chunk_NNN.json` + day-state; cancel-событие проверяется между чанками);
+  `PseudoExperiment` (uploaded|running|done|error|cancelled; rehydration с
+  диска после рестарта сервиса); resume-семантика: чанк считается
+  готовым, если done в experiment.json **или** его фрагмент уже в day state
+  (union) — обработанные чанки не перерабатываются; finalized day → run
+  помечается done; `/run` разрешён из uploaded/error/cancelled, 409 на
+  running/done.
+- **UI** `stats_service/nemotron_offline_page.py`: карточка Pseudo-Offline
+  (режим-селектор рядом с Offline/Online), таблица чанков (индекс, диапазон,
+  длительность, статус, segments), верхний прогресс-бар, финальный viewer:
+  плеер prepared.wav, таймлайн по спикерам с playhead и click-to-seek,
+  список спикеров (сегменты/длительность/«показать-сегменты»), UNKNOWN,
+  **выбор+фильтр спикера** (`S.speakerFilter`, `toggleSpeakerFilter`/
+  `applySpeakerFilter` — выбранный спикер подсвечен `.tlRowSel`, остальные
+  строки приглушены `.tlRowDim`, «сброс»), play-single-segment
+  (`playSegment(startMs, endMs)` + `S.stopAt` — авто-стоп в конце).
+- **API** `stats_service/api.py`: guarded include роутера
+  `/nemotron-offline/api/pseudo/*` (строки ~100–105).
+
+### API (`/nemotron-offline/api/pseudo/*`, префикс страницы)
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/status` | Triton/модели (nemotron_diarization, embedder), chunk_ms, лимиты |
+| POST | `/upload` | multipart-загрузка → эксперимент `uploaded` (WAV/MP3/FLAC/OGG, ≤ лимита) |
+| GET | `/experiments` | список (resume-просмотр) |
+| GET | `/experiments/{id}` | статус: state, n_chunks_done, chunks[] (range/status/segments) |
+| POST | `/experiments/{id}/run` | старт/resume (из uploaded/error/cancelled; 409 на running/done) |
+| POST | `/experiments/{id}/cancel` | отмена между чанками → state=cancelled |
+| GET | `/experiments/{id}/result` | final_result.json: сегменты, спикеры, checks |
+| GET | `/experiments/{id}/audio/wav`, `/audio/original` | аудио (плеер) |
+| GET | `/experiments/{id}/files/{name}` | артефакты (experiment.json и др.) |
+
+### Верификация
+- **E2E** (test-инстанс `:8010`, `daily-stats-api-test`, live-mount
+  `./stats_service`): `audio_20260924_г_Ставрополь_ул_Рогожникова_1_пав_№5.wav`
+  (492.361 s) → exp `20261121_094445_d897b201`: 9 чанков (8×60 s + 12.361 s
+  tail), state=done, 10 спикеров, **214 final / 337 raw сегментов**,
+  coverage 77.73 %, `checks.ok=true`; кросс-границы чанков (merge-сегменты
+  через 300000/480000 мс) проверены — speaker-идентичность непрерывна,
+  дрейфа оффсета нет.
+- **Live resume**: exp `20261121_095551_3ad5fb28` — upload → run → cancel
+  после чанка 0 (state=cancelled, 1/9) → resume (`/run`) → done 9/9;
+  результат **214 сегм. (raw 337), 10 спк, checks.ok=true** — идентичен
+  полному прогону; дублей сегментов нет (ключ (speaker,start,end)
+  уникален); обработанные до cancel чанки не перерабатывались.
+- **Offline-регрессия** (существующий режим не сломан): 65 s clip,
+  streaming 2 s → exp `20261121_094725_6af30d7d` done, 27 сегментов,
+  2 спикера, ASR done.
+- **UI (Playwright)** `/tmp/opencode/ui_test_pseudo_offline.py`: **24/24**
+  (переключение режима, upload, таблица 9 чанков, прогресс, таймлайн
+  214 блоков, 10 строк спикеров, клик-сегмент → play → стоп в 14.31 s,
+  filter dim 9/sel 1, сброс, список экспериментов ≥2, 0 JS-ошибок).
+- **Unit**: 19/19 `tests/test_pseudo_offline.py` (split_chunks, tail-fold,
+  resume-union, cancel, error-path) + 21/21
+  `tests/test_pseudo_streaming_state.py` (механизм C: state-persistence,
+  partial/full finalize, offset-инвариант).
+- Скриншоты (только файлы, не передавались в LLM):
+  `/tmp/opencode/shots/01_page_default.png` … `07_exp_list.png` (+05b, 06,
+  06b).
+
+### Изменённые файлы
+- **новые**: `stats_service/pseudo_offline.py`, `tests/test_pseudo_offline.py`
+  (`pseudo_streaming.py` и `tests/test_pseudo_streaming_state.py` — часть 8
+  от 2026-11-20, в этой сессии не изменялись)
+- **изменён**: `stats_service/nemotron_offline_page.py` (pseudo-карточка +
+  viewer + speaker-фильтр), `stats_service/api.py` (guarded include роутера)
+- **артефакты**: `tests/reports/NEMOTRON_PSEUDO_OFFLINE/{20261121_094445_d897b201,
+  20261121_094725_6af30d7d, 20261121_095551_3ad5fb28, 20261121_091817_65f6b7a1}/`
+  (experiment.json, final_result.json, chunk_000–008.json, prepared.wav,
+  original; day-state + final_diarization.json —
+  `PSEUDO_STREAMING/file_<exp_id>/`)
+- **бэкапы**: `*.backup.pseudo_ui.20261121_114857` (оба файла),
+  `nemotron_offline_page.py.backup.spkfilter.20261121_125000`
+- **не тронуты**: Offline/Online-режимы `/nemotron-offline`, production
+  ASR/VAD/диаризация, пороги/алгоритмы, Triton (0 load/unload/restart),
+  GPU1, raw-отчёты; production :8000 не перезапускался (старый образ —
+  pseudo-роуты 404).
+- Все изменения — **не закоммичены** (рабочее дерево и так содержит
+  незакоммиченные правки, в т.ч. speaker_alignment в `nemotron_offline.py` —
+  не трогать).
+
+### Следующие шаги
+- Production-rollout (:8000) — только по согласованию: пересборка образа
+  `audio_analytics-daily_stats_service` + recreate контейнера (сейчас
+  :8000 — старый образ, pseudo-роуты 404).
+- Сравнение pseudo-offline vs обычный offline (один forward) на одном
+  длинном файле — по запросу (интересно для оценки «цена» chunking).
+- При появлении новых GT-файлов — прогон GT-регрессии по правилу AGENTS.md
+  (для изменений segmentation/classification; на этот раз порог/алгоритмы
+  не менялись).
+
+## Итог сессии 2026-11-21, часть 2 (Pseudo-Offline v2: полный ASR-отображение + настраиваемый размер чанка; unit 61/61, live E2E 45/45, UI 32/32 — всё зелёное)
+
+### Задача
+- ASR-отображение Pseudo-Offline — точная копия обычного Nemotron Offline:
+  word-level таймкоды, подсветка текущего слова, sync плеера, click-to-seek,
+  автоскролл, спикеры, UNKNOWN, слушать-сегмент; переиспользование Offline-UI
+  и `speaker_alignment.align_words`; ASR — один раз на всём файле, параллельно
+  с чанками, без повторной обработки готового на Resume.
+- Пользовательский размер чанка: пресеты 10/15/30/60/120/300 c + произвольное
+  целое 5…1800 c, дефолт 60 c, фиксация при upload; размер реально меняет
+  разбиение; старые 60-с эксперименты открываются без изменений.
+- Задокументированный embedder-аудит + отчёт по чанкам/ASR.
+
+### Что сделано
+- **ASR-ветка** (`pseudo_offline.py`): `asr_engine.AsrBranch` (gRPC
+  `triton-asr:8001`, `emformer_conformer_online_baseline_v1`) в отдельном
+  потоке на ВСЁМ исходном файле (16 kHz mono), параллельно с чанками;
+  `base_seq` детерминирован от `md5(exp_id)` (та же формула, что у Offline);
+  таймаут `max(300 c, 2×длительность)`. `asr_words.json` пишется на диск
+  **сразу по готовности ASR** (до конца диаризации) → Resume переиспользует
+  результат даже если прогон отменён позже. Семантика resume:
+  - завершённый `asr_words.json` на диске → слова с диска, `asr_reused=True`,
+    распознавание не повторяется;
+  - resume в том же процессе (поток умер, ветка done) → слова из памяти,
+    новая ветка не создаётся;
+  - прерванная ветка (cancelled/error) → сброс, перезапуск с начала (у
+    ASR-модели нет частичных checkpoint — явное поведение).
+  Live-метрики в статусе: `asr_sequences_done/total`,
+  `asr_chunks_streamed/total`, `asr_latest_interim` (≤150 символов).
+- **Размер чанка**: `CHUNK_SEC_MIN=5`, `CHUNK_SEC_MAX=1800`,
+  `CHUNK_SEC_PRESETS=(10,15,30,60,120,300)`, `normalize_chunk_sec()`;
+  upload-Form `chunk_sec` (целые секунды; 400/422 вне диапазона/нецелое),
+  дефолт 60; тело `/run` `chunk_ms` — расхождение с замороженным в
+  `upload.json` → **409** (незаметная смена размера запрещена); размер в
+  `upload.json`/`experiment.json`/статусе/`unified.json`.
+- **Unified-отчёт**: `unified.json` (`mode="pseudo_offline"`,
+  `chunk_sec`/`chunk_ms`, `speakers` с `segments`/`words`/`first_ms`/
+  `last_ms`/`match_type`, `transcript` — слова с per-word
+  method/reason/speaker_id на одной абсолютной шкале, `asr` (+`reused`),
+  `alignment_module`/`alignment_stats`, `checks`) + `unified.txt`
+  (text/plain), `transcript_attributed.json`, `problem_intervals.json`;
+  whitelist files-API расширен.
+- **UI** (`nemotron_offline_page.py`): `pseudoChunkSec` (пресеты + custom,
+  дефолт 60) + `pseudoChunkCustom` (5…1800, step 1, виден только для
+  custom); client-валидация до upload; после upload — заметка, что размер
+  заморожен; ASR-индикатор виден в pseudo (running→done, seq N/N, interim,
+  «готово, слов: N»); по завершении — рендер `unified.json` штатным
+  Offline-UI (`renderTimeline`/`renderSpeakers`/`renderTranscript`/
+  `renderAsrNote`) + строка загрузок (unified.json/unified.txt/
+  asr_words.json/transcript_attributed.json) + заметка о 3-уровневом
+  выравнивании; старые эксперименты (нет unified.json) — fallback (транскрипт
+  и ASR-ссылки скрыты, «создан до ASR-ветки»); заголовок карточки «(N c)»,
+  fileInfo/runInfo с размером и ASR-моделью; список экспериментов
+  «Pseudo-Offline · N s».
+
+### Верификация
+- **unit 61/61**: `tests/test_pseudo_offline.py` (40) +
+  `tests/test_pseudo_streaming_state.py` (21): матрица чанков 10/30/60/
+  120/300 + произвольные 45/97/5 c на 492-с файле (границы, покрытие,
+  без потерь/дублей/дрейфа, хвост); `normalize_chunk_sec` + константы;
+  fake-ASR (alignment, артефакты unified); resume (`_BoomEngine`: ASR не
+  вызывается повторно, `asr_reused=True`); 409-lock размера; guard'ы
+  resume (из памяти / прерванная ветка); disabled-состояние.
+- **live E2E на :8010 — 45/45 PASS, 0 FAIL** (файл 492.36 s):
+  - A (30 c, полный прогон, wall 15 c): 17 чанков = 16×30 c + хвост
+    12.361 c, покрытие 492 361 мс, ASR done 850 слов (11 seq), 213 сегм.,
+    16 спк (15+UNKNOWN), alignment 96.8% L1-only, checks ok;
+  - B (60 c, cancel на 5/9 чанке после готовности ASR → resume, wall 5 c):
+    `asr_reused=True`, готовые чанки не пересчитаны (mtime), 9/9, финал
+    идентичен полному референсному прогону (214/214 сегм., 10/10 спк,
+    382 730 мс), каждый ID создан ровно в одном чанке;
+  - C (обычный Offline на том же файле): ASR 100% по позициям и 100% по
+    множеству слов (849/849), `mode` offline vs pseudo_offline, сегменты
+    244 vs 214, спикеры 3 vs 10 — объяснимо (единый кластеризационный проход
+    по всему файлу vs накопление прототипов по чанкам; пороги/алгоритмы не
+    менялись).
+- **UI (Playwright, DOM only) — 32/32**: контрол (пресеты, custom
+  min=5/max=1800/step=1, дефолт 60, show/hide), заметка про ASR на всём
+  файле, upload 492 c @ 30 c → «чанки 30 c», таблица 17 строк, ASR
+  «готово, слов: N», unified-рендер (849 слов, 16 спк, ссылки, runInfo
+  emformer/gRPC), окно результата (829 атрибутировано), клик по слову →
+  seek + playback, подсветка `.trWord.now`, fallback старого эксперимента
+  `20261121_094445_d897b201` (транскрипт скрыт, без JS-ошибок).
+- Embedder-аудит: `reports/EMBEDDER_MODEL_AUDIT.md` (активный
+  `e2e-resnet-voxtube-voxceleb-LM-avg.onnx`, 256-dim, md5
+  `6ffe0055bc05c46eb3ed8b04189e5594`; происхождение — базовый образ
+  `vad_server:latest`, приватная сборка; модель не менялась).
+
+### Артефакты
+- Отчёт: `reports/PSEUDO_OFFLINE_ASR_CHUNKING_REPORT.md` (11 пунктов:
+  embedder, ASR-интеграция, UI-реиспользование, чанки, произвольный шаг,
+  resume/state, изменённые файлы, бэкапы, тесты, URL, ограничения).
+- live-артефакты: `tests/reports/NEMOTRON_PSEUDO_OFFLINE/
+  20261121_113813_70b09c42` (A, 30 c), `…_113828_4866f7f8` (B, 60 c +
+  resume), `tests/reports/NEMOTRON_DIARIZATION_OFFLINE/
+  20261121_113841_fcdb6f47` (C, обычный Offline), UI-прогон
+  `…/NEMOTRON_PSEUDO_OFFLINE/20261121_114627_7d58658c`.
+
+### Не тронуты
+Offline/Online-режимы `/nemotron-offline`, `pseudo_streaming.py` (пороги),
+VAD, модели ASR/embedder, алгоритмы кластеризации, Triton (без
+load/unload/restart), production :8000 (старый образ, pseudo-роуты → 404).
+Изменения **не закоммичены** (вместе с Pseudo-Offline v1). Бэкапы:
+`stats_service/pseudo_offline.py.backup.asr_chunks.20261121_134457`,
+`stats_service/nemotron_offline_page.py.backup.asr_chunks.20261121_134457`.
+
+## Итог сессии 2026-11-20, часть 6 (веб-инструмент `/diarization-merge`: сравнение `/diarization-test` + `/nemotron-offline` + LLM-примирение, стадии A–E)
+
+### Задача
+Независимый веб-инструмент: берёт **уже готовые** результаты `/diarization-test`
+(offline) и `/nemotron-offline` для **одного и того же аудио**, детерминированно
+анализирует расхождения, использует LLM только для примирения конфликтов (не
+для новой диаризации) и строит третью объединённую разметку. Страница:
+прослушать, сравнить три таймлайна, инспектировать решения LLM, вносить ручные
+правки.
+
+Жёсткие ограничения: отдельный модуль и роуты; без re-run моделей
+Nemotron/diarization; без Triton (load/unload/restart/память); без изменений
+`/diarization-test`, `/nemotron-offline`, их word-атрибуции и
+production-сервисов (ASR/VAD).
+
+### Что построено (стадии A–E)
+
+**Модуль** (самодостаточный, без зависимости от `offline_analysis`):
+- `stats_service/diarization_merge.py` — backend: поиск кандидатов по SHA256,
+  нормализация, детерминированный конфликт-анализ, LLM-примирение (v2),
+  валидация, storage, все API-роуты.
+- `stats_service/diarization_merge_page.py` — страница (PAGE_HTML ~36 тыс.
+  символов; inline JS 498 строк, весь скрипт парсится esprima).
+- `stats_service/api.py` — guarded mount: `try/except import` + `include_router`
+  + page route; при ошибке импорта — 503-фолбэк, остальной сервис не падает.
+
+**Идентичность аудио**: SHA256 **оригинального WAV** на диске. Важно:
+`sha256` в offline-отчёте dt — это hash **ресемплированного PCM**
+(`7f025baa…`) — использовать нельзя; `sha256_original` в отчёте nemotron —
+настоящий hash WAV. Fallback: сверка метаданных + явное предупреждение
+`audio_warning` (никогда не объединять по имени/длительности).
+
+**Нормализация**: `start_ms/end_ms/speaker_id/source/confidence/text` +
+provenance; оригинальные speaker-id сохранены. Числовые ID двух систем
+НЕ взаимозаменяемы — выравнивание по времени, никогда не по номерам.
+Проверено: 389/389 (dt) + 399/399 (nemo) сегментов, 1179/1179 слов —
+**ноль потерь**; ASR-слова в обеих системах идентичны (ts+text).
+
+**Детерминированный конфликт-анализ (до LLM)**: temporal map (runs), метрики —
+coverage (dt 89.61%, nemo 44.0%), overlap, conflicts, gaps (11 не-объяснённых
+≥1 s), agreement 47.71% (dt∩nemo от union-речи), по-дисагриментные записи с
+координатами. `no_speech ≠ UNKNOWN`: `labelled + unknown_speech + no_speech =
+duration`; UNKNOWN = речь есть, но спикер не определён.
+
+**LLM** (примирение конфликтов): самодостаточный клиент (`extract_json` +
+`/chat/completions`, seed=42, thinking off); env `MERGE_LLM_*` →
+`LLAMACPP_HOST`/`OFFLINE_LLM_MODEL`/`OFFLINE_LLM_TIMEOUT`; **дефолт-хост
+намеренно не задан** (production 8000 без LLM-env не должен грузить dev
+llama-server). LLM получает небольшие временные фрагменты с контекстом;
+решения: `accept_both`/`prefer_diarization_test`/`prefer_nemotron`/`merge`/
+`unknown`/`overlap`; принуждения выбрать спикера нет; референсы — атомарные
+метки `dt:X`/`nemo:Y`/`unknown`. Structured JSON + schema validation + 1 retry
+(только на структурно-невалидный JSON) + safe fallback в UNKNOWN;
+out-of-bounds решения клампятся/отбрасываются поштучно, чанк не отклоняется.
+После LLM — детерминированная валидация. Исходники, нормализация, сырой LLM и
+validated хранятся раздельно; повторный прогон — новый merge_id, источники
+никогда не перезаписываются.
+
+**v1 (TESTFULLLLM) — отклонён аудитом**: per-chunk LLM возвращал union'ы и
+каскатировал собственную предыдущую карту («Подтверждено текущей картой» ×3):
+dt=[1,2,3]→nemo=[1,3,5] схлопнуто в один кластер, n_speakers=2, UNKNOWN
+2.53% — ровно тот metric-gaming (ложные совпадения вместо UNKNOWN), который
+задача запрещает. Артефакт сохранён:
+`tests/reports/DIARIZATION_MERGE/TESTFULLLLM/`.
+
+**v2 (текущий дизайн)**:
+1. Карта тождеств **замораживается ДО** per-chunk вызовов: детерминированные
+   union'ы по co-occurrence (доминирование ≥2 s и ≥2×) + chunks возвращают
+   только решения (union'ы запрещены; попытки логируются `union_ignored`).
+2. Один глобальный LLM-вызов `_llm_global_identity` разбирает тождества
+   незафиксированных спикеров по **полной** co-occurrence-матрице.
+3. Детерминированный guard `_union_allowed` + `_strong_partners`: LLM может
+   добавлять доказательство, но не может противоречить сильному
+   co-occurrence; слияние через две strong-пары требует прямого `a|b`-
+   co-occurrence ≥ половины strong-evidence. Guard-тесты 9/9 (включая
+   воспроизведение каскада v1 — блокируется).
+
+**Первый тест** (Пятигорск/Калинина 299, SHA `14e35dbe…`, 1031.25 s; dt
+`e49345ff79c0` + nemo `20261120_084518_adc4ad85`), прогон `TESTFULLLLM2`:
+- 260 s, 9/9 чанков, 0 ошибок, 3 решения клампнуто к core, validation OK.
+- Глобальный арбитр: 1 принятый union — `dt:2~nemo:5` (conf 0.85, LLM цитирует
+  числа матрицы: 23450 ms vs 20172/13250), 0 отклонённых.
+- **4 спикера, честная 1:1 карта**: dt:4↔nemo:4 (57.0 s), dt:2↔nemo:5 (23.5 s),
+  dt:1↔nemo:3 (231.1 s), dt:3↔nemo:1 (44.6 s).
+- Честный UNKNOWN: labelled 864 643 + unknown 61 334 + no_speech 105 273 =
+  1 031 250 ms; **unknown_speech_pct = 6.62%** (5.95% аудио); 155
+  неразрешённых конфликтов → `unknown` (не догадки).
+- Решения: 75 LLM + детерминированные дефолты категорий (1337 сегментов).
+
+| merge | n_speakers | UNKNOWN (доля речи) | примечание |
+|---|---|---|---|
+| TESTDETERMINISTIC (без LLM) | 5 | 10.58% | свободные dt:2/nemo:2 не связаны |
+| TESTFULLLLM (v1, отклонён) | 2 | 2.53% | каскад схлопывания — metric-gaming |
+| **TESTFULLLLM2 (v2)** | **4** | **6.62%** | 1:1 карта, 155 честных unknown |
+
+Снижение UNKNOWN с 10.58% (детерминированный) до 6.62% (v2) — за счёт одного
+доказательного слияния (dt:2~nemo:5), а не «угадывания»; ниже при том же числе
+спикеров не опускается — это и есть контроль от metric-gaming.
+
+**Чеклист первого теста (12/12)**:
+1. ✅ Идентичность аудио по SHA256 оригинального WAV (same_audio=true,
+   audio_warning=null).
+2. ✅ Нормализация без потерь: 389+399 сегментов, 1179+1179 слов.
+3. ✅ Детерминированный конфликт-анализ: runs, coverage/overlap/gaps,
+   agreement 47.71%, по-дисагриментные записи с координатами.
+4. ✅ LLM: structured JSON + validation + 1 retry + fallback UNKNOWN;
+   9/9 чанков, 0 ошибок, 75 решений.
+5. ✅ Без принуждения выбирать спикера: 155 неразрешённых → `unknown`.
+6. ✅ Карта тождеств — по доказательству co-occurrence, не по временной
+   близости (все 4 пары с evidence 23.5–231.1 s).
+7. ✅ Глобальный LLM-арбитр (v2): 1 union с conf и обоснованием; guard
+   блокирует каскад v1 (9/9 тестов).
+8. ✅ Источники не перезаписаны: re-run = новый merge_id; TESTFULLLLM
+   сохранён как аудиторский артефакт.
+9. ✅ Reopen без повторных LLM-вызовов: TESTFULLLLM2 открывается через API
+   со всеми артефактами.
+10. ✅ Страница: Test/Nemotron/Merge/3-way, 3 трека, player + auto-highlight
+    (не дерётся с ручной навигацией), per-speaker stats + play-all-replicas.
+11. ✅ Inspection решений + conflict navigation: llm_decisions.json (75
+    решений с координатами и reasoning), переходы по конфликтам.
+12. ✅ Ручные правки: `POST /api/merges/{id}/manual` →
+    `manual_corrections.json` (отдельно от исходных), переживают перезапуск.
+
+Слова транскрипта несут `nemo_speaker_id` (по start_ms; ASR-слова идентичны) —
+для 3-way подсветки рассогласованности атрибуции (984/1179 слов
+атрибутированы по-разному).
+
+### Деплой
+Оба контейнера bind-mount `./stats_service` → `/app/stats_service`, рестар =
+деплой (модели и Triton не трогаются). После рестарта:
+- **8010** (`daily-stats-api-test`): полный pipeline — LLM reachable
+  (`http://llama-8082:8080/v1`, Qwen3.5-27B-UD-Q4_K_XL.gguf), 2 candidate-пары,
+  3 merge, open merge + audio (HTTP 206, Range) OK.
+- **8000** (`daily-stats-api`): детерминированный режим — LLM host пуст,
+  reachable=false, страница 200, LLM-шаг показывает «недоступно»;
+  `reports/` без DIARIZATION_MERGE (merge-хранилище — в `$REPORT_OUTPUT_DIR`).
+Найдена вторая тестовая пара: SHA `6d053288d2f3…`
+(`01014a3c0002_orig.wav`, 1 dt-сессия / 10 nemo-экспериментов).
+
+### Изменённые файлы
+- **новые**: `stats_service/diarization_merge.py`,
+  `stats_service/diarization_merge_page.py`
+- **изменён**: `stats_service/api.py` (guarded mount-блок + 503-фолбэк)
+- **артефакты**: `tests/reports/DIARIZATION_MERGE/{TESTDETERMINISTIC,
+  TESTFULLLLM, TESTFULLLLM2}/` (merge.json, normalized_*.json, conflicts.json,
+  llm_decisions.json, validated.json, merged.json, manual_corrections.json)
+- **не тронуты**: `/diarization-test`, `/nemotron-offline`, word-атрибуция,
+  VAD/ASR, LLM-конфиг production, GPU1, Triton (0 load/unload/restart),
+  raw-отчёты.
+
+### Следующие шаги
+- Прогнать вторую пару (`6d053288d2f3…`) — 10 nemo-экспериментов, выбрать
+  актуальный; сверить с GT, когда для этого файла появится выгрузка.
+- GT-регрессия (правило AGENTS.md): инструмент читает готовые разметки, но при
+  любых изменениях segmentation/classification прогонять эталон
+  `reports/Документы продаж за 27.08.2026г.xlsx`.
+- Изменения части 6 не закоммичены (по договорённости — только по явной
+  просьбе).
+
+## Итог сессии 2026-11-20, часть 5 (Nemotron Offline: лимит 600 s + массовый UNKNOWN — диагноз, фикс, A/B + live-верификация)
+
+### Задача
+Два бага стенда `/nemotron-offline` на файле `audio_20261111_г_Пятигорск_ул_Калинина_299_14:00_to_14:30.wav` (1031.25 s, SHA256 `14e35dbe…`):
+- **(A)** offline-режим отклонял файл как «длиннее 600 s» (HTTP 400), хотя тот же файл раньше успешно прогонялся;
+- **(B)** word-атрибуция давала массовый `UNKNOWN` (23–26 % слов), тогда как `/diarization-test` на том же файле — 0.2 % (2 слова).
+
+Минимальные фиксы, A/B на сохранённых данных, live-верификация; без изменения `/diarization-test`, без load/unload/restart Triton.
+
+### Часть A — лимит 600 s
+**Где стоит (единственная точка):** `nemotron_offline.py` строка ~131 —
+`OFFLINE_MAX_DURATION_SEC = int(os.getenv("NEMO_OFFLINE_MAX_SEC", "1500"))`;
+проверка `_check_offline_duration()` (~1906) — HTTP 400 при
+`dur_ms > OFFLINE_MAX_DURATION_SEC*1000`; вызывается из `api_run` (~1963) и
+`api_repeat` (~2000). Других лимитов (модель/конфиг/тензоры) нет.
+**Почему появился:** guard введён 18.11 17:52 (бэкап `tritonfix`) как защита
+production-Triton от OOM-kill: offline = весь файл одним запросом.
+**Почему 1031 s раньше проходило:** тот же WAV прогонялся 18.11 12:33
+(`20261118_123310_bbff546e`, wall 3.03 s) — ДО введения guard и на старом 8 GiB
+контейнере (один forward на весь файл, без session-state).
+**Реальные лимиты модели/Triton:** модель длины не ограничивает (один forward,
+HF-processor блоки ~30 s). Ограничение — память контейнера; замер 20.11 на 16 GiB
+(`memtest.py`, прямой bypass guard'а): req1 1031 s → 200 OK, wall 2.77 s,
+399 сегм./5 спк, **пик memory.current 16.000 GiB (100 % лимита), пик anon
+11.906 GiB**; после — anon 11.724 GiB (+0.81 GiB, не возвращается 60 s). Req2:
++0.09 GiB. API-path: пик anon 12.705 GiB, истинный запас в пике ~1.98 GiB.
+**Вывод:** каждый длинный offline-запрос ПОСТОЯННО поднимает базовый anon
+(~0.8 GiB первым, ~0.09 GiB каждым далее) — это и есть хронический OOM-механизм;
+один 1031 s запрос безопасен (~2 GiB запаса), повторами запас исчерпывается.
+**Безопасность до изменения:** доказана замером (2× прямой 1031 s + 1× API, все
+200, контейнер здоров); 1031 s НЕ запускали до подтверждения.
+**Что изменено:** 600→1500 (покрывает 1031 s с запасом; у 1500 s пик anon
+~13.3 GiB, запас ~1.4 GiB); комментарий + текст ошибки переписаны (16 GiB,
+пер-запросный рост базы, streaming для >1500 s). Оба контейнера рестартованы;
+8000/8010: `offline_max_duration_sec: 1500`, `model_state: READY`.
+**E2E-доказательство:** 1031 s WAV → exp `20261120_080224_bf04e0a2` (1031250 ms),
+`POST /run {"mode":"offline"}` **принят** (ранее 400), state=done, wall 2.82 s,
+speedup 365.84, 399 сегм., ASR 1179 слов / 906 атрибутировано (273 UNKNOWN —
+старый код, база для части B). Triton после: 0 restart, 0 OOM, READY.
+
+### Часть B — массовый UNKNOWN
+**Две причины (не только порог, а конвенция + порог):**
+1. **0-based / 0=UNKNOWN коллизия.** Модель Nemotron выдаёт спикеров 0..N;
+   старый `_ms_to_seg` пробрасывал `int(seg["speaker"])` без сдвига. Весь
+   рендер-стек (страница, unified/TXT, атрибуция, `compute_stats`) использует
+   конвенцию «0 = UNKNOWN, спикеры 1..N» (как `/diarization-test`). Реальный
+   спикер 0 модели (57 сегм., 70.8 s речи, связный диалог «что оформила я…»)
+   смешивался с UNKNOWN.
+2. **Порог 50 %.** `diarization_test._attribute_words`: слово получает спикера
+   только если лучший ОДИН-сегмент перекрывает ≥ 50 % слова — короткие/граничные
+   слова терялись.
+**Что изменено (только `nemotron_offline.py`; `/diarization-test` НЕ тронут):**
+- `_ms_to_seg`: `speaker_id = int(seg["speaker"]) + 1` (0-based → 1-based, 0=UNKNOWN);
+- новый `_attribute_words_nemotron(words, segments, boundary_tol_ms=40)`:
+  (1) спикер при ЛЮБОМ положительном пересечении (сумма по всем сегментам
+  спикера); (2) несколько спикеров → максимальная СУММАРНАЯ длительность;
+  (3) ничья → ближайший центр сегмента; точная ничья → меньший speaker_id;
+  (4) без пересечения, но граница в пределах 40 ms → ближайший спикер
+  (неоднозначно между разными спикерами → UNKNOWN); (5) UNKNOWN — только если
+  нет ни пересечения, ни допустимого граничного совпадения; не назначает «по близости»;
+- оба call-sites: `_finalize` (~1123) и memory-path `_attributed_words` (~1733);
+- обновлены устаревшие ссылки (docstring, комментарий импорта, 503-check, отчёт).
+**A/B на сохранённых данных** (OLD = `diarization_test._attribute_words`,
+NEW = `_attribute_words_nemotron`; обе извлечены `ast` из реальных источников):
+
+| Датасет | OLD UNKNOWN | NEW UNKNOWN | rescued | demoted | re-spk (remap + genuine) | boundary |
+|---|---|---|---|---|---|---|
+| streaming `20261119_113917` | 307 (26.0 %) | **74 (6.3 %)** | 233 | **0** | 872 (864 + 8) | 6 |
+| offline `20261120_080224` | 273 (23.2 %) | **42 (3.6 %)** | 231 | **0** | 903 (901 + 5) | 4 |
+
+OLD воспроизводит сохранённый transcript на обоих: **True**. `re-spk` — почти
+весь это чистый +1 сдвиг (remap); genuine winner-change 8/5 (<1 %) — новая
+суммарная логика. `demoted=0` — ни одно слово не потеряло спикера.
+**Live-верификация (deployed код после рестарта):** `repeat` exp
+`20261120_080224_bf04e0a2` offline → exp `20261120_084518_adc4ad85`: сегменты
+399, (start,end) идентичны старым, каждый new spk = old spk + 1; 1179 слов
+(таймстемпы идентичны); **UNKNOWN 273 → 42 (3.6 %)**; by_spk
+{0:42, 1:181, 2:3, 3:723, 4:199, 5:31}; **176 слов ex-списка-0 → SPEAKER 1**
+(реальный человек восстановлен). Triton после: 0 restart, 0 OOM, память стабильна.
+**Совместимость:** `/diarization-test` — `diarization_test.py` byte-identical к
+HEAD (md5 `2e170b0e…`) + A/B: его OLD воспроизводит эталон
+`offline_cd313bbf2f6b…` (238 слов, 12 UNKNOWN, **True**) — поведение не изменилось.
+Финальный JSON/TXT, word-подсветка, per-speaker статистика, timeline — 1-based
+конвенция, согласованы (проверены `spkColor`/`spkName`, `_unified_txt_from`,
+`compute_stats` hist, `api_speakers`, timeline.html).
+
+### Не тронуты
+`/diarization-test` (diarization_test.py byte-identical), asr_engine.py / api.py
+(чужие правки сохранены), модели Triton (без load/unload/restart), production
+VAD/ASR/LLM, GPU1. Старые эксперименты на диске сохраняют исходные 0-based данные
+(rehydrate читает диск, `_asr_words` в память не восстанавливается) — ожидаемо.
+
+### Residuals (не блокируют)
+- Triton-база после замеров ~11.8–12.9 GiB anon (16 GiB лимит) — длинные
+  offline-запросы не складывать; >1500 s и высокий baseline — только streaming.
+- Устаревший комментарий compose строки 288–293 («12G») vs фактический
+  `mem_limit: 16G` (строка 294).
+- `docs/NEMOTRON_DIARIZATION_TRITON.md:71-74` — устаревший текст.
+
+### Бэкапы
+`stats_service/nemotron_offline.py.backup.offline600fix.20261120_110033` (до части A),
+`stats_service/nemotron_offline.py.backup.unknownfix.20261120_110824` (до части B,
+содержит часть A).
+
+## Итог сессии 2026-11-18, часть 4 (ASR в `/nemotron-offline`: «ConnectionError + ASR: отменено (cancel_event)» — диагноз и A/B-верификация)
+
+### Задача
+В `/nemotron-offline` при обработке файла:
+`ConnectionError: ('Connection aborted.', RemoteDisconnected(...))` +
+`ASR: отменено (cancel_event)`, ASR не завершался. Требование: сначала
+полностью разобрать рабочий контур ASR `/diarization-test`, сравнить
+построчно, установить хронологию (кто первым закрыл соединение, кто сёл
+`cancel_event`), затем минимальный фикс + регрессия. Не догадками.
+
+### Рабочий контур ASR `/diarization-test` (как устроено)
+- `AsrBranch` создаётся в `_start_asr()` (diarization_test.py:574) **БЕЗ
+  `cancel_event`** (default None) — `asr_engine.AsrBranch(pcm=...,
+  session_id=..., base_seq=...)`.
+- Запуск: `asyncio.get_event_loop().create_task(_run_asr_in_thread(s))` →
+  `await asyncio.to_thread(s.asr.run())` — blocking gRPC-прогон в отдельном
+  потоке, весь файл, 4 последовательности (25 c audio/seq), батчи по 93
+  чанка ×160 мс, gRPC на `triton-asr:8001`, модели
+  `emformer_conformer_online_baseline_v1` + `_finalize_baseline_v1`.
+- `asr_engine.AsrBranch.run()`: НОВЫЙ gRPC-канал на каждый run, повторных
+  подключений/ретраев нет; исключение → `state=error` + `logger.exception`
+  (без отмены чего-либо). Клиент не закрывается в конце `run()` — так же в
+  рабочем контуре.
+- Результаты: `s.asr_words = list(s.asr.words)` только при `state=="done"`
+  (diarization_test.py:600-602); атрибуция слов — `_attribute_words` при
+  persist.
+- `/cancel` (diarization_test.py:789) чистит только sequence диаризации —
+  ASR-ветку НЕ трогает (там и нет объекта отмены).
+- offline-режим (`POST /api/offline/run`, asr=true): один синхронный
+  запрос Triton на весь файл → затем `_start_asr()` параллельно; ответ
+  immediate, UI поллит `GET /api/session/{sid}`.
+
+### Хронология ошибки (прогон `20261118_134144_61430349`, 17:11 файл, 8010)
+1. 13:41:48Z — worker стартовал, mode=offline (один POST на весь 1031 c
+   файл в production-контейнер Triton).
+2. ASR-ветка параллельно уже простримила 3627/6445 чанков (13/24 seq).
+3. **13:41:50.907Z — `RemoteDisconnected` в offline-POST Nemotron** — в ту
+   же секунду kernel OOM-kill memcg 8 GiB контейнера
+   `server_triton-speech-segmentation` (см. часть 3). Соединение закрыл
+   **Triton-контейнер**, а не ASR.
+4. Исключение в worker → `_fail()` версии asrdiag (17:02), где
+   **`cancel_event.set()` при любой ошибке прогона** → ASR-ветка между
+   батчами увидела событие → `asr_state=cancelled`, «отменена вместе с
+   прогоном». ASR-контур (triton-asr) в тот момент был жив и здоров —
+   его отменила ПОЛИТИКА кода, а не ошибка ASR.
+
+**Первопричина**: не ASR и не gRPC. (а) RemoteDisconnected = OOM-kill
+Nemotron-контейнера (устранён в части 3: 12G, 0 OOM); (б) «ASR: отменено
+(cancel_event)» = политика старого `_fail()`, севшего `cancel_event` при
+ошибке ОДНОЙ ветки и отменившей НЕЗАВИСИМУЮ ASR-ветку (отдельный
+gRPC-контейнер triton-asr). После фиксов части 3 (`cancel_event` сёт только
+`api_cancel`) + текущего аудита расхождение устранено полностью.
+
+### Изменения (минимальные, только аудит)
+- `stats_service/nemotron_offline.py` — `_fail()`: в гонке
+  cancel+error не перетирает `cancel_reason` пользователя
+  («отмена пользователем…») — первичная причина сохраняется.
+  (Фиксы части 3: `_fail` не сёт cancel_event; ASR-ветка доводится до
+  done и сохраняется; cancel в полёте offline-POST → cancelled.)
+
+### A/B-тест одного WAV (`01014a3c0002_orig.wav`, 146.55 c, оба стенда 8010)
+| Параметр | `/diarization-test` (offline, asr=true) | `/nemotron-offline` (offline) |
+|---|---|---|
+| ASR state | done | done |
+| слов | 238 | **238** |
+| последовательности | 4/4 | **4/4** |
+| чанки | 911/915 | **911/915** |
+| текст (1402 зн.) | — | **побайтово идентичен** |
+| таймстемпы всех 238 слов | — | **совпадают** |
+| диаризация | 42 сегм., 2 спик., 6.58 s | 83 сегм., 3 спик. (другая модель — ожидаемо) |
+| параллельность | ASR 0.5 s ∥ диаризация 6.58 s | ASR REQ 54.325 ∥ Nemo REQ 54.326 (+1 мс); Nemo 0.50 s ∥ ASR 0.6 s; DONE 55.341 |
+
+Вывод: `/nemotron-offline` использует **тот же проверенный ASR-контур**
+(`asr_engine.AsrBranch`, triton-asr:8001) и даёт идентичную расшифровку
+независимо от работы Nemotron.
+
+### Регрессионные тесты (8010, + unit)
+| # | Проверка | Результат |
+|---|---|---|
+| 1 | `/diarization-test` не сломан (offline-run + ASR) | done, 238 слов, 4/4 seq |
+| 2 | `/nemotron-offline` полный ASR-текст | done, 238 слов, идентичен A |
+| 3 | ASR ∥ Nemotron параллельно | REQ-запросы в 1 мс друг от друга |
+| 4 | Завершение Nemotron не отменяет ASR | asr=done после DONE nemotron |
+| 5 | Завершение ASR не отменяет Nemotron | DONE spks=3 segs=83 asr=done |
+| 6 | Ошибка Nemotron → ложной отмены ASR нет | unit: state=error, cancel_event=False, **asr_state=done, 57 слов сохранены** |
+| 7 | Ошибка ASR видна пользователю | unit: unreachable infer → ConnectionError локально, state=error |
+| 8 | Отмена пользователем останавливает обе ветки | 17-мин файл, streaming 8 s: cancel на 4/129 чанков + ASR 3813/6445 → обе stopped за 1 c, `cancel_reason=«отмена пользователем (POST /cancel)»`, state_released=true |
+| 9 | Повтор после ошибки | /repeat к errored-exp → done (18 сегм., ASR 57 слов) |
+| 10 | Unit-пакет (6/6) на новом коде | missing/UNAVAILABLE→503 без load; unreachable→локально; repo 23/13 READY неизменён |
+
+### Инфраструктура (после всех тестов, 22:05 MSK)
+0 OOM с 15:07Z; Triton RestartCount=0 (контейнер `f68cfd67`); 8.46/12 GiB
+(70%); load/unload в логах после старта — 0; 8000+8010 → 200; GPU0 6952 /
+GPU1 24964 MiB (llama) не тронуты; repo index 23 записи / 13 READY.
+
+### Не тронуты
+`/diarization-test` (diarization_test.py без изменений), asr_engine.py
+(без изменений в этой части — опциональный cancel_event добавлен частью 2),
+модели/конфиг Triton (без load/unload/рестартов), VAD, GPU1, LLM-пайплайн,
+чужие незакоммиченные правки.
+
+## Итог сессии 2026-11-18, часть 3 (Triton OOM-kill: root cause, фикс, безопасность веб-стенда)
+
+### Задача
+Пользователь видел 404 на :8010, а затем «все модели перезапущены» после
+деплоя Nemotron Offline Diarization. Доказать root cause, устранить,
+добавить защиту (обычные HTTP-ошибки НЕ должны рестартовать Triton /
+unload-load модели / сбрасывать GPU-состояние), прогнать 8 безопасных
+тестов на стенде :8010. До изменений — бэкапы `*.backup.tritonfix.20261118_175237`
+(compose, `nemotron_offline.py`, `nemotron_bench.py`, crontab).
+
+### Root cause (доказан)
+**Kernel OOM-kill 8 GiB memcg контейнера `server_triton-speech-segmentation`**
+(`mem_limit: 8G`, `memswap_limit: 8G`, swap=нет) + `restart: unless-stopped`
+→ ядро убивает `tritonserver` (PID 1) → docker перезапускает контейнер →
+**все** `--load-model` модели загружаются заново («все модели перезапущены»).
+
+Доказательная база:
+- **15 OOM-событий 18.11** (48 убитых task, CONSTRAINT_MEMCG, memcg 8 GiB):
+  7 — старый контейнер `2e64c98d` (08:31:56–12:33:53 local), 8 — текущий
+  `4e8788fc` (15:25:38, 16:29:31, 16:41:50×2, 16:50:58, 16:59:13, 17:05:43×2,
+  17:11:56 local). После каждого — pinned-memory маркеры в docker-логе.
+- **Хроническое, старше Nemotron**: тот же scope `2e64c98d` — 36 OOM-киллов
+  14–16.11 и 33 — 17.11, ещё ДО `--load-model nemotron_diarization`; лимит
+  8G в compose с 22.10.22 (commit `22d3f45`). Деплой Nemotron поднял
+  idle-базу до **7.764/8 GiB (97%)** → любая крупная аллокация (например
+  POST 33 МБ) → OOM. Nemotron усугубил, но не породил.
+- **404 — red herring**: `GET /d/nemotron-offline` на :8010 в 15:25:49 local
+  (12:25:49Z) — опечатка URL, 11 с ПОСЛЕ OOM-килла 15:25:38; обычный
+  FastAPI 404, ничего не вызвал.
+- **Ручные рестарты** (не OOM): SIGTERM 13:44 local (`docker compose
+  restart vad`, bash history), оба Triton-контейнера 13:48 local (StartedAt),
+  segmentation 15:18 local (veth-события, без OOM-строки).
+- **Unload+load 15:03–15:10 — РУЧНЫЕ curl** по процедуре
+  `docs/NEMOTRON_DIARIZATION_TRITON.md:59-62` (bash history 901–903:
+  `docker exec ... curl /v2/repository/... + POST`). В коде `stats_service`
+  **нет ни одного** `unload` и ни одного реального `load`: readiness —
+  read-only (`GET /v2/health/live`, `POST /v2/repository/index`), строка
+  `POST .../load` в тексте ошибки — инструкция оператору; startup-хуков
+  (`on_event`/`lifespan`) нет, открытие страниц — read-only.
+- Векторы исключены: VADMON-крон (`monitor_vad.py`) — read-only метрики;
+  `scheduler.py` — только offline-анализ; systemd/cron.d — без рестарт-векторов.
+
+### Что изменено
+1. **`docker-compose.yml` (сервис `vad`)**: `mem_limit`/`memswap_limit`
+   **8G → 12G** (+комментарий с причиной и бэкапом). Единственное реальное
+   устранение root cause (idle 7.2–7.8 GiB, хост: 123 GiB, свободно 83).
+   Применение: `docker compose up -d vad` → новый контейнер
+   `f68cfd6799f0…` (created 15:07:30Z, started 15:07:57Z, restarts=0,
+   OOMKilled=false); 13/13 `--load-model` моделей READY за ~72 c.
+2. **`stats_service/nemotron_offline.py`** (политика ошибок):
+   - `_fail()`: **НЕ сёт `cancel_event`** (сёт только `api_cancel`);
+     локальная очистка только этой сессии: release состояния модели
+     (streaming) + **доведение независимой ASR-ветки до результата**
+     (отдельный gRPC-контейнер triton-asr) с сохранением asr_state/
+     asr_words в experiment.json (декоплинг: ошибка одной ветки не
+     отменяет другую, инфраструктурных действий нет).
+   - `_finish()`: ASR помечается `cancelled` только при
+     `cancel_event.is_set()` (отмена пользователя), не при ошибке.
+   - worker: cancel во время одиночного offline-POST → `state=cancelled`,
+     результат не принимается (запрос нельзя прервать раньше, чем он
+     сам завершится).
+   - фикс misleading-лога «ASR-ветка запущена (0 seq)» (sequences_total
+     считается в `branch.run()`).
+   - `check_ready()`: read-only + **аудит-лог READINESS FAIL** (triton URL,
+     live, model, state, «503 без load/unload/restart, загрузка только
+     вручную оператором»); при недоступном Triton/модели не в READY —
+     явная 503 с командой ручной загрузки.
+3. **`stats_service/nemotron_bench.py`**: тот же аудит-лог в
+   `check_ready()` + module StreamHandler (INFO в docker logs,
+   propagate=False).
+4. **Web-API**: подтверждено — эндпоинтов load/unload/restart НЕТ
+   (только status/upload/experiments/run/cancel/repeat/files).
+
+### Проверки (8 безопасных тестов на :8010 + unit; production-рестартов нет)
+Unit (в контейнере `daily-stats-api-test`, `/tmp/safety_tests.py`): **6/6 OK**.
+
+| Сценарий | Результат | Triton restart | Модели |
+|---|---|---|---|
+| HTTP 404 (`/api/nope`, `/d/nemotron-offline`) | 404, без влияния на инфраструктуру | нет (restarts=0, StartedAt неизменен) | 13/13 READY |
+| Model unavailable (несуществующая модель) | 503 + инструкция ручной загрузки; load НЕ вызывался | нет | 13/13 READY |
+| Simulated UNAVAILABLE (state='UNAVAILABLE') | 503 + аудит-лог; load НЕ вызывался | нет | 13/13 READY |
+| Timeout / unreachable (infer → мёртвый URL; E2E-симуляция ошибки инференса) | локальная ConnectionError (отменён только текущий запрос); E2E: state=error, **cancel_event=False**, asr_state=done, 57 слов сохранены, experiment.json записан | нет | 13/13 READY |
+| Invalid audio (corrupt WAV) | 400 на декоде, worker не запускается | нет | 13/13 READY |
+| Offline experiment (run + 2×repeat, 30-с клип) | 3/3 done: 18 сегментов, 52× realtime, ASR done (57 слов), артефакты полные | нет | 13/13 READY |
+| Page opening (`/nemotron-offline`, `/nemotron-diarization`, `/diarization-test`) | 200 на :8000 и :8010; read-only | нет | 13/13 READY |
+| Concurrent instances (параллельный прогон :8000 + :8010) | оба done (по 57 ASR-слов), конфликтующих операций нет | нет | 13/13 READY |
+
+После всех тестов: **0 load/unload в логах после 15:09:30Z** (кроме
+стартового батча), **0 OOM с 15:07Z**, репозиторий не изменился
+(до=после), `docker inspect` — restarts=0 / StartedAt неизменен.
+
+### Состояние инфраструктуры (после)
+- Контейнер: `f68cfd6799f0f419…` (created 15:07:30Z, started 15:07:57Z,
+  restarts=0, OOMKilled=false, mem=12G); **0 OOM за 3.5 ч работы**
+  (проверка 18:34Z).
+- Память: 4.0 GiB сразу после старта → 8.35/12 GiB (70%) к 18:34Z —
+  запас ~3.6 GiB (против дефицита ~0.2 GiB при 8G).
+- Модели: 13/13 `--load-model` READY (boundary_detector, clusterer,
+  diarization, diarization_offline_memory, diarization_online,
+  diarization_online_pf, embedder, marblenet, nemotron_diarization,
+  offline_vad, online_vad, pyannet, vad). Остальные 10 в репозитории
+  (enhanced_vad, frame_vad_model, long_running_vad, target_speech_vad,
+  target_speech_vad_model, vad_decoder, vad_encoder, vad_inference,
+  vad_model, vad_v2) **никогда не загружались** (не в списке
+  `--load-model`; в индексе нет поля state) — базовая картина, не
+  регрессия.
+- CUDA: OK внутри контейнера; GPU0 6930/32607 MiB, GPU1 24964/32607 MiB
+  (`llama-server-8082`) — **не тронуты**.
+- Сервисы: :8000 и :8010 → 200; `/nemotron-offline/api/status`:
+  model_state=READY, triton_live=true, asr=true.
+
+### Residual risks
+1. **triton-asr: 7.6–8.0/8 GiB** (тот же хронический паттерн: 16 OOM-киллов
+   в его scope `3253b713` с 14.11, контейнер restarts=0 — ядро убивает
+   python-stub, а Triton сам перезапускает мёртвые instance; контейнер не
+   падает, production ASR инцидентом не задета). `mem_limit` НЕ менялся
+   (production ASR, вне скоупа); при деградации ASR — та же мера 8G→12G.
+2. **Host-процесс поллит `GET /health` на :8000 каждые 30 c** (404,
+   read-only; источник 172.18.0.1 = network namespace хоста; watchdog не
+   идентифицирован: retention-monitor ходит только в Minio, cron/systemd
+   без кандидатов). Не вектор рестарта; при желании — добавить `/health`
+   в stats-API или найти владельца поллинга.
+3. **12G — не панацея**: если idle-база вырастет ещё (новые большие
+   модели), OOM возможен вновь; мониторинг — `docker stats` +
+   `journalctl | grep oom-kill`.
+4. triton-asr: docker-лог пуст, последние «successfully loaded» датированы
+   11.12 (ротация json-file 100m×3) — при диагностике ASR учитывать.
+
+### Не тронуты
+VAD-код и VAD env, production ASR/диаризация (вкл. `triton-asr`),
+LLM-пайплайн, GPU1, параметры моделей, удаление моделей,
+`/diarization-test`, чужие незакоммиченные правки (`api.py`,
+`requirements.txt`, `client_vad_service.py`, .gitignore, TODO.md).
+Документация `docs/NEMOTRON_DIARIZATION_TRITON.md:71-74` («не
+авто-загружается после рестарта») — **устарела**: compose содержит
+`--load-model nemotron_diarization`, модель грузится при старте
+(подтверждено логом 13:18 local и сегодняшним стартом).
+
+## Итог сессии 2026-11-18, часть 2 (пересборка `/nemotron-offline`: полный скелет `/diarization-test` + ASR)
+
+### Задача
+Пересобрать `/nemotron-offline` как **полную копию скелета
+`/diarization-test`** (интерфейс, загрузка, прогресс, ASR-текст, плеер с
+синхронной подсветкой, экспорт) с единственной заменой — моделью
+диаризации `nemotron_diarization` (backend `stats_service/nemotron_offline.py`).
+Правило reuse-first: не reimplement, а копировать/импортировать.
+
+### Что переиспользовано (без reimplement)
+- **ASR-текст** — тот же механизм `/diarization-test`:
+  `asr_engine.AsrBranch` (gRPC `triton-asr:8001`, emformer online,
+  160 ms чанки, ~44.8 s последовательности, FINAL с word-таймстемпами).
+  Абсолютные мс от начала файла, исходные таймстемпы ASR не изменяются.
+- **Атрибуция слов** — прямой импорт `diarization_test._attribute_words`
+  (max overlap, покрытие ≥50%, иначе UNKNOWN=0) и `_unified_txt_from`
+  (unified TXT). Формат unified JSON/TXT — тот же, что у
+  `/diarization-test` (`_unified_payload`): speakers/transcript/
+  diarization_segments/asr.
+- **Страница** — полная копия `PAGE_HTML` `/diarization-test` (CSS,
+  upload XHR с прогрессом, два индикатора, плеер, таймлайн+playhead+
+  click-seek, word-подсветка rAF, автоскролл, клик по слову/строке —
+  seek, карточка спикеров, экспорт, история). Убраны только карточки
+  offline-memory/дня (режимы PF-модели); добавлены режимы Nemotron
+  (streaming 1/2/4/8 s, offline).
+- **Backend** — v1-логика (декод, Triton HTTP-протокол, сессия, ретраи,
+  чекпоинт, реестр/rehydrate, repeat) сохранена; поверх — ASR-ветка,
+  атрибуция, unified-артефакты.
+
+### Что изменено
+- `stats_service/asr_engine.py`: `AsrBranch.__init__(…, cancel_event=None)`;
+  состояния `cancelled`; при cancel — `state="cancelled"`,
+  `error="отменено (cancel_event)"`. Default None → поведение
+  `/diarization-test` без изменений.
+- `stats_service/nemotron_offline.py`:
+  - ASR стартует ДО инференса, в отдельном daemon-потоке; `_wait_asr`
+    (таймаут max(300 s, 2× длительность)) перед `_finalize`; при ошибке/
+    отмене ветка стопается через `cancel_event` и честно помечается;
+  - нет `diarization_test` (нет gRPC-зависимостей) → прогон отклоняется
+    503, «пустой текст = успех» невозможно;
+  - `_finalize`: атрибуция + unified payload, новые артефакты
+    asr_words.json, transcript_attributed.json, unified.json, unified.txt,
+    поле asr в diarization.json/experiment.json;
+  - `_rehydrate_exp`: asr_state/n_asr_words/* + transcript_attributed.json
+    с диска → после рестарта транскрипция открывается без повторного
+    ASR/диаризации; старые (до ASR) эксперименты — asr=missing;
+  - статус-эндпоинты: `asr` (state/seq/chunks/interim), `transcript`
+    (память→диск), `transcript_source`, n_asr_words*; `/api/status`:
+    asr_available/asr_error/asr_model/asr_triton_url.
+- `stats_service/nemotron_offline_page.py`: перезаписан (копия скелета).
+- `stats_service/api.py`: без изменений (guarded include + nav с обоих
+  стендов уже были).
+
+### Проверки
+- Сравнительный тест (один WAV 146.55 s, оба стенда, API-реплика UI):
+  **238/238 слов, 0 расхождений таймстемпов/текста**, начало/конец речи
+  идентичны ([468..142972] ms — нет дрейфа/потерь), длительности равны;
+  Nemotron streaming 2 s: 3 спикера / 82 сегмента / 110.7 s речи,
+  16.8× realtime (в диапазоне v1: 3/80–83/110–113 s, 14.6–16.4×);
+  8/8 обязательных артефактов на диске; ASR-статус в отчёте честный
+  (done, 238 слов).
+- Reopen: `docker restart daily-stats-api` → эксперимент state=done,
+  asr=done, 238 слов из диска (transcript_source=disk) — ASR/диаризация
+  повторно не запускались. Старый v1-эксперимент (до ASR) — asr=missing,
+  честный статус.
+- Регрессия: `/diarization-test` страница 200, API как раньше; nav:
+  оба стенда в меню.
+- Не тронуты: `/diarization-test` (functional), `/nemotron-diarization`,
+  production (диаризация/VAD/ASR/LLM), Triton (без restart/unload), GPU1,
+  параметры Nemotron.
+- Бэкапы: `stats_service/{nemotron_offline,nemotron_offline_page,
+  asr_engine}.py.backup.nemotron_asr.20261118_155229`.
+
+## Итог сессии 2026-11-18 (веб-стенд «Nemotron Offline Diarization»: `/nemotron-offline`, v1)
+
+### Задача
+Офлайн-диаризация **файла, загруженного с PC** (сценарий сравнения
+моделей): без магазина/даты/окна/S3/VAD-сессий. UI — максимально близко
+к `/diarization-test`. Модель — та же Triton `nemotron_diarization`
+(не изменена), инференс — только Triton HTTP (как bench).
+
+### Что сделано
+- `stats_service/nemotron_offline.py` (новый, ~1420 строк):
+  - upload ≤200 МБ, форматы WAV/MP3/FLAC/OGG, ≤3600 s; битый файл/
+    неподдерживаемый формат → 400; нет `soundfile` → WAV-only + 501;
+  - конвертация в 16 kHz mono PCM16: WAV — модуль `wave` (**точная
+    копия `_decode_wav` из `diarization_test.py`** → SHA256 prepared
+    совпадает с `/diarization-test` для того же WAV); MP3/FLAC/OGG —
+    soundfile (decode→float32→int16→та же цепочка);
+  - прогон: `streaming` (чанки 1/2/4/8 s, `t_start = i·chunk_sec`,
+    `session_id = offline_<exp_id>`, ретраи ×3 на сетевых ошибках) и
+    `offline` (весь файл одним вызовом, без сессии);
+  - финализация `is_last` → полный список сегментов + освобождение
+    сессии (`final_state.freed`); при ошибке/отмене — best-effort
+    освобождение (тихий чанк + `is_last`), фиксируется в progress;
+  - валидации (нет отрицательных/вне файла/несортированных), статистика
+    по спикерам, чекпоинт partial-JSON каждые 50 чанков;
+  - реестр + rehydrate с диска; повтор — `/repeat` = **новый**
+    эксперимент (чужие результаты не перезаписываются);
+  - API: `POST /api/upload`, `POST .../run|cancel|repeat`,
+    `GET /api/experiments[/{id}]`, `/audio/original`, `/audio/wav`,
+    `/files/{name}`, `/speakers`, `/api/status`;
+  - артефакты: `<REPORT_OUTPUT_DIR>/NEMOTRON_DIARIZATION_OFFLINE/<exp_id>/`
+    — original, prepared.wav, upload/progress/experiment.json,
+    diarization.json/csv, diarization_partial.json,
+    speaker_statistics.csv, report.md, timeline.html.
+- `stats_service/nemotron_offline_page.py` (новый): self-contained
+  HTML/CSS/JS, визуальный язык `/diarization-test` (карточки, таймлайн
+  lanes по спикерам, плееры, таблицы); секции: файл → прогон → результат
+  (сводка, таблица спикеров, таймлайн, таблица сегментов с ▶,
+  «▶ все S<n>», экспорт) → список экспериментов.
+- `stats_service/api.py`: guarded include + nav-link
+  «Nemotron Offline Diarization (загрузка файла)» рядом с
+  «Nemotron Diarization». `/diarization-test` не тронут.
+- `stats_service/requirements.txt`: `soundfile>=0.12.0`; образ
+  `audio_analytics-daily_stats_service:latest` пересобран (в старом
+  образе не было soundfile/grpcio/tritonclient, хотя они в
+  requirements). Ошибка первой сборки: контекст = весь репозиторий
+  (16 ГБ) — собран staging-контекст (stats_service + scripts, 2.9 МБ).
+- Оба stats-инстанса пересозданы (:8000 production, :8010 test).
+
+### Тест (файл 146.55 s, 22/22 проверок)
+| прогон | спик. | сегм. | речь | wall | скорость |
+|---|---|---|---|---|---|
+| WAV 16k mono, 2 s чанки (74) | 3 | 82 | 110.7 s (75.5%) | 10.08 s | 14.6× |
+| MP3 (soundfile), 2 s | 3 | 80 | 113.0 s (77.1%) | 9.54 s | 15.4× |
+| FLAC, 2 s | 3 | 82 | 110.7 s (75.5%) | 9.24 s | 15.9× |
+| OGG (opus 48k, resample), 2 s | 3 | 80 | 110.6 s (75.5%) | 8.92 s | 16.4× |
+| offline (1 вызов) | 3 | 83 | 111.0 s (75.8%) | 0.48 s | 302× |
+| WAV, 8 s чанки (19, после GPU-рестора) | 3 | 82 | 110.7 s (75.5%) | 8.02 s | 18.3× |
+
+- **Parity:** SHA256 prepared(WAV) == SHA256 prepared(FLAC) —
+  конвертация детерминированная; для того же WAV-входа prepared
+  идентичен `/diarization-test` (копия `_decode_wav`).
+- Кросс-чек с PF-стендом (тот же файл, `diarization_online_pf`,
+  3 s чанки): область речи 103.7 s vs 131.0 s (−20.8% — разные
+  модели, sanity-проверка таймлайна, не parity качества).
+- Таймстемпы: от начала файла, без сдвигов на границах чанков
+  (чанки смежные, `t_start = i·chunk_sec`); идентичность спикера —
+  AOSC, один session_id; сегменты кумулятивные, финальные на `is_last`.
+- Error-пути: неподдерживаемый формат 400, битый WAV 400, повтор
+  прогона 409, плохой chunk 400, oversize 413, модель UNAVAILABLE →
+  чистая `error`-состояние с командой ручной загрузки (persisted),
+  после load — повтор работает.
+- Rehydrate: после `docker compose restart daily_stats_api_test` все
+  эксперименты (5) восстановились с диска с полными результатами.
+- Скрипт: `/tmp/opencode/nemo_offline_test.py`; лог
+  `/tmp/opencode/nemo_test_run.log`; отчёт
+  `/tmp/opencode/final_report.md`.
+
+### Инцидент: GPU-состояние Triton-контейнера
+После ручного `unload`/`load` `nemotron_diarization` (проверка
+error-path) модель инициализировалась на **CPU** (latency ~8 s/чанк):
+`torch.cuda.is_available()`=False в новых процессах контейнера,
+`cuInit → 100 (NO_DEVICE)`, NVML «Unknown Error», при этом
+`nvidia-smi` хоста в норме (GPU0: 5.7 GB — контексты triton;
+GPU1: `llama-8082`, не тронут). Узлы `/dev/nvidia*` в контейнере
+актуальные, драйвер хоста не перезагружался. **Решение:**
+`docker restart server_triton-speech-segmentation` (12:19 UTC) —
+модель авто-загрузилась (`--load-model`) на **cuda:0**, все 23 модели
+READY, `cuInit rc=0` в новом процессе, скорость 18.3×, результаты
+идентичны (3/82/110.7 s). Вывод: ручные unload/load этой модели могут
+ломать CUDA для новых процессов контейнера — для возврата модели
+перезапускайте контейнер. Production-пайплайн пережил паузу ~1 мин
+(модели перезапущены, все READY).
+
+### Не тронуты
+`/diarization-test` (и `diarization_test.py`), `/nemotron-diarization`
+(bench), production-диаризация, VAD, ASR, LLM-пайплайн (GPU1), код
+`models/nemotron_diarization/`, raw-отчёты.
+
+### Следующие шаги
+- `diarization_offline_memory` — Stage 14 (ожидается пользователем).
+- Опционально: сравнение streaming vs offline на длинных (10–30 мин)
+  файлах; схема 8→N speaker-embedding-кластеризации (по запросу).
+
+## Итог сессии 2026-11-17 (веб-стенд Nemotron Diarization: `/nemotron-diarization`)
+
+**Задача:** автономный бенч-стенд «Nemotron Diarization» на странице
+`/nemotron-diarization`, повторяющий offline-стенд (`/diarization-test`), но
+инференс — через развёрнутую в Triton модель `nemotron_diarization`
+(стриминг по чанкам, один `session_id` на эксперимент). Результаты только в
+`reports/NEMOTRON_DIARIZATION_BENCH/`; без PG/Kafka/schema-изменений; без
+изменений старого стенда, VAD/ASR, production-процессов и рабочих
+Triton-конфигов; git-операции запрещены.
+
+**Реализация (только additive):**
+- `stats_service/nemotron_bench.py` (1507 строк) — backend: Triton HTTP
+  client (`requests`, gRPC не нужен → работает и в production-образе :8000),
+  S3 wall-clock WAV builder (VAD-сессии окна, **zero-pad реальных пауз** —
+  модельный таймлайн == дневной), статистика/валидации, артефакты
+  (`audio.wav`, `diarization.json/csv`, `speaker_statistics.csv`,
+  `experiment.json`, `report.md`, `manifest.json`, `progress.json`,
+  `diarization_partial.json`, `timeline.html`), registry экспериментов +
+  rehydration с диска после перезапуска, reference-эксперимент
+  (`reports/NEMOTRON_AUDIO_TEST/...`, нормализация старого JSON-формата в
+  `/result`).
+- `stats_service/nemotron_bench_page.py` (1050 строк) — страница: выбор
+  магазина/даты/окна + availability, запуск/отмена/повтор, прогресс,
+  таймлайн с дорожками по спикерам (zoom, playhead, auto-follow, клик по
+  блоку = прослушать сегмент), плеер (свободный / сегмент / все реплики
+  спикера / произвольный интервал со stop), таблица сегментов с
+  чип-фильтрами, карточки спикеров (сегменты, речь, доли окна/речи,
+  first/last, mean/median, короткие, пересечения), сводная статистика +
+  гистограмма по 2-с бакетам, экспорт/скачивание артефактов, история
+  экспериментов с переоткрытием.
+- `stats_service/api.py` — **+25/−0**: guarded include (паттерн как у
+  `/diarization-test` и `/vad`: при ошибке импорта — 503, сервис не
+  ломается) + 1 строка в навигации index.
+
+**Правила, зашитые в стенд:** только развёрнутая Triton-модель (авто-загрузка
+/ рестарт Triton НЕ выполняются — при не-READY честная 503 с командой ручной
+загрузки); default chunk 2 с (допустимы 1/2/4/8); один `session_id` = ID
+эксперимента на весь прогон; чанки строго последовательно; состояние модели
+освобождается `is_last` при завершении И при отмене; параллельный запуск того
+же `session_id` блокируется; speaker_id модели не склеиваются, ролей
+seller/client нет.
+
+**Проверки (16-пунктный список — пройдено):**
+1. Страница открывается (:8010 и :8000, HTTP 200; JS — полный parse
+   esprima, все 55 `$('id')` в JS существуют в HTML).
+2. Старый стенд не изменён: `git diff api.py` = +25/−0; `/diarization-test`
+   :8000 — тот же штатный 503 (нет grpcio в production-образе), :8010 — 200.
+3. Выбор магазина/даты/окна: `/api/availability` → 101 сессий / ≈752 с аудио
+   на 12:23–12:43.
+4. Аудио: WAV ровно 1200,00 с (mono 16 kHz); первые 3 с — чистая тишина
+   (RMS=0.0), речь начинается ровно на 3,0 с = времени первой VAD-сессии.
+5. Реальные паузы сохранены: 545 чанков размещено, 67 гэпов, max_gap 41,2 с,
+   audio 724,3 с + silence 475,7 с = 1200,0 с.
+6. Инференс: 600/600 чанков по 2 с, 118,8 с wall = **10,1× realtime**
+   (latency min 38,8 / med 160,9 / max 470,8 мс).
+7. Отображение: `/result` — 4 спикера (S0 140 сегм./233,5 с, …), 224
+   сегмента, 298,9 с речи (24,9% окна), доли по спикерам, гистограмма.
+8. Таймстампы: сегменты отсортированы по start (0 инверсий), все
+   положительной длительности, в пределах аудио; 28 кросс-спикерных
+   пересечений (одновременная речь — реальны, не баг).
+9. Прослушивание сегмента: клик по блоку таймлайна / строке таблицы
+   (`playSeg`, авто-стоп по `end_ms`).
+10. Прослушивание спикера: очередь всех реплик по хронологии
+    (`playSpeaker`, автопереход на следующую).
+11. Статистика: сводка + пер-спикер (first/last/mean/median/short/overlaps)
+    + гистограмма; `speaker_statistics.csv`.
+12. Сохранение: 10 артефактов в каталоге эксперимента (см. выше).
+13. Переоткрытие после перезагрузки/перезапуска контейнера: registry
+    восстановлен с диска (2 эксперимента), результат открывается без
+    повторного инференса.
+14. Ошибки Triton: unload модели → create → **503** с текстом состояния и
+    командой `POST .../load?repository=/mnt/models`; авто-загрузки нет.
+15. Освобождение состояния: `final_state.freed=true` после done; после cancel
+    (58/300 чанков) — `state_released=true, release=cancel`.
+16. ID эксперимента: `YYYY-MM-DD_<store>_<HHMMSS>_<HHMMSS>` с кириллицой
+    (баг ASCII-замены исправлен), каталог читается.
+
+**Результаты прогонов:**
+- Официальный (:8000): `2026-11-16_г_Ставрополь_ул_50_лет_ВЛКСМ_43_А_122300_124300`
+  → 4 спикера / 224 сегмента / 298,9 с речи / 10,1×, `reports/NEMOTRON_DIARIZATION_BENCH/`.
+- Тестовый (:8010): `..._122300_123300` → 3 спикера / 121 сегмент / 168,9 с /
+  10,69×, `tests/reports/NEMOTRON_DIARIZATION_BENCH/`; plus отменённый
+  (проверка cancel) — удалён из песочницы.
+- Reference: `reports/NEMOTRON_AUDIO_TEST/2026-11-16_г_Ставрополь_ул_50_лет_ВЛКСМ_43_А`
+  (4 спикера/331 сегмент/409,0 с) — открывается как «reference».
+
+**Не изменено:** production-модели Triton (все READY, `nemotron_diarization`
+загружена вручную через repository API, как и раньше), VAD/ASR, Kafka/PG/S3,
+`docker-compose.yml`, старый стенд `/diarization-test`, git (коммитов нет).
+
+## Итог сессии 2026-11-20, часть 8 (выравнивание ASR↔диаризация + псевдоонлайн Nemotron: итог + A/B/C)
+
+**Задача:** (1) умное выравнивание ASR↔Nemotron — слова с малым несовпадением
+таймстемпов перестают быть UNKNOWN; (2) `offline_pseudo_streaming`: Nemotron
+офлайн на VAD-фрагменты + дневное состояние спикеров (ключ
+`YYYY-MM-DD_STORE_ID`, Moscow UTC+3) с partial (без сброса) / full
+(день закрыт) финализацией; (3) честное A/B/C сравнение на одном аудио с одной
+ASR-веткой и одним выравниванием. Не трогать: VAD, production ASR, Triton
+(без load/unload/restart), GPU1, модель Nemotron.
+
+**Что сделано:**
+1. `stats_service/speaker_alignment.py` (NEW, 463 стр.): 3 уровня —
+   L1 EXACT_OVERLAP (суммарное пересечение, margin ≥ 20 ms, иначе AMBIGUOUS),
+   L2 TEMPORAL_TOLERANCE (адаптивный допуск 80 + 0.3·dur, потолок 350 ms,
+   +150 continuity, «ничья» → AMBIGUOUS), L3 CONTEXT_RECOVERY (гэп, соседние
+   слова одного спикера, чужих сегментов в гэпе нет, ≤ 1500 ms). Per-word
+   `method`+`reason`, диагностика, выгрузка проблемных интервалов. Принудительных
+   назначений нет (анти metric-gaming). 33/33 тестов.
+2. `stats_service/pseudo_streaming.py` (NEW, 1089 стр.): `PseudoDayManager` —
+   на фрагмент: nemotron `mode="offline"` → локальные кластеры → embedder
+   (256-dim, окна ≤ 1.6 с, порог 800 ms речи, иначе UNKNOWN) → матчинг с дневным
+   реестром (пороги `matching.py`: assign 0.55, margin 0.05, …) → remap +
+   абсолютное время → append. Реестр: append-only refs, FIFO 512/спикер.
+   Персистентность `<state_root>/PSEUDO_STREAMING/<day_key>/state.json`
+   (атомарно), переживает рестарт. `partial_finalize` — без сброса;
+   `full_finalize` — merge гэпов ≤ 300 ms, валидация, `final_diarization.json`,
+   освобождение состояния. Сегменты: `start_ms`/`end_ms` (локальные от
+   фрагмента), `absolute_*` (канон), `speaker_id`, `fragment_id`. 21/21 тест.
+3. `stats_service/nemotron_offline.py` (EDIT additive, 127+/20−; бэкап
+   `.backup.align.20261120_191231`): guarded import `speaker_alignment`,
+   `USE_NEW_ALIGNMENT` (env `NEMOTRON_USE_OLD_ALIGNMENT=1` — откат на старый
+   40-ms путь), `_finalize` → новое выравнивание, `alignment_stats`/
+   `problem_intervals.json` в артефактах, секция в `build_report_md`,
+   rehydrate. Старый `_attribute_words_nemotron` сохранён.
+4. A/B/C (`scripts/run_abc_comparison.py`, `scripts/run_pseudo_c.py`): 1031.25 с
+   (SHA `14e35dbe…`), 1179 слов SHA `5b441e1dee9d0031` одинаковы во всех режимах.
+   **A offline:** EXACT 1121 (95.08%), AMB 11, UNK 27 (2.29%), assigned 96.78%,
+   399 сегм./5 spk, 2.99 с (344.9×). **B streaming 8 с:** EXACT 1083 (91.86%),
+   AMB 15, UNK 41 (3.48%), assigned 95.25%, 422/6, 64.94 с (15.88×).
+   **C pseudo 30 с:** EXACT 1122 (95.17%), AMB 15, UNK 22 (1.87%),
+   assigned 96.86%, 355 (raw 437), 34 ID (эффективно ~3 голоса: gid4 222 с,
+   gid16 47.5 с, gid28 31.7 с = 67% речи), 18.23 с (56.57×). Старый код:
+   UNK 42/74/38. ID-взрыв C (69 локальных кластеров = 33 reuse + 34 new + 2
+   unknown): второй голос фрагмента cos 0.40–0.58 < assign_min+margin (0.60) →
+   новый ID; day-слияние по центроидам отклонено (попарные cos внутри говорящего
+   0.08–0.24, guard отклоняет группы); пороги не подкручивались.
+5. Баг на финальной валидации: у 45/47 merged-сегментов C `end_ms` =
+   длительность (abs_end − abs_start), а не локальный конец. Фикс: локальные
+   координаты merged — от начала ПЕРВОГО фрагмента ряда (инвариант
+   `abs = local + frag_offset`), валидация `local end<start`, регрессионный тест
+   (день с offset 3000 ms), офлайн-ремонт `state.json`/`final_diarization.json`
+   C (бэкапы `*.bak.mergefix`). Метрики ABC не пострадали (считаются по
+   `absolute_*`).
+
+**Результаты:** тесты 101/101 (33 alignment + 21 pseudo + asr_word_timestamps +
+diarization_timestamps + store_name_matching). Итоговый отчёт (причины UNKNOWN,
+алгоритм, архитектура C, diff, метрики, рекомендации по Nemotron):
+`reports/ASR_DIARIZATION_ALIGNMENT_FINAL_REPORT.md`; метрики:
+`reports/ASR_DIARIZATION_ALIGNMENT_ABC.json`; часть 1 (READ-ONLY исследование):
+`reports/ASR_DIARIZATION_ALIGNMENT_PHASE1.md`. Артефакты: A
+`tests/reports/NEMOTRON_DIARIZATION_OFFLINE/20261120_084518_adc4ad85/`, B
+`…/20261120_152300_c7fb7f56/`, C `tests/reports/PSEUDO_STREAMING_C/20261120_163821/`.
+
+**Не тронуты:** production VAD/ASR, Triton (0 restart/load/unload), GPU1, другие
+модели, `/diarization-test`, `asr_engine.py`, модель `nemotron_diarization`,
+raw-отчёты. Коммитов нет.
+
+## Итог сессии 2026-11-20 (VAD pre-roll 3→5 с: env `VAD_PRE_ROLL_SECONDS` + изоляция по микрофонам)
+
+**Задача:** pre-roll 5 с по умолчанию, настраивается через env в Docker
+Compose; не трогать остальные параметры/компоненты; production на этом
+этапе НЕ перезапускать.
+
+**Изменения (2 файла):**
+1. `client/client_vad_service.py`: `_load_pre_roll_seconds()` — env
+   `VAD_PRE_ROLL_SECONDS`, default "5.0", валидация (число, конечное, > 0;
+   иначе `ValueError` при старте, без молчаливого фолбэка); `PRE_ROLL_SAMPLES
+   = int(VAD_PRE_ROLL_SECONDS * SAMPLE_RATE)` (5.0 → 80000 @16k); стартовые
+   строки `VAD pre-roll: 5.0 seconds` / `VAD pre-roll samples: 80000`.
+2. `docker-compose.yml` (только сервис `vad-client`): `VAD_PRE_ROLL_SECONDS:
+   "5.0"` в существующем environment. `.env` не используется — в архитектуре
+   проекта значения vad-client хардкодятся в compose (как VAD_THRESHOLD).
+
+**Найден и исправлен баг изоляции (в рамках pre-roll, без перестройки
+архитектуры):** буфер pre-roll и счётчик сэмплов были ГЛОБАЛЬНЫМИ на все
+микрофоны — чанки всех ~20 магазинов перемешаны на одной глобальной шкале,
+поэтому pre-roll новой сессии одного магазина содержал аудио ДРУГИХ
+магазинов (окно 48000 сэмплов ≈ 150 мс глобального времени при 20
+конкурентных микрофонах — ~1 чанк на магазин). Теперь: буферы и счётчики
+per-mic (`dict[base_session_id]`), освобождаются в `finally` при закрытии
+потока (рестарт таймлайна после reconnect не «отравляет» pre-roll).
+
+**Тесты:** `client/test_pre_roll_env.py` — 11/11 PASS: env default 5.0/80000,
+явные 3.0/48000 (старое значение работоспособно) и 7.5/120000, 5 невалидных
+значений (abc/0/-2.5/nan/inf) → ValueError при старте; размер буфера
+`int(sec*rate)` при 8k/16k/44.1k; StreamMic c fake Triton/storage: pre-roll
+≤5 с ТОЛЬКО своего микрофона (изоляция A/B), pre-roll один раз на сессию,
+0 дублей между сессиями, пустой/неполный буфер → только реально имеющееся
+аудио, без padding тишиной и ошибок. Регрессия: `client/test_preroll.py`
+8/8 PASS, `test_env_params.py` (VAD_THRESHOLD/MIN_SILENCE) 10/10 PASS.
+
+**Статус production:** НЕ менялся — `vad-client` работает со старым кодом
+(в логах стартового окна нет строк `VAD pre-roll:`); изменения в working
+tree (bind-mount). Применение (после отдельного подтверждения):
+`docker compose up -d vad-client`. Откат без изменения кода:
+`VAD_PRE_ROLL_SECONDS: "3.0"` + recreate.
+
+## Итог сессии 2026-11-17 (VAD-параметры 0.05/5000: env-config + production-rollout)
+
+**Задача:** закатить A/B-валидированные VAD-параметры (`threshold=0.05`,
+`min_silence=5000 мс`) как env-конфиг (`VAD_THRESHOLD`/`VAD_MIN_SILENCE_MS`,
+default 0.05/5000) с откатом к 0.1/1500 без изменения кода; не трогать
+остальные компоненты (Triton/Kafka/ASR/S3/Postgres).
+
+**Архитектурный аудит (до изменения):** один контейнер `vad-client`
+(порт 6000, gRPC `VADGateway`) обслуживает **все 20 магазинов** — per-store
+пилот невозможен, rollout глобальный. Env доходят через `environment:`
+сервиса `vad-client` в `docker-compose.yml`; код клиента — bind-mount
+`./client → /app/client` (изменение .py видно после recreate, пересборка
+image не нужна). Единственная production-точка параметров —
+`client/client_vad_service.py::_run_vad` (было хардкод `0.1`/`1500`). Triton
+`online_vad` получает `threshold` (FP16) и `min_silence_ms` (INT16, мс)
+каждым запросом (`config.pbtxt`: оба `optional`, defaults 0.2/500 мс —
+не используются, клиент всегда шлёт свои значения); `VAD_*`-env в контейнере
+Triton нет — конфликта имён нет.
+
+**Изменения (2 файла, бэкапы `*.bak_vad_env_20261117_134446`):**
+1. `client/client_vad_service.py`: `import os` + `_load_vad_params()`
+   (однократно при старте: чтение env, defaults 0.05/5000, валидация
+   threshold ∈ (0.0, 1.0], min_silence ∈ [1, 32767]; невалидное значение →
+   `ValueError` при старте, **без молчаливого фолбэка**); явная стартовая
+   строка `🔥 VAD PARAMS APPLIED: ... | env: ...`; в `_run_vad` хардкод
+   заменён на `VAD_THRESHOLD_ARRAY`/`VAD_MIN_SILENCE_ARRAY`
+   (dtype fp16/int16 сохранены).
+2. `docker-compose.yml` (только сервис `vad-client`):
+   `VAD_THRESHOLD: "0.05"`, `VAD_MIN_SILENCE_MS: "5000"`.
+
+**Тест-матрица до деплоя — ВСЁ PASS:**
+- env-поведение (10/10, `/tmp/opencode/vad_ab/test_env_params.py`): default
+  без env = 0.05/5000; явные 0.05/5000; **rollback 0.1/1500**; 0.07/3000;
+  6 невалидных значений (0, -0.1, 1.5, "abc", "05", min_silence 0/-5/40000)
+  → `ValueError` при старте, без молчаливого фолбэка.
+- функциональные vs production Triton (3/3, `test_vad_prod_params.py`):
+  тишина 10.05 с → 0 меток (threshold не шумит); реальный 25-с срез из S3 →
+  2 чередующиеся пары с гэпом ≥5200 мс; речь+3.0 с тишины+речь → одна
+  пара (5000 мс не делит короткую паузу — как и планировалось).
+- `docker compose config` валиден.
+
+**Деплой 2026-11-17 13:51:10 MSK:** `docker compose up -d vad-client` —
+пересоздан ТОЛЬКО `vad-client` (uptime всех остальных контейнеров не
+изменились: triton-asr, asr_worker, storage-worker, kafka, postgres, minio
+не тронуты). Применились: `🔥 VAD PARAMS APPLIED:
+VAD_THRESHOLD=0.04998779296875 (fp16) VAD_MIN_SILENCE_MS=5000 | env:
+VAD_THRESHOLD='0.05' VAD_MIN_SILENCE_MS='5000'`. `docker exec vad-client
+env` показывает обе переменные. Персистентность подтверждена повторным
+`docker restart vad-client` (строка APPLIED и env после рестарта те же).
+S3: 69 805 → 70 316+ объектов `audio/20261117*` (растёт); 0 ошибок в
+журнале vad-client; asr_worker и storage-worker обрабатывают
+post-deploy сессии (Kafka-поток цел).
+
+**Ранняя статистика post-deploy (13:51–14:22, 31 мин):** 544 сессии
+(~17.5/мин vs ~36/мин pre-deploy, −51 %; A/B-прогноз −48 %); avg 10.8 с,
+median 3.0 с (pre-deploy: avg 6.2, med 4.3); max 36.5 с (cap 30 с + pre-roll
+работает); <3 с: 218 (59 % — преимущественно «Подтвердите личность!»).
+PG: 200 transcripts, no_words=4 (2 %), сессий со словом-гэпом >3 с внутри
+= 55 (28 % — см. ниже, это не слияния клиентов, а длинные паузы в одной
+миссии; A/B-базовая линия для сравнения: B 22 % / A 1 %).
+
+**Разбор аномалии «is_begin True is_end True» (332 случая post-deploy):**
+НЕ регрессия деплоя. Механика: клиент ведёт один Triton sequence на
+микрофон; если в ответе Triton одновременно END предыдущего и BEGIN
+следующего сегмента, клиент закрывает НОВУЮ сессию, а старая остаётся
+без END (orphan). Окно риска — mark-гэп < 2.4 с (чанк production).
+Квантификация по A/B-маркам: old 0.1/1500 → 41.2 % переходов в окне
+(~380/store-день), new 0.05/5000 → 31.5 % (~150/store-день), т.е. новый
+параметр снижает вероятность ~2.5×. До деплоя в S3 уже было 1226 chime-
+сессий median 3.6 с — поведение существовало. Solo-replay и forced
+multi-sequence batching против production Triton метки дают корректные —
+ошибка только в маппинге client-а. Отдельная задача (не в этом rollout).
+
+**24h-мониторинг (окно 13:51 MSK → 2026-11-18 14:35 MSK):** cron
+`0,30 * * * *` → `/tmp/opencode/vad_ab/monitor_vad.py`, снапшоты
+`/tmp/opencode/vad_ab/monitor/snap_*.json` + cron.log. Метрики: число/
+длительности сессий (S3), no-word сессии (PG), merged-гэпы >3 с (PG
+`transcripts.words.absolute_*_ms`), same-chunk begin+end (лог VAD),
+ошибки vad-client/asr_worker/storage-worker, рост объектов S3.
+Внимание: `docker logs --since` для asr_worker/storage-worker бит (столбцы
+offset'ов лога) — монитор фильтрует по timestamp'у приложения в тексте.
+
+**Rollback (проверен тестом, без изменения кода):**
+`VAD_THRESHOLD: "0.1"` + `VAD_MIN_SILENCE_MS: "1500"` в
+`docker-compose.yml` → `docker compose up -d vad-client` (только он).
+Бэкапы исходников: `client/client_vad_service.py.bak_vad_env_20261117_134446`,
+`docker-compose.yml.bak_vad_env_20261117_134446`.
 
 ## Итог сессии 2026-11-16 (Исследование фрагментации VAD: 7 стадий, прототип Level B)
 

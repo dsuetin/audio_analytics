@@ -59,6 +59,12 @@ import numpy as np
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
+# Pin the audio mode BEFORE the service import (the module reads the env
+# once at import time): this suite tests the VAD_FILTERED path; a host
+# environment with VAD_ENABLED=false must not silently switch the
+# dispatcher to the CONTINUOUS_BYPASS path.
+os.environ["VAD_ENABLED"] = "true"
+
 CHUNK_SAMPLES = 2400  # 150 ms @ 16 kHz (production chunk size, must not change)
 PRE_ROLL_MAX = svc_pre_roll_samples = 80000  # 5.0 s @ 16 kHz (VAD_PRE_ROLL_SECONDS)
 

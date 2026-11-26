@@ -1,0 +1,12 @@
+# Ignore everything in audio_retention except what we need
+*.pyc
+__pycache__
+*.pyo
+*.log
+*.lock
+.git
+.gitignore
+*.md
+!retention_monitor.py
+Dockerfile
+.dockerignore
