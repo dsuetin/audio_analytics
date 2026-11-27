@@ -46,6 +46,14 @@ x-daily-stats: &daily-stats
     POSTGRES_DB: speech_db
     REPORT_TIMEZONE: Europe/Moscow
     REPORT_OUTPUT_DIR: /reports
+    # S3/MinIO for the offline audio manifests (offline_analysis/run.py builds
+    # per-dialog manifests from S3 chunks). Regression 2026-11-27: the scheduler
+    # had no S3_* vars, so every nightly report degraded to
+    # AUDIO_INTEGRITY_PENDING with transcript-span durations.
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    S3_BUCKET: ${S3_BUCKET:-audio-sessions}
     # Offline analysis (Qwen via llama.cpp).
     # LLAMACPP_HOST points to the llama-server service in the speech network.
     # From the host, use http://172.16.20.111:8081/v1 or http://172.16.20.111:8082/v1

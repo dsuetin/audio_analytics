@@ -230,8 +230,19 @@ def run_offline_analysis(
 
 
 def validate_final_report(final_path: Path) -> list[str]:
-    """Минимальная проверка final Excel: лист report, ключевые колонки.
-    Возвращает список проблем (пустой список = OK)."""
+    """Минимальная проверка final Excel: лист report, ключевые колонки,
+    аудио-целостность (когда колонка присутствует).
+    Возвращает список проблем (пустой список = OK).
+
+    Регрессия 2026-11-27: отчёт, собранный БЕЗ аудиоманифестов (S3 был
+    недоступен), имеет в каждой строке ``AUDIO_INTEGRITY_PENDING`` и
+    длительность по размаху транскрипта. Раньше такой отчёт считался
+    «valid», pipeline логировал успех, а идемпотентность запрещала
+    пересчёт. Теперь PENDING/FAILED в ``recording_integrity_status`` —
+    проблема: отчёт не подтверждён по аудио, повторный запуск необходим.
+    Отчёты старой версии (без этой колонки) проверке не подлежат —
+    массовый пересчёт исторических дат не запускается.
+    """
     if not final_path.exists():
         return [f"file not found: {final_path}"]
     required_columns = {
@@ -249,10 +260,26 @@ def validate_final_report(final_path: Path) -> list[str]:
             if "report" not in wb.sheetnames:
                 return [f"missing sheet 'report' (sheets={wb.sheetnames})"]
             ws = wb["report"]
-            header = [ (c.value) for c in next(ws.iter_rows(min_row=1, max_row=1)) ]
+            rows_iter = ws.iter_rows(values_only=True)
+            header = list(next(rows_iter))
             missing = required_columns - set(header)
             if missing:
                 return [f"missing columns: {sorted(missing)}"]
+            if "recording_integrity_status" in header:
+                col = header.index("recording_integrity_status")
+                pending = failed = 0
+                for row in rows_iter:
+                    status = row[col] if col < len(row) else None
+                    if status == "AUDIO_INTEGRITY_PENDING":
+                        pending += 1
+                    elif status == "AUDIO_INTEGRITY_FAILED":
+                        failed += 1
+                if pending or failed:
+                    return [
+                        "audio integrity not passed: "
+                        f"PENDING={pending} FAILED={failed} rows "
+                        "(audio manifests not built or audio incomplete — re-run required)"
+                    ]
             return []
         finally:
             wb.close()

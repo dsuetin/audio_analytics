@@ -154,6 +154,15 @@ def _open_s3_for_manifests(args):
     Возвращает (s3_client, s3_bucket) или (None, None), если манифесты
     отключены флагом или S3 недоступен. Конфигурация — из существующих
     env-переменных (те же, что использует stats_service.api).
+
+    Регрессия 2026-11-27: scheduler-контейнер не имел S3_* env-переменных,
+    дефолт ``http://localhost:9000`` изнутри контейнера недостижим, и ночные
+    отчёты деградировали в AUDIO_INTEGRITY_PENDING с длительностью по размаху
+    транскрипта. Поэтому эндпоинты пробуются ПО ОЧЕРЕДИ:
+      1. ``S3_ENDPOINT_URL``, если задан (явный приоритет);
+      2. ``http://localhost:9000`` — локальный MinIO при запуске на хосте;
+      3. ``http://minio:9000`` — имя docker-сервиса MinIO в сети ``speech``
+         (фактический случай для daily-stats-scheduler).
     """
     if getattr(args, "no_audio_manifest", False):
         return None, None
@@ -162,20 +171,42 @@ def _open_s3_for_manifests(args):
     except ImportError:
         print("[WARN] boto3 не установлен — аудиоманифесты отключены", file=sys.stderr)
         return None, None
-    try:
-        client = boto3.client(
-            "s3",
-            endpoint_url=os.getenv("S3_ENDPOINT_URL", "http://localhost:9000"),
-            aws_access_key_id=os.getenv("S3_ACCESS_KEY_ID", "minioadmin"),
-            aws_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY", "minioadmin"),
-        )
-        bucket = os.getenv("S3_BUCKET", "audio-sessions")
-        # Проверка доступности до построения манифестов.
-        client.list_buckets()
-        return client, bucket
-    except Exception as exc:  # noqa: BLE001 — деградируем в PENDING, не падаем
-        print(f"[WARN] S3 недоступен ({exc!r}) — аудиоманифесты отключены", file=sys.stderr)
-        return None, None
+
+    access_key = os.getenv("S3_ACCESS_KEY_ID", "minioadmin")
+    secret_key = os.getenv("S3_SECRET_ACCESS_KEY", "minioadmin")
+    bucket = os.getenv("S3_BUCKET", "audio-sessions")
+    env_endpoint = os.getenv("S3_ENDPOINT_URL", "").strip()
+    candidates = []
+    for endpoint in (env_endpoint, "http://localhost:9000", "http://minio:9000"):
+        if endpoint and endpoint not in candidates:
+            candidates.append(endpoint)
+
+    attempts = []
+    for endpoint in candidates:
+        try:
+            client = boto3.client(
+                "s3",
+                endpoint_url=endpoint,
+                aws_access_key_id=access_key,
+                aws_secret_access_key=secret_key,
+            )
+            # Проверка доступности до построения манифестов.
+            client.list_buckets()
+            if endpoint != candidates[0]:
+                print(
+                    f"[INFO] S3 для аудиоманифестов: доступен {endpoint} "
+                    f"(env S3_ENDPOINT_URL={env_endpoint or '<не задан>'})",
+                    file=sys.stderr,
+                )
+            return client, bucket
+        except Exception as exc:  # noqa: BLE001 — пробуем следующий эндпоинт
+            attempts.append(f"{endpoint}: {exc!r}")
+    print(
+        "[WARN] S3 недоступен на всех эндпоинтах — аудиоманифесты отключены: "
+        + " | ".join(attempts),
+        file=sys.stderr,
+    )
+    return None, None
 
 
 # ---------------------------------------------------------------------------
