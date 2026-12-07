@@ -16,8 +16,12 @@ class OllamaClient:
     """
 
     def __init__(self, model: str | None = None, host: str | None = None, timeout: int | None = None):
-        self.model = model or os.getenv("OFFLINE_LLM_MODEL", "Qwen3.5-27B-UD-Q4_K_XL.gguf")
-        self.host = (host or os.getenv("LLAMACPP_HOST", "http://172.16.20.111:8082/v1")).rstrip("/")
+        # Фоллбэки (2026-12-02): GPU 0 = llama-8081; идентификатор модели —
+        # точный, как его возвращает GET /v1/models работающего сервера.
+        # Действующее значение задаётся окружением (LLAMACPP_HOST /
+        # OFFLINE_LLM_MODEL из .env — имеет приоритет над этими фоллбэками).
+        self.model = model or os.getenv("OFFLINE_LLM_MODEL", "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf")
+        self.host = (host or os.getenv("LLAMACPP_HOST", "http://llama-8081:8080/v1")).rstrip("/")
         self.timeout = timeout if timeout is not None else int(os.getenv("OFFLINE_LLM_TIMEOUT", "1200"))
 
     def chat_json(
@@ -45,7 +49,7 @@ class OllamaClient:
             "num_predict": num_predict,
             "seed": 42,
         }
-        # Отключаем thinking/reasoning для Qwen3.5 через chat_template_kwargs
+        # Отключаем thinking/reasoning для Qwen3.8 через chat_template_kwargs
         if not think:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
             print(f"[LLM] Thinking disabled via chat_template_kwargs")

@@ -77,6 +77,70 @@ x-daily-stats: &daily-stats
     # generous per-request timeout because Qwen3.8:27B is slow on long blocks.
     <<: *llm-env
 
+# =============================================================================
+# daily-diarization (24/7) — streaming diarization, ВАРИАНТ
+# original_no_filter (2026-12-05, переписано с чистого листа):
+#   ОДИН сервис daily-diarization (один процесс, без Kafka):
+#     S3-дисквери ВСЕХ магазинов (исходный audio-sessions, read-only)
+#     -> планировщик (непрерывные сессии: разрыв > 5 c; часовые блоки
+#        <= 3600000 мс; минуты 60 c) в PG -> спул -> две независимые
+#        транзакционные PG-очереди: q_asr (Parakeet, 60 c) и
+#        q_nemotron (Nemotron, запросы 60 c) -> per-block merge ->
+#        finalize дня (30 мин тишины) -> daily JSON на стенд.
+#   triton-audio-ai   — существующий образ triton-audio-ai-stack:1.0
+#                       (4 модели, GPU1, image: только; не трогать).
+# Источник — ТОЛЬКО исходный S3 (без SE-AGCNet/MossFormer2/обработанного
+# аудио). БД — ОДНА: daily_dd_nofilter (schema nf), обе модели.
+# Код — bind-маунт ./daily-diarization:/app (правка без пересборки).
+# Документация: docs/diarization_service/STREAMING_NO_FILTER_*.md
+# =============================================================================
+x-dd-env: &dd-env
+  # --- время (день = календарный день в DD_TIMEZONE, 24/7) ---
+  DD_TIMEZONE: ${DD_TIMEZONE:-Europe/Moscow}
+  # --- S3: исходный (read-only, не трогаем) ---
+  DD_S3_KEY: ${DD_S3_KEY:-minioadmin}
+  DD_S3_SECRET: ${DD_S3_SECRET:-minioadmin}
+  DD_S3_SRC_ENDPOINT: ${DD_S3_SRC_ENDPOINT:-http://minio:9000}
+  DD_S3_SRC_BUCKET: ${DD_S3_SRC_BUCKET:-audio-sessions}
+  DD_S3_SRC_PREFIX: ${DD_S3_SRC_PREFIX:-audio}
+  # --- S3: копия daily JSON (опционально; ошибка = warn, не сбой) ---
+  DD_S3_ART_ENDPOINT: ${DD_S3_ART_ENDPOINT:-http://minio:9000}
+  DD_S3_ART_BUCKET: ${DD_S3_ART_BUCKET:-diarization-daily}
+  # --- PostgreSQL: ОДНА БД результатов, обе модели ---
+  DD_PG_HOST: ${DD_PG_HOST:-postgres}
+  DD_PG_PORT: ${DD_PG_PORT:-5432}
+  DD_PG_USER: ${DD_PG_USER:-speech}
+  DD_PG_PASSWORD: ${DD_PG_PASSWORD:-speech}
+  DD_PG_DB: ${DD_PG_DB:-daily_dd_nofilter}
+  DD_PG_SCHEMA: ${DD_PG_SCHEMA:-nf}
+  # --- Triton (существующий образ stack; HTTP binary, без gRPC) ---
+  DD_TRITON_HTTP: ${DD_TRITON_HTTP:-http://triton-audio-ai:8000}
+  DD_PARAKEET_MODEL: ${DD_PARAKEET_MODEL:-parakeet_ultra}
+  DD_NEMOTRON_MODEL: ${DD_NEMOTRON_MODEL:-nemotron_diarization}
+  DD_TRITON_TIMEOUT_SEC: ${DD_TRITON_TIMEOUT_SEC:-120}
+  DD_NEMOTRON_TIMEOUT_SEC: ${DD_NEMOTRON_TIMEOUT_SEC:-300}
+  DD_MAX_RETRIES: ${DD_MAX_RETRIES:-3}
+  # --- зафиксированные правила (AGENTS.md — не переисследовать) ---
+  DD_GAP_THRESHOLD_MS: ${DD_GAP_THRESHOLD_MS:-5000}
+  DD_DAY_IDLE_MS: ${DD_DAY_IDLE_MS:-1800000}
+  DD_BLOCK_CAP_MS: ${DD_BLOCK_CAP_MS:-3600000}
+  DD_FRAG_S: ${DD_FRAG_S:-60}
+  DD_NEMOTRON_REQUEST_SEC: ${DD_NEMOTRON_REQUEST_SEC:-60.0}
+  DD_NEMOTRON_CHUNK_SEC: ${DD_NEMOTRON_CHUNK_SEC:-2.0}
+  DD_VAD_SESSION_MAX_MS: ${DD_VAD_SESSION_MAX_MS:-30000}
+  DD_LATEST_CLOSE_MS: ${DD_LATEST_CLOSE_MS:-120000}
+  DD_CORRUPT_GRACE_MS: ${DD_CORRUPT_GRACE_MS:-300000}
+  # --- циклы/тайминги ---
+  DD_DISCOVERY_POLL_SEC: ${DD_DISCOVERY_POLL_SEC:-30}
+  DD_WORKER_POLL_SEC: ${DD_WORKER_POLL_SEC:-5}
+  DD_MERGE_POLL_SEC: ${DD_MERGE_POLL_SEC:-10}
+  DD_FINALIZE_POLL_SEC: ${DD_FINALIZE_POLL_SEC:-30}
+  # --- пути (в контейнере; reports = bind-маунт ./reports) ---
+  DD_SPOOL_DIR: /spool
+  DD_METRICS_DIR: /dd_metrics
+  DD_REPORTS_DIR: /reports
+  PYTHONUNBUFFERED: "1"
+
 services:
 
   redpanda:
@@ -522,7 +586,10 @@ services:
       REPORT_OUTPUT_DIR: /tests_reports
       # LLM-переменные — из общего якоря (единый источник, см. x-llm-env).
       <<: *llm-env
-      NEMOTRON_TRITON_HTTP_URL: ${NEMOTRON_TRITON_HTTP_URL:-http://triton275-gpu1-nemotron:8000}
+      # 2026-12-03: унификация Triton AI на GPU1 — endpoint переведён с
+      # triton275-gpu1-nemotron:8000 на единый triton-audio-ai:8000
+      # (внутренний endpoint, сеть audio_analytics_speech).
+      NEMOTRON_TRITON_HTTP_URL: ${NEMOTRON_TRITON_HTTP_URL:-http://triton-audio-ai:8000}
 
     restart: unless-stopped
 
@@ -675,8 +742,178 @@ services:
       -c 65536
       -np 1
 
+  # =====================================================================
+  # daily-diarization (24/7) — новые сервисы (2026-12-02)
+  # =====================================================================
+
+  # Triton 2.75 stack: СУЩЕСТВУЮЩИЙ образ (без rebuild), model repository —
+  # bind-маунт из ~/devbox/triton-audio-ai-stack (без копирования/переноса
+  # моделей). GPU1 (f56e8753) — рядом с parakeet-online-gpu1 (VRAM проверен).
+  triton-audio-ai:
+    image: triton-audio-ai-stack:1.0
+    # =====================================================================
+    # ШТАТНЫЙ (explicit) СПИСОК ЗАГРУЗКИ МОДЕЛЕЙ — закреплён 2026-12-03 (Этап 4).
+    # В CMD образа тот же список; явный override здесь — ради прозрачности:
+    # видно, какие модели разрешены к штатной загрузке, и что
+    # customer_interaction_classifier НАМЕРЕННО в списке отсутствует
+    # (ручная загрузка только, см. docs/customer_interaction_classifier/README.md §8).
+    # Изменение вступает в силу при СЛЕДУЮЩЕМ старте/рестарте контейнера;
+    # на работающий контейнер не влияет (до следующего restart список тот же).
+    # =====================================================================
+    command:
+      - tritonserver
+      - --model-control-mode=explicit
+      - --load-model=se_agcnet
+      - --load-model=mossformer2_se_48k
+      - --load-model=parakeet_ultra
+      - --load-model=nemotron_diarization
+      - --model-repository=/opt/model_repository
+      - --http-port=8000
+      - --grpc-port=8001
+      - --metrics-port=8002
+      - --log-verbose=1
+      - --allow-metrics=true
+    container_name: triton-audio-ai
+    restart: unless-stopped
+    networks:
+      - speech
+    ports:
+      - "18200:8000"   # HTTP (health/repository/infer)
+      - "18201:8001"   # gRPC (не используется нашим кодом — HTTP binary)
+      - "18202:8002"   # metrics (Prometheus)
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${DD_GPU1_UUID:-GPU-f56e8753-2ccb-3e94-8251-e1a2072186a8}"]
+              capabilities: [gpu]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: "${DD_GPU1_UUID:-GPU-f56e8753-2ccb-3e94-8251-e1a2072186a8}"
+      NVIDIA_DISABLE_REQUIRE: "1"
+    mem_limit: 16G
+    memswap_limit: 16G
+    ulimits:
+      memlock: -1
+      stack: -1
+    shm_size: 4g
+    volumes:
+      - /home/developer/devbox/triton-audio-ai-stack/model_repository:/opt/model_repository:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    # live+ready + ВСЕ 4 модели READY (загрузка ~2-4 мин; запас 480 s)
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 http://127.0.0.1:8000/v2/health/live >/dev/null && curl -fsS --max-time 5 http://127.0.0.1:8000/v2/health/ready >/dev/null && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/se_agcnet/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/mossformer2_se_48k/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/parakeet_ultra/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/nemotron_diarization/ready | grep -q '^200$'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 480s
+
+  # =====================================================================
+  # customer-interaction-classifier — микросервис (API-прокси) модели
+  # customer_interaction_classifier (2026-12-03, Этап 4).
+  # Только CPU: один HTTP-запрос к triton-audio-ai (JSON /versions/1/infer);
+  # ни своего GPU/Triton/Model Repository/весов. API: POST /classify,
+  # GET /health, GET /model/ready (контракт — customer_interaction/README.md).
+  # Модель НАМЕРЕННО не в штатном списке загрузки (см. triton-audio-ai.command):
+  # пока не загружена, сервис отвечает 503 model_not_ready (один запрос,
+  # без ретраев и повисаний). На момент закрытия Этапа 4 контейнер НЕ
+  # запускался и образ НЕ собирался.
+  # =====================================================================
+  customer-interaction-classifier:
+    build:
+      context: ./customer_interaction
+    image: audio_analytics-customer_interaction:1.0
+    container_name: customer-interaction-classifier
+    mem_limit: 1G
+    memswap_limit: 1G
+    networks:
+      - speech
+    depends_on:
+      - triton-audio-ai
+    volumes:
+      # код — bind-маунт (правка/отладка без пересборки образа)
+      - ./customer_interaction:/app
+    environment:
+      CICT_TRITON_URL: ${CICT_TRITON_URL:-http://triton-audio-ai:8000}
+      CICT_MODEL_NAME: ${CICT_MODEL_NAME:-customer_interaction_classifier}
+      CICT_TRITON_TIMEOUT_SEC: ${CICT_TRITON_TIMEOUT_SEC:-120}
+      CICT_READY_TIMEOUT_SEC: ${CICT_READY_TIMEOUT_SEC:-5}
+      CICT_HEALTH_PORT: "8027"
+      CICT_LOG_LEVEL: ${CICT_LOG_LEVEL:-INFO}
+    ports:
+      - "18203:8027"   # HTTP API (хост 18203 — семейство портов Triton 182xx)
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8027/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    restart: unless-stopped
+
+  # Оркестратор 24/7: ingest (S3 catch-up + Kafka live) -> окна 60 c ->
+  # SE-AGCNet -> MossFormer2 -> enhanced S3 -> Kafka (PG outbox, только после
+  # подтверждённой S3-записи). Автопереход на следующий день в 00:00 MSK.
+  # daily-diarization (2026-12-05): ОДИН сервис, вариант original_no_filter.
+  # Один процесс: discovery (все магазины) -> planner -> спул -> q_asr +
+  # q_nemotron (PG-очереди) -> merge -> finalize -> daily JSON. Без Kafka.
+  # Порт 8027 (8024 занят стендом exp_ctrl_stand).
+  daily-diarization:
+    build:
+      context: ./daily-diarization
+    image: audio_analytics-daily-diarization:2.0
+    container_name: daily-diarization
+    mem_limit: 4G
+    memswap_limit: 4G
+    networks:
+      - speech
+    depends_on:
+      - minio
+      - postgres
+      - triton-audio-ai
+    volumes:
+      # код — bind-маунт (правка/отладка без пересборки образа)
+      - ./daily-diarization:/app
+      - dd_spool:/spool
+      - dd_metrics:/dd_metrics
+      # daily JSON пишется в ./reports/diarization_daily/<store31>/<day>.json
+      - ./reports:/reports
+    environment:
+      <<: *dd-env
+      DD_HEALTH_PORT: "8027"
+    ports:
+      - "8027:8027"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8027/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    restart: unless-stopped
+
+  # (dd-asr / dd-diarization удалены 2026-12-05: вариант original_no_filter
+  #  — один сервис с внутренними PG-очередями q_asr/q_nemotron, без Kafka;
+  #  бэкап старого compose: backups/docker-compose.yml.bak_nofilter_*)
+
 volumes:
   postgres_data:
   audio_retention_logs:
   audio_retention_locks:
+  # daily-diarization (2026-12-05): spool (PCM-артефакты минут) + метрики;
+  # daily JSON — bind-маунт ./reports (не named volume)
+  dd_spool:
+  dd_metrics:
   

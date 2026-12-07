@@ -194,7 +194,9 @@ def run_offline_analysis(
     logger.info("OFFLINE: starting analyzer for %s (final=%s, workers=%s)", raw_path, final_path, workers or "default")
     # Reuse the existing env-based configuration (model/host/timeout) — see offline_analysis/llm.py.
     child_env = os.environ.copy()
-    child_env.setdefault("OFFLINE_LLM_MODEL", "qwen3.8:27b")
+    # Фоллбэк только на случай, если OFFLINE_LLM_MODEL не задан вовсе: точный
+    # идентификатор из /v1/models работающего llama-8081 (GPU 0), 2026-12-02.
+    child_env.setdefault("OFFLINE_LLM_MODEL", "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf")
     # OLLAMA_HOST may already be configured; run.py/llm.py read it from the environment.
 
     # We do not capture and hide the output: surface it as the daily pipeline log.

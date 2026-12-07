@@ -1273,7 +1273,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Offline-анализ дневных транскрипций + финальный Excel-отчёт.")
     parser.add_argument("--input", default=None, help="сырой дневной Excel с транскрипциями")
     parser.add_argument("--output", default=None, help="путь к финальному Excel")
-    parser.add_argument("--model", default="Qwen3.5-27B-UD-Q4_K_XL.gguf", help="модель llama.cpp")
+    # CLI-default = точный идентификатор модели, возвращаемый /v1/models
+    # работающего llama-8081 (GPU 0). 2026-12-02: заменён устаревший Qwen3.5 —
+    # аргумент --model переопределяет env OFFLINE_LLM_MODEL (см. llm.py).
+    parser.add_argument("--model", default="/models/Qwen3.8-27B-UD-Q4_K_XL.gguf", help="модель llama.cpp")
     # ТЕХНИЧЕСКИЕ параметры чанкинга (НЕ жёсткие правила разделения диалогов):
     parser.add_argument(
         "--target-chunk-tokens",
@@ -1354,7 +1357,19 @@ def main() -> int:
         "--segment-merge-llm", action="store_true",
         help="EXPERIMENT: использовать LLM для принятия решений об объединении (вместо эвристик)",
     )
+    parser.add_argument(
+        "--diarization-align", action="store_true",
+        help="HARDENING: end-of-day ASR<->Diarization alignment (read-only, "
+             "без LLM-пайплайна; см. offline_analysis/diarization_alignment.py)",
+    )
     args = parser.parse_args()
+
+    # HARDENING: end-of-day ASR<->Diarization alignment — read-only,
+    # без LLM-пайплайна/инференса. Передаём sys.argv (без нашего флага).
+    if args.diarization_align:
+        from offline_analysis.diarization_alignment import main as align_main
+        argv = [a for a in sys.argv[1:] if a != "--diarization-align"]
+        return align_main(argv)
 
     if not args.input:
         default = Path(__file__).resolve().parents[1] / "reports"

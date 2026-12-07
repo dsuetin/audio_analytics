@@ -943,10 +943,14 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
           `YYYYMMDD-<store>-<worker>`; глобальный счётчик чанков не
           сбрасывается на границах технических сегментов и переживает
           перезапуск процесса (VAD_BYPASS_STATE_DIR);
-        * физические сегменты ~VAD_BYPASS_SESSION_SECONDS (контракт ASR:
-          finalize по is_end); граница сегмента — НЕ граница потери:
-          каждый чанк принадлежит ровно одному сегменту, на стыках
-          дублей и дыр нет;
+        * физические сегменты не длиннее VAD_BYPASS_SESSION_SECONDS
+          (контракт ASR: finalize по is_end); жёсткий кап
+          BYPASS_SEGMENT_SAMPLES: сегмент НИКОГДА не превышает лимит —
+          чанк, пересекающий границу, разрезается на уровне сэмплов
+          (голова закрывает сегмент ровно на капе, хвост открывает
+          следующий); граница сегмента — НЕ граница потери: каждый
+          сэмпл принадлежит ровно одному сегменту, на стыках дублей,
+          дыр и искусственной тишины нет;
         * конец потока с открытым сегментом: закрывается в логе
           (end_reason=stream_end); пустой marker-чанк в storage НЕ
           отправляется (0-sample запрос — форма, убившая Triton-VAD
@@ -971,6 +975,48 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
         else:
             async for ev in self._bypass_stream_failfast(request_iterator, context):
                 yield ev
+
+    # -------------------------
+    # CONTINUOUS_BYPASS: жёсткий кап сегмента (sample-level split)
+    # -------------------------
+    @staticmethod
+    def _bypass_slice_chunk(audio_bytes: bytes, open_segment_samples: int) -> List[bytes]:
+        """Разрезает один входной чанк на непрерывные части так, чтобы
+        НИ ОДИН сегмент не превысил BYPASS_SEGMENT_SAMPLES
+        (VAD_BYPASS_SESSION_SECONDS × SAMPLE_RATE) аудио.
+
+        `open_segment_samples` — сэмпл, уже накопленные в открытом
+        сегменте мика (0, если сегмент не открыт):
+          * первая часть доводит его ровно до капа (если чанка хватает —
+            она и есть весь чанк);
+          * каждая следующая часть — полный свежий сегмент ровно в
+            BYPASS_SEGMENT_SAMPLES, кроме последней.
+
+        Части — точная партиция входного чанка: их конкатенация в
+        порядке следования байт-в-байт воспроизводит исходный чанк
+        (без потерь, дублей и искусственной тишины). Часть, закрывающая
+        сегмент, содержит ровно
+        BYPASS_SEGMENT_SAMPLES − (предыдущие сэмплы сегмента), поэтому
+        закрытый сегмент ВСЕГДА ровно на капе и никогда выше.
+        Пустой чанк -> [] (пустые обрабатывает Stage D guard выше).
+        """
+        total = len(audio_bytes)
+        if total == 0:
+            return []
+        cap_bytes = BYPASS_SEGMENT_SAMPLES * 2
+        room_bytes = cap_bytes - open_segment_samples * 2
+        if room_bytes <= 0:
+            # Defensive: открытый сегмент не может уже быть на капе
+            # (сегменты закрываются ровно на капе).
+            room_bytes = cap_bytes
+        parts: List[bytes] = []
+        left = 0
+        while left < total:
+            take = min(total - left, room_bytes)
+            parts.append(audio_bytes[left : left + take])
+            left += take
+            room_bytes = cap_bytes  # следующая часть — свежий сегмент
+        return parts
 
     # -------------------------
     # CONTINUOUS_BYPASS: fail-fast (VAD_BYPASS_BUFFER_SECONDS=0)
@@ -1022,94 +1068,116 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
                     self._note_empty_chunk(base_session_id)
                     continue
 
-                num_samples = len(chunk.audio) // 2
                 stats["bytes_in"] += len(chunk.audio)
 
-                seg = self._bypass_segment.get(base_session_id)
-                if seg is None:
-                    seg = {
-                        "session_id": (
-                            f"{_msk_now():%Y%m%d-%H%M%S}-"
-                            f"{base_session_id}-"
-                            f"{uuid.uuid4()}"
-                        ),
-                        "samples": 0,
-                        "chunks": 0,
-                    }
-                    self._bypass_segment[base_session_id] = seg
-                    stats["segments"] += 1
-                    daily_rec["last_segment_session_id"] = seg["session_id"]
-                    is_begin = True
-                    print(
-                        f"[BYPASS-SEGMENT-BEGIN] mic={base_session_id!r} "
-                        f"session={seg['session_id']} "
-                        f"recording_id={daily_rec['recording_id']}",
-                        flush=True,
-                    )
-                else:
-                    is_begin = False
-
-                seg["samples"] += num_samples
-                seg["chunks"] += 1
-                # Чанк — последний в сегменте, если с ним суммарная длина
-                # достигает/превышает кап: граница всегда на границе чанка.
-                is_end = seg["samples"] >= BYPASS_SEGMENT_SAMPLES
-
-                try:
-                    await self.storage.StreamAudio(
-                        iter(
-                            [
-                                audio_pb2.AudioChunk(
-                                    session_id=seg["session_id"],
-                                    sequence=seg["chunks"],
-                                    audio=chunk.audio,
-                                    sample_rate=chunk.sample_rate,
-                                    is_begin=is_begin,
-                                    is_end=is_end,
-                                    timestamp_ms=0,
-                                    encoding="pcm_s16le",
-                                )
-                            ]
-                        )
-                    )
-                except Exception as exc:
-                    # fail-fast: учитываем, объясняем, пробрасываем —
-                    # поток завершается, мик-клиент переподключается.
-                    # Финальная [BYPASS-METRICS] покажет разрыв ровно в
-                    # этот чанк (delta = 1).
-                    stats["storage_errors"] += 1
-                    print(
-                        f"[BYPASS-STORAGE-ERROR] mic={base_session_id!r} "
-                        f"session={seg['session_id']} chunk={seg['chunks']}: "
-                        f"StreamAudio failed: {exc}",
-                        flush=True,
-                    )
-                    raise
-
-                stats["chunks_out"] += 1
-                stats["bytes_out"] += len(chunk.audio)
-                # Дневная запись: глобальный счётчик (не сбрасывается на
-                # границе сегмента) + время последнего сохранённого.
-                daily_rec["global_chunks_saved"] += 1
-                daily_rec["global_samples_saved"] += num_samples
-                daily_rec["last_saved_ts"] = time.time()
-                daily_rec["last_saved_global"] = daily_rec["global_chunks_saved"]
-                stats["last_saved_ts"] = daily_rec["last_saved_ts"]
-                stats["last_saved_global"] = daily_rec["last_saved_global"]
-
-                if is_end:
-                    self._emit_bypass_segment_end(
-                        base_session_id, seg, "segment_roll"
-                    )
-                    self._bypass_segment.pop(base_session_id, None)
-                    self._persist_recording_states()
-
-                yield bridge_pb2.VadEvent(
-                    session_id=seg["session_id"],
-                    sequence=seg["chunks"],
-                    is_begin=is_begin,
-                    is_end=is_end,
+                # ЖЁСТКИЙ КАП СЕГМЕНТА: граница — ровно
+                # BYPASS_SEGMENT_SAMPLES сэмплов, а не ближайшая
+                # граница чанка. Чанк, пересекающий лимит, разрезается
+                # на уровне сэмплов (см. _bypass_slice_chunk): голова
+                # доводит текущий сегмент ровно до капа (is_end=True),
+                # хвост уходит в новый сегмент (is_begin=True); чанк
+                # длиннее капа даёт несколько полных сегментов. Каждый
+                # сэмпл входного чанка уходит ровно в один сегмент —
+                # дублей, дыр и искусственной тишины нет.
+                cur_seg = self._bypass_segment.get(base_session_id)
+                parts = self._bypass_slice_chunk(
+                    chunk.audio,
+                    cur_seg["samples"] if cur_seg is not None else 0,
                 )
+                if len(parts) > 1:
+                    # Один входной чанк разрезан на несколько частей:
+                    # chunks_out считает части, chunks_split — лишние
+                    # (баланс метрик — см. _log_bypass_metrics).
+                    stats["chunks_split"] += len(parts) - 1
+
+                for part_bytes in parts:
+                    seg = self._bypass_segment.get(base_session_id)
+                    if seg is None:
+                        seg = {
+                            "session_id": (
+                                f"{_msk_now():%Y%m%d-%H%M%S}-"
+                                f"{base_session_id}-"
+                                f"{uuid.uuid4()}"
+                            ),
+                            "samples": 0,
+                            "chunks": 0,
+                        }
+                        self._bypass_segment[base_session_id] = seg
+                        stats["segments"] += 1
+                        daily_rec["last_segment_session_id"] = seg["session_id"]
+                        is_begin = True
+                        print(
+                            f"[BYPASS-SEGMENT-BEGIN] mic={base_session_id!r} "
+                            f"session={seg['session_id']} "
+                            f"recording_id={daily_rec['recording_id']}",
+                            flush=True,
+                        )
+                    else:
+                        is_begin = False
+
+                    part_samples = len(part_bytes) // 2
+                    seg["samples"] += part_samples
+                    seg["chunks"] += 1
+                    # Часть не превышает остаток до капа, поэтому is_end
+                    # срабатывает ТОЧНО тогда, когда сегмент достиг
+                    # лимита (ровно BYPASS_SEGMENT_SAMPLES, не выше).
+                    is_end = seg["samples"] >= BYPASS_SEGMENT_SAMPLES
+
+                    try:
+                        await self.storage.StreamAudio(
+                            iter(
+                                [
+                                    audio_pb2.AudioChunk(
+                                        session_id=seg["session_id"],
+                                        sequence=seg["chunks"],
+                                        audio=part_bytes,
+                                        sample_rate=chunk.sample_rate,
+                                        is_begin=is_begin,
+                                        is_end=is_end,
+                                        timestamp_ms=0,
+                                        encoding="pcm_s16le",
+                                    )
+                                ]
+                            )
+                        )
+                    except Exception as exc:
+                        # fail-fast: учитываем, объясняем, пробрасываем —
+                        # поток завершается, мик-клиент переподключается.
+                        # Финальная [BYPASS-METRICS] покажет разрыв ровно
+                        # в один неотправленный PART (delta = 1).
+                        stats["storage_errors"] += 1
+                        print(
+                            f"[BYPASS-STORAGE-ERROR] mic={base_session_id!r} "
+                            f"session={seg['session_id']} chunk={seg['chunks']}: "
+                            f"StreamAudio failed: {exc}",
+                            flush=True,
+                        )
+                        raise
+
+                    stats["chunks_out"] += 1
+                    stats["bytes_out"] += len(part_bytes)
+                    # Дневная запись: глобальный счётчик (не сбрасывается
+                    # на границе сегмента) + время последнего сохранённого.
+                    daily_rec["global_chunks_saved"] += 1
+                    daily_rec["global_samples_saved"] += part_samples
+                    daily_rec["last_saved_ts"] = time.time()
+                    daily_rec["last_saved_global"] = daily_rec["global_chunks_saved"]
+                    stats["last_saved_ts"] = daily_rec["last_saved_ts"]
+                    stats["last_saved_global"] = daily_rec["last_saved_global"]
+
+                    if is_end:
+                        self._emit_bypass_segment_end(
+                            base_session_id, seg, "segment_roll"
+                        )
+                        self._bypass_segment.pop(base_session_id, None)
+                        self._persist_recording_states()
+
+                    yield bridge_pb2.VadEvent(
+                        session_id=seg["session_id"],
+                        sequence=seg["chunks"],
+                        is_begin=is_begin,
+                        is_end=is_end,
+                    )
         finally:
             if current_base_session_id is not None:
                 bid = current_base_session_id
@@ -1144,9 +1212,12 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
         потерь ([BYPASS-STREAM-ABORT]), мик-клиент переподключается.
 
         Инвариант (потери всегда объясняемы):
-            chunks_in == chunks_empty + chunks_out + chunks_lost
-        (stop проверяется ПЕРЕД подсчётом чанка, поэтому «хвост без
-        учёта», как в fail-fast, в этой стратегии невозможен).
+            chunks_in + chunks_split == chunks_empty + chunks_out
+                                        + chunks_lost
+        (chunks_out считает отправленные части после sample-level
+        разрезов; stop проверяется ПЕРЕД подсчётом чанка, поэтому
+        «хвост без учёта», как в fail-fast, в этой стратегии
+        невозможен).
         """
         base = None
         pipe = None  # (q, writer, metrics_task, stop, rec, stats)
@@ -1190,63 +1261,82 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
                     self._note_empty_chunk(base)
                     continue
 
-                num_samples = len(chunk.audio) // 2
                 stats["bytes_in"] += len(chunk.audio)
 
-                seg = self._bypass_segment.get(base)
-                if seg is None:
-                    seg = {
-                        "session_id": (
-                            f"{_msk_now():%Y%m%d-%H%M%S}-"
-                            f"{base}-"
-                            f"{uuid.uuid4()}"
-                        ),
-                        "samples": 0,
-                        "chunks": 0,
-                    }
-                    self._bypass_segment[base] = seg
-                    stats["segments"] += 1
-                    rec["last_segment_session_id"] = seg["session_id"]
-                    is_begin = True
-                    print(
-                        f"[BYPASS-SEGMENT-BEGIN] mic={base!r} "
-                        f"session={seg['session_id']} "
-                        f"recording_id={rec['recording_id']}",
-                        flush=True,
+                # ЖЁСТКИЙ КАП СЕГМЕНТА: граница — ровно
+                # BYPASS_SEGMENT_SAMPLES сэмплов, а не ближайшая
+                # граница чанка. Чанк, пересекающий лимит, разрезается
+                # на уровне сэмплов (см. _bypass_slice_chunk): голова
+                # доводит текущий сегмент ровно до капа (is_end=True),
+                # хвост уходит в новый сегмент (is_begin=True); чанк
+                # длиннее капа даёт несколько полных сегментов. Каждая
+                # часть — ровно в одном сегменте (без потерь и дублей).
+                cur_seg = self._bypass_segment.get(base)
+                parts = self._bypass_slice_chunk(
+                    chunk.audio,
+                    cur_seg["samples"] if cur_seg is not None else 0,
+                )
+                if len(parts) > 1:
+                    stats["chunks_split"] += len(parts) - 1
+
+                for part_bytes in parts:
+                    seg = self._bypass_segment.get(base)
+                    if seg is None:
+                        seg = {
+                            "session_id": (
+                                f"{_msk_now():%Y%m%d-%H%M%S}-"
+                                f"{base}-"
+                                f"{uuid.uuid4()}"
+                            ),
+                            "samples": 0,
+                            "chunks": 0,
+                        }
+                        self._bypass_segment[base] = seg
+                        stats["segments"] += 1
+                        rec["last_segment_session_id"] = seg["session_id"]
+                        is_begin = True
+                        print(
+                            f"[BYPASS-SEGMENT-BEGIN] mic={base!r} "
+                            f"session={seg['session_id']} "
+                            f"recording_id={rec['recording_id']}",
+                            flush=True,
+                        )
+                    else:
+                        is_begin = False
+
+                    part_samples = len(part_bytes) // 2
+                    seg["samples"] += part_samples
+                    seg["chunks"] += 1
+                    # Часть не превышает остаток до капа, поэтому is_end
+                    # срабатывает ТОЧНО тогда, когда сегмент достиг
+                    # лимита (ровно BYPASS_SEGMENT_SAMPLES, не выше).
+                    is_end = seg["samples"] >= BYPASS_SEGMENT_SAMPLES
+                    if is_end:
+                        self._emit_bypass_segment_end(base, seg, "segment_roll")
+                        self._bypass_segment.pop(base, None)
+                        self._persist_recording_states()
+
+                    achunk = audio_pb2.AudioChunk(
+                        session_id=seg["session_id"],
+                        sequence=seg["chunks"],
+                        audio=part_bytes,
+                        sample_rate=chunk.sample_rate,
+                        is_begin=is_begin,
+                        is_end=is_end,
+                        timestamp_ms=0,
+                        encoding="pcm_s16le",
                     )
-                else:
-                    is_begin = False
+                    # Блокируется, пока очередь превышает бюджет:
+                    # backpressure, а не потеря (мик-клиент буферизует
+                    # в RAM).
+                    await q.put(achunk, part_samples)
 
-                seg["samples"] += num_samples
-                seg["chunks"] += 1
-                # Граница сегмента всегда на границе чанка; каждый чанк —
-                # ровно в одном сегменте (без потерь и дублей).
-                is_end = seg["samples"] >= BYPASS_SEGMENT_SAMPLES
-                if is_end:
-                    self._emit_bypass_segment_end(base, seg, "segment_roll")
-                    self._bypass_segment.pop(base, None)
-                    self._persist_recording_states()
-
-                achunk = audio_pb2.AudioChunk(
-                    session_id=seg["session_id"],
-                    sequence=seg["chunks"],
-                    audio=chunk.audio,
-                    sample_rate=chunk.sample_rate,
-                    is_begin=is_begin,
-                    is_end=is_end,
-                    timestamp_ms=0,
-                    encoding="pcm_s16le",
-                )
-                # Блокируется, пока очередь превышает бюджет: backpressure,
-                # а не потеря (мик-клиент буферизует в RAM).
-                await q.put(achunk, num_samples)
-
-                yield bridge_pb2.VadEvent(
-                    session_id=seg["session_id"],
-                    sequence=seg["chunks"],
-                    is_begin=is_begin,
-                    is_end=is_end,
-                )
+                    yield bridge_pb2.VadEvent(
+                        session_id=seg["session_id"],
+                        sequence=seg["chunks"],
+                        is_begin=is_begin,
+                        is_end=is_end,
+                    )
         finally:
             if pipe is not None:
                 await self._bypass_close_pipeline(base, pipe)
@@ -1408,6 +1498,11 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
             "segments": 0,
             "last_log_ts": time.time(),
             "chunks_lost": 0,
+            # Чанки, разрезанные на sample-уровне: chunks_out считает
+            # отправленные Части, chunks_split — лишние части сверх
+            # входных чанков (chunks_in + chunks_split == ... — см.
+            # _log_bypass_metrics).
+            "chunks_split": 0,
             "stream_start_ts": time.time(),
             "last_chunk_recv_ts": None,
             "last_saved_ts": None,
@@ -1569,16 +1664,21 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
         """Агрегированный учёт входящего/исходящего (PART 7).
 
         Инвариант (потери всегда объясняемы):
-            chunks_in == chunks_empty + chunks_out + chunks_lost
-                          + undelivered_tail,
-        где undelivered_tail = 0, кроме fail-fast-смерти потока на
-        storage-ошибке (тогда storage_errors это явно показывает, и
-        разность chunks_in - chunks_out - chunks_empty - chunks_lost = 1).
+            chunks_in + chunks_split == chunks_empty + chunks_out
+                                        + chunks_lost + undelivered_tail,
+        где chunks_split = лишние части, появившиеся при sample-level
+        разрезе чанков, пересекающих кап сегмента (chunks_out считает
+        отправленные части, а не входные чанки); undelivered_tail = 0,
+        кроме fail-fast-смерти потока на storage-ошибке (тогда
+        storage_errors это явно показывает, и разность равна одному
+        неотправленному part'у). Сэмпл-баланс строже и не зависит от
+        разрезов: bytes_in == bytes_out + bytes_lost.
         """
         in_s = stats["bytes_in"] / 2 / SAMPLE_RATE
         out_s = stats["bytes_out"] / 2 / SAMPLE_RATE
         delta = (
             stats["chunks_in"]
+            + stats.get("chunks_split", 0)
             - stats["chunks_empty"]
             - stats["chunks_out"]
             - stats.get("chunks_lost", 0)
@@ -1589,6 +1689,7 @@ class VADGateway(bridge_pb2_grpc.AudioBridgeServicer):
             f"chunks_in={stats['chunks_in']} "
             f"empty_skipped={stats['chunks_empty']} "
             f"chunks_out={stats['chunks_out']} "
+            f"chunks_split={stats.get('chunks_split', 0)} "
             f"chunks_lost={stats.get('chunks_lost', 0)} "
             f"storage_errors={stats['storage_errors']} "
             f"audio_in_s={in_s:.2f} audio_out_s={out_s:.2f} "

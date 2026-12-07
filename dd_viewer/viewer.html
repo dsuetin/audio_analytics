@@ -1,0 +1,1513 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Контрольный участок: ASR + word-alignment + диаризация (блок Nemotron) — 8025</title>
+<style>
+  /* ==== CSS 1:1 по эталону 8024 (exp_ctrl_stand/static/index.html) ==== */
+  :root {
+    --bg:#f3f5f9; --card:#fff; --text:#1f2937; --muted:#6b7280;
+    --border:#e5e7eb; --accent:#2563eb; --accent-h:#1d4ed8;
+    --track:#e5e7eb; --line-hl:#eff6ff;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width:1240px; margin:0 auto; padding:14px; }
+  .card { background:var(--card); border:1px solid var(--border);
+    border-radius:12px; padding:12px 14px; margin-bottom:12px; }
+  h1 { font-size:17px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:12.5px; }
+  .note { color:var(--muted); font-size:12px; margin-top:8px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  a { color:var(--accent); }
+  select { font-size:13px; padding:5px 9px; border-radius:8px;
+    border:1px solid var(--border); background:#fff; color:var(--text); cursor:pointer; }
+  input.inp { font-size:12.5px; padding:5px 9px; border-radius:8px;
+    border:1px solid var(--border); background:#fff; color:var(--text);
+    min-width:430px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  audio { width:100%; margin-top:10px; }
+  .timebox { font-variant-numeric:tabular-nums; font-size:13px; background:#f8fafc;
+    border:1px solid var(--border); border-radius:8px; padding:4px 10px; }
+  button.mini { background:#e5e7eb; color:#1f2937; border:none; padding:4px 11px;
+    border-radius:6px; cursor:pointer; font-size:12.5px; }
+  button.mini:hover { background:#d1d5db; }
+  button.mini.on { background:var(--accent); color:#fff; }
+  button.mini:disabled { opacity:.35; cursor:default; }
+  button.mini:disabled:hover { background:#e5e7eb; }
+  /* транскрипция: НЕПРЕРЫВНАЯ лента всего дня (виртуализация: в DOM —
+     только видимое окно строк, позиции строк — абсолютные) */
+  #transcript { border:1px solid var(--border); border-radius:10px;
+    height:46vh; overflow-y:auto; outline:none; margin-top:8px; position:relative; }
+  #trInner { position:relative; width:100%; }
+  .trLine { position:absolute; left:0; right:0; display:flex; gap:8px;
+    align-items:baseline; padding:2px 6px; border-radius:6px; }
+  .trLine.active { background:var(--line-hl); }
+  .trLine.spkOff { opacity:.28; }
+  .trTime { color:var(--accent); font-weight:600; font-size:12px; cursor:pointer;
+    flex:0 0 auto; font-variant-numeric:tabular-nums; }
+  .trTime:hover { text-decoration:underline; }
+  .trSpk { flex:0 0 auto; font-size:11px; font-weight:600; padding:0 7px;
+    border-radius:10px; border:1px solid; cursor:pointer; }
+  .trWords { flex:1; }
+  .trWord { cursor:pointer; border-radius:3px; padding:0 1px; }
+  .trWord:hover { background:#e0e7ff; }
+  .trWord.now { background:var(--accent); color:#fff; border-radius:3px; }
+  .trWord.noseg { border-bottom:1.5px dashed #f59e0b; }
+  /* кнопка «к аудио сегмента» в транскрипции (переход к началу сегмента) */
+  .trGo { flex:0 0 auto; width:24px; height:20px; border:1px solid var(--border);
+    background:#fff; color:var(--accent); border-radius:6px; cursor:pointer;
+    font-size:10.5px; line-height:1; padding:0; }
+  .trGo:hover { background:var(--accent); border-color:var(--accent); color:#fff; }
+  /* чипы спикеров (фильтр текущего блока, без статистики) */
+  .spkChip { display:inline-flex; align-items:center; gap:6px; padding:3px 10px;
+    border-radius:14px; border:1px solid var(--border); background:#fff;
+    cursor:pointer; font-size:12.5px; user-select:none; }
+  .spkChip .dot { width:10px; height:10px; border-radius:50%; }
+  .spkChip.off { opacity:.38; }
+  .spkChip.all { font-weight:600; }
+  /* единый таймлайн ТЕКУЩЕГО БЛОКА Nemotron */
+  #tlWrap { position:relative; margin-top:10px; }
+  /* шкала времени: подписи повёрнуты на 45° вверх (якорь — у тика),
+     интервал тиков подбирается по пиксельной ширине — без наложений */
+  .tlRuler { position:relative; height:52px; margin-left:84px; }
+  .tlTick { position:absolute; bottom:0; font-size:10px; color:var(--muted);
+    white-space:nowrap; transform:rotate(-45deg); transform-origin:0 100%;
+    cursor:help; font-variant-numeric:tabular-nums; }
+  .tlTick.tlTickEnd { transform-origin:100% 100%; }
+  .tlRow { display:flex; align-items:center; margin-top:4px; border-radius:6px; }
+  .tlLabel { flex:0 0 84px; font-size:12px; font-weight:600; padding-left:2px; }
+  .tlTrack { position:relative; height:20px; background:var(--track);
+    border-radius:6px; overflow:hidden; cursor:pointer; flex:1; }
+  .tlSeg { position:absolute; top:0; bottom:0; opacity:.9; }
+  .tlRow.tlDim { opacity:.28; }
+  .tlRow.tlActive .tlTrack { box-shadow:inset 0 0 0 1.5px rgba(220,38,38,.45); }
+  #tlPlay { position:absolute; top:0; bottom:0; width:2px; background:#dc2626;
+    z-index:6; pointer-events:none; }
+  .tlOverlay { position:absolute; top:0; bottom:0; left:84px; right:0;
+    pointer-events:none; z-index:2; }
+  .tlSessLine { position:absolute; top:0; bottom:0; width:0;
+    border-left:1px solid #cbd5e1; pointer-events:none; }
+  .tlBoundary { position:absolute; top:0; bottom:0; width:0;
+    border-left:2px dashed #dc2626; pointer-events:auto; cursor:pointer;
+    z-index:5; }
+  .tlBoundaryLab { position:absolute; top:19px; font-size:9.5px; color:#dc2626;
+    font-weight:700; white-space:nowrap; pointer-events:none; z-index:5;
+    background:rgba(255,255,255,.85); padding:0 3px; }
+  /* граница РАЗРЫВА ЗАПИСИ (gap между непрерывными сессиями): оранжевый
+     двойной пунктир — в потоке тишина НЕ вставляется, воспроизведение
+     продолжается со следующей сессией */
+  .tlGapLine { position:absolute; top:0; bottom:0; width:0;
+    border-left:3px double #ea580c; pointer-events:auto; cursor:help; z-index:5; }
+  .tlGapLab { position:absolute; top:19px; font-size:9.5px; color:#c2410c;
+    font-weight:700; white-space:nowrap; pointer-events:none; z-index:5;
+    background:rgba(255,255,255,.85); padding:0 3px; }
+  /* спикер-дорожки: 8 горизонтальных треков Speaker 1..8 ТЕКУЩЕГО блока;
+     подсветка сегментов: текущий (rAF-цикл) и flash (переход из текста) */
+  .tlSeg.tlSegNow { box-shadow:0 0 0 2px rgba(17,24,39,.85); z-index:3; }
+  .tlSeg.segFlash { box-shadow:0 0 0 2px rgba(220,38,38,.9); z-index:3; }
+  .tlSeg.tlDim { opacity:.12; }
+  .tlSel { position:absolute; top:0; bottom:0; background:rgba(37,99,235,.16);
+    border-left:1px solid var(--accent); border-right:1px solid var(--accent);
+    pointer-events:none; z-index:4; }
+  #curSpk { font-weight:600; font-size:12.5px; }
+  /* навигация по блокам Nemotron */
+  #blkInfo { font-weight:600; }
+  #rootNote { font-size:12.5px; }
+  /* провенанс файла — свёрнут (не статистика, а источник данных) */
+  details.fileDet { margin-left:auto; }
+  details.fileDet summary { cursor:pointer; color:var(--muted);
+    font-size:12.5px; user-select:none; }
+  details.fileDet[open] summary { color:var(--text); }
+  #fileNote { font-size:12px; margin-top:6px; max-width:920px; }
+  #fileNote code { font-size:11.5px; word-break:break-all; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ======= управление: папка / магазин / дата / плеер / часы ======= -->
+  <div class="card" id="ctrlCard">
+    <h1>Контрольный участок: ASR + word-alignment + диаризация (блок Nemotron) — 8025</h1>
+    <div class="sub" id="metaLine">загрузка данных…</div>
+    <div class="row" style="margin-top:8px">
+      <label class="sub">Папка
+        <select id="rootSel" title="корневая папка с результатами диаризации (daily JSON)"></select></label>
+      <input id="rootInput" class="inp" spellcheck="false"
+        placeholder="корневая папка: /path/to/diarization_daily (схема &lt;магазин&gt;/&lt;YYYY-MM-DD&gt;.json)">
+      <button id="btnAddRoot" class="mini"
+        title="добавить корневую папку (безопасно: только внутри областей сканирования backend, папка должна содержать daily JSON)">Добавить папку</button>
+      <span class="sub" id="rootNote"></span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label class="sub">Магазин
+        <select id="storeSel"></select></label>
+      <label class="sub">Дата
+        <select id="dateSel"></select></label>
+      <button id="btnLoad" class="mini">Загрузить</button>
+      <span class="sub">сценарий: выберите папку → магазин → дату → нажмите «Загрузить» (загрузка существующего JSON, inference = 0)</span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span class="timebox" id="wallClock" title="абсолютное wall-время (MSK)">--:--:--.--- MSK</span>
+      <span class="timebox" id="clock" title="позиция в потоке (конкатенация VAD-сессий без тишины)">t+--:--.---</span>
+      <span id="curSpk"></span>
+      <span class="sub" id="trackNote"></span>
+    </div>
+    <audio id="player" controls preload="auto"></audio>
+    <div class="row" style="margin-top:8px">
+      <button id="btnPlayStart" class="mini">▶ Воспроизвести с начала дня</button>
+      <span class="sub">клик по слову / интервалу / дорожке — перемотка и воспроизведение</span>
+      <details class="fileDet"><summary>файл (источник)</summary>
+        <div id="fileNote">источник не загружен</div>
+      </details>
+    </div>
+  </div>
+
+  <!-- ======= навигация по блокам Nemotron + таймлайн ТЕКУЩЕГО блока ======= -->
+  <div class="card" id="tlCard">
+    <div class="row">
+      <b>Блок Nemotron</b>
+      <button id="btnBlkPrev" class="mini" title="предыдущий блок Nemotron">◀ blk01</button>
+      <span class="timebox" id="blkInfo">—</span>
+      <button id="btnBlkNext" class="mini" title="следующий блок Nemotron">blk02 ▶</button>
+      <span class="sub">◀/▶ — переход к соседнему блоку (при воспроизведении — с перемоткой к началу блока); при воспроизведении блок переключается автоматически, без прерывания</span>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button id="btnZoomIn" class="mini" title="приблизить">＋</button>
+      <button id="btnZoomOut" class="mini" title="отдалить">−</button>
+      <button id="btnZoomFit" class="mini" title="весь текущий блок">весь блок</button>
+      <button id="btnFollow" class="mini">к текущему слову</button>
+      <span class="sub" id="zoomNote"></span>
+    </div>
+    <div id="tlWrap">
+      <div class="tlRuler" id="tlRuler"></div>
+      <div id="tlGrid"></div>
+      <div class="tlOverlay" id="tlOverlay"></div>
+      <div id="tlPlay"></div>
+    </div>
+    <div class="note">Красная линия — текущая позиция аудио (source of truth).
+      Показан ОДИН блок Nemotron: от красной пунктирной границы до красной
+      пунктирной границы (размер диапазона = границы Nemotron, не фиксированный
+      часовой интервал); сегменты и дорожки спикеров — только текущего блока
+      (слова дня — в непрерывной транскрипции внизу). Подписи времени шкалы
+      повёрнуты на 45°; интервал тиков подбирается автоматически, чтобы
+      подписи не налагались. Тики — абсолютное wall-время (MSK); шкала —
+      единый поток (конкатенация VAD-сессий без тишины). <b>Оранжевая двойная
+      линия — разрыв исходной записи</b> (wall-диапазон в подсказке; тишина
+      НЕ вставляется — воспроизведение продолжается со следующей сессией, без
+      сдвига). Тонкие вертикали при зуме — границы VAD-сессий. Спикеры —
+      <b>8 горизонтальных дорожек Speaker 1..Speaker 8</b> текущего блока:
+      дорожка = display-номер ВНУТРИ блока — нумерация изолирована и
+      сбрасывается на каждой красной пунктирной линии, поэтому «Speaker 1» в
+      разных блоках может быть РАЗНЫЙ человек (глобальный id дня — в
+      подсказке). Слово с жёлтым пунктиром в транскрипции — не пересекается
+      ни с одним сегментом Nemotron (method UNKNOWN). Зум — рамкой мышью или
+      колесом (внутри блока); двойной клик — весь блок.</div>
+  </div>
+
+  <!-- ======= транскрипция: непрерывная лента ВЕСЬ ДЕНЬ ======= -->
+  <div class="card" id="trCard">
+    <div class="row">
+      <b id="trTitle">Транскрипция</b>
+      <button id="btnStopNear" class="mini"
+        title="пауза/продолжение ТЕКУЩЕГО воспроизведения — синхронизировано с основным плеером (без второго плеера)">⏸ Стоп</button>
+      <button id="btnAutoFollow" class="mini on">Автоскролл: вкл</button>
+      <span class="sub">транскрипция — непрерывная лента всего дня (от первого
+        слова до последнего, без разбивки на блоки); прокрутка транскрипции в
+        паузе переключает блок Nemotron наверху (позиция прокрутки сохраняется);
+        при воспроизведении блок следует за курсором, автоскролл
+        ведёт за текстом, пока вы не прокручиваете вручную · клик по слову —
+        перемотка и воспроизведение · кнопка ▶ — переход к аудио сегмента ·
+        чипы — фильтр спикеров текущего блока</span>
+    </div>
+    <div class="row" id="spkChips" style="margin-top:8px"></div>
+    <div id="transcript" tabindex="0"><div id="trInner"></div></div>
+  </div>
+
+</div>
+
+<script>
+"use strict";
+/* ================= справочники ================= */
+// палитра ИЗОЛИРОВАНА по блокам (как в 8024 nofilter): совпадение цветов
+// между блоками не означает одного спикера (model_id Nemotron
+// перезапускается с 1 на каждом блоке)
+const SPK_COLORS_BLK = ["#2563eb","#059669","#d97706","#7c3aed","#db2777",
+  "#0891b2","#65a30d","#0d9488","#9333ea","#b45309","#be123c","#1d4ed8"];
+function spkColor(disp){
+  return SPK_COLORS_BLK[(disp-1+SPK_COLORS_BLK.length)%SPK_COLORS_BLK.length];
+}
+
+/* ================= состояние ================= */
+let TOTAL=0, DAY_START=0;
+let DAILY=null, FILE_PATH="", FILE_SHA="";
+let SUMMARY=null, CONFIG=null, ALGO="";
+let wallMap=[], blocks=[], segs=[], words=[], minutes=[];
+let speakers=[];
+let byBlockSegs={}; // label -> сегменты ТОЛЬКО этого блока (таймлайн)
+let gapsStream=[], boundaries=[];
+// непрерывная транскрипция ВЕСЬ ДЕНЬ (виртуализация): строки дня,
+// индекс строки для каждого слова, измеренные высоты строк, префиксные
+// суммы; в DOM одновременно — только видимое окно строк
+let linesAll=[], wordLine=[], lineH=[], trPrefix=[];
+const TR_EST=26, TR_PAD=10;
+let trRendered=new Map();             // lineIdx -> {el}
+let trScrollRAF=0, userScrollUntil=0, followSuppressUntil=0;
+let curBlock=0;                       // отображаемый блок Nemotron
+let view={t0:0,t1:1};                 // всегда ВНУТРИ текущего блока
+let playhead=0, playing=false, autoFollow=true;
+let hidden=new Set(), justZoomed=false;
+const player=document.getElementById("player");
+const trBox=document.getElementById("transcript");
+const trInner=document.getElementById("trInner");
+const hl={ wi:-1, el:null, rowEl:null }; // текущее слово (глоб. индекс)
+let curSpkEl=document.getElementById("curSpk");
+let lastLane=-1, lastSegKey=null, lastSegEl=null;
+
+/* аудио-окно (300 s + prefetch 60 s, бесшовная смена) — механика 8024 */
+const WIN_MS=300000, LEAD_MS=60000;
+let winStart=0, winEnd=0, url=null, seq=0, ready=false, swap=false;
+
+/* ================= форматирование ================= */
+const fin=v=>typeof v==="number"&&Number.isFinite(v);
+function fmtStream(ms){
+  if(!fin(ms)) return "—"; ms=Math.max(0,ms);
+  const m=Math.floor(ms/60000), s=Math.floor(ms%60000/1000), mm=Math.floor(ms%1000);
+  return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0")+"."+String(mm).padStart(3,"0");
+}
+/* абсолютный wall (epoch ms) -> HH:MM:SS.mmm MSK дня файла */
+function fmtWall(w){
+  if(!fin(w)) return "—";
+  let rel=w-DAY_START; if(rel<0) rel=0;
+  const h=Math.floor(rel/3600000), m=Math.floor(rel%3600000/60000),
+        s=Math.floor(rel%60000/1000), mm=Math.floor(rel%1000);
+  return String(h).padStart(2,"0")+":"+String(m).padStart(2,"0")+":"+String(s).padStart(2,"0")+"."+String(mm).padStart(3,"0");
+}
+/* 8-й символ UUID сессии (конвенция логов/отчётов) */
+function uid8(sid){ return (sid||"").split("-")[4]?
+  (sid.split("-")[4].slice(0,8)+"…"):"?"; }
+/* поток t -> wall: последняя по audio-порядку VAD-сессия, накрывающая t */
+function wallOf(s){
+  if(!wallMap.length||!fin(s)) return null;
+  let lo=0, hi=wallMap.length-1, ans=-1;
+  while(lo<=hi){ const mid=(lo+hi)>>1;
+    if(wallMap[mid].t0<=s){ ans=mid; lo=mid+1; } else hi=mid-1; }
+  if(ans<0) return null;
+  const p=wallMap[ans];
+  // включительно в конце дня (s == TOTAL) — последний wall-момент дня
+  if(s>p.t0+p.dur) return null;
+  return p.wall0+(s-p.t0);
+}
+/* wall -> поток: последняя по audio-порядку VAD-сессия, накрывающая wall
+   (wall-метки соседей на границе разрыва могут перекрываться до 5450 ms —
+   артефакт VAD, аудио не дублируется; побеждает последняя в audio-порядке) */
+function wallToStream(w){
+  if(!wallMap.length||!fin(w)) return null;
+  let lo=0, hi=wallMap.length-1, ans=-1;
+  while(lo<=hi){ const mid=(lo+hi)>>1;
+    if(wallMap[mid].wall0<=w){ ans=mid; lo=mid+1; } else hi=mid-1; }
+  if(ans<0) return null;
+  const p=wallMap[ans];
+  if(w>=p.wall0+p.dur) return null; // wall внутри разрыва записи
+  return p.t0+(w-p.wall0);
+}
+function esc(s){ return String(s).replace(/[&<>"']/g,
+  c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+/* ================= загрузка (универсально: без захардкоженных дат) ================= */
+async function api(path){
+  const r=await fetch(path,{cache:"no-store"});
+  if(!r.ok){
+    let msg="HTTP "+r.status;
+    try{ msg=(await r.json()).error||msg; }catch(_){}
+    throw new Error(path+" -> "+msg);
+  }
+  return r.json();
+}
+/* корневые папки: активные + область добавления (безопасный механизм
+   backend: только области сканирования, только папки со схемой
+   <store31>/<YYYY-MM-DD>.json) */
+async function loadRoots(){
+  const r=await api("/api/roots");
+  const sel=document.getElementById("rootSel");
+  const prev=sel.value;
+  sel.innerHTML="";
+  for(const pth of r.roots){
+    const o=document.createElement("option");
+    o.value=pth; o.textContent=pth;
+    sel.appendChild(o);
+  }
+  if(r.roots.includes(prev)) sel.value=prev;
+  // прозрачность безопасного механизма: какие области может сканировать
+  // backend (POST /api/roots не выходит за них)
+  document.getElementById("rootNote").textContent=
+    "области сканирования: "+(r.scan_bases||[]).join(", ");
+  return r;
+}
+async function loadList(){
+  const r=await api("/api/list");
+  // магазины/даты — ТОЛЬКО выбранной корневой папки (rootSel):
+  // папка → магазины папки → даты магазина (без смешения хранилищ)
+  const rootPfx=document.getElementById("rootSel").value;
+  const files=(r.files||[]).filter(f=>
+    !rootPfx || f.path===rootPfx || f.path.startsWith(rootPfx+"/"));
+  loadList._files=files; // для fillDates (path — АБСОЛЮТНЫЙ, как в /api/list)
+  const stores=[...new Set(files.map(f=>f.store31))].sort();
+  const storeSel=document.getElementById("storeSel");
+  const dateSel=document.getElementById("dateSel");
+  const prevStore=storeSel.value, prevDate=dateSel.value;
+  storeSel.innerHTML="";
+  for(const st of stores){
+    const o=document.createElement("option"); o.value=st; o.textContent=st;
+    storeSel.appendChild(o);
+  }
+  if(stores.length===0){
+    document.getElementById("metaLine").textContent=
+      "в хранилище нет daily JSON (корни пустые)";
+    return;
+  }
+  storeSel.value=stores.includes(prevStore)?prevStore:stores[0];
+  fillDates(storeSel.value, prevDate);
+  return files;
+}
+function fillDates(store31, preferDate){
+  const files=(loadList._files||[]).filter(f=>f.store31===store31);
+  const dateSel=document.getElementById("dateSel");
+  const dates=[...new Set(files.map(f=>f.date))].sort();
+  dateSel.innerHTML="";
+  for(const d of dates){
+    const o=document.createElement("option"); o.value=d; o.textContent=d;
+    dateSel.appendChild(o);
+  }
+  dateSel.value=dates.includes(preferDate)?preferDate:dates[dates.length-1];
+}
+/* ================= построение данных из daily JSON =================
+   daily JSON — СТОЯТЕЧНЫЙ артефакт 24/7-сервиса (read-only). Все
+   преобразования — только отображение: stream-шкала (конкатенация
+   VAD-сессий без тишины), display-номера спикеров ВНУТРИ блока (ранг
+   model_id по первому появлению — та же изоляция, что и в 8024).
+   Глобальные speaker_id (1..N дня) — в подсказках.
+   Данные обрабатываются ОДИН раз при загрузке; при переключении блоков
+   используются готовые по-блочные массивы (без повторной обработки). */
+function buildFromDaily(D){
+  DAILY=D; SUMMARY=D.summary||{}; ALGO=SUMMARY.algo_version||"";
+  DAY_START=D.day_start_ms||0;
+  TOTAL=SUMMARY.total_audio_ms||0;
+  const vmap={}; for(const v of D.vad_sessions||[]) vmap[v.vad_sid]=v;
+  // дневная цепочка: сессия -> блок -> VAD (порядок аудио)
+  wallMap=[]; blocks=[];
+  let cum=0;
+  for(const s of D.sessions||[]){
+    for(const b of s.blocks||[]){
+      const B={label:"blk"+String(blocks.length+1).padStart(2,"0"),
+               blk:b, sseq:s.session_seq, t0:cum, t1:0,
+               rank:{}, gidOfModel:{}, modelOfGid:{}};
+      for(const sid of b.vad_sids||[]){
+        const v=vmap[sid];
+        if(!v) throw new Error("VAD "+sid.slice(0,16)+"… нет в vad_sessions");
+        wallMap.push({t0:cum, wall0:v.wall_start_ms, dur:v.dur_ms, sid});
+        cum+=v.dur_ms;
+      }
+      B.t1=cum;
+      blocks.push(B);
+    }
+  }
+  if(wallMap.length &&
+     wallMap[wallMap.length-1].t0+wallMap[wallMap.length-1].dur!==TOTAL)
+    console.warn("конец цепочки VAD != total_audio_ms");
+  // display-ранг model_id ВНУТРИ блока (по первому появлению) —
+  // воспроизводит display-нумерацию 8024 (проверено 100% на 01.12)
+  for(const B of blocks){
+    for(const g of (B.blk.segments||[]).slice().sort((a,b)=>a.start_ms-b.start_ms)){
+      const mid=g.speaker_model_id;
+      if(!(mid in B.rank)) B.rank[mid]=Object.keys(B.rank).length+1;
+    }
+    for(const sp of B.blk.speakers||[]){
+      B.gidOfModel[sp.model_id]=sp.speaker_id;
+      B.modelOfGid[sp.speaker_id]=sp.model_id;
+    }
+    // display-спикеры блока (для чипов-фильтров и подсказок)
+    B.speakerList=Object.keys(B.rank).map(k=>({mid:+k,rank:B.rank[k]}))
+      .sort((a,b)=>a.rank-b.rank);
+  }
+  // разрывы исходной записи (между непрерывными сессиями) в stream-координатах
+  gapsStream=[];
+  let sCum=0;
+  for(const s of D.sessions||[]){
+    if(s.gap_before_ms) gapsStream.push({
+      t0:sCum, gap:s.gap_before_ms,
+      wallBefore:s.wall_start_ms-s.gap_before_ms, wallAfter:s.wall_start_ms});
+    sCum+=s.audio_ms;
+  }
+  // границы блоков Nemotron (кроме начала дня)
+  boundaries=[];
+  for(let i=1;i<blocks.length;i++){
+    boundaries.push({t0:blocks[i].t0, to:blocks[i].label, from:blocks[i-1].label,
+      prevSid:(blocks[i-1].blk.vad_sids||[]).slice(-1)[0]||"",
+      nextSid:(blocks[i].blk.vad_sids||[])[0]||"",
+      wall:wallOf(blocks[i].t0)});
+  }
+  // сегменты: wall -> stream (abs wall хранятся в JSON как есть);
+  // глобальный массив — для поиска «сегмент под курсором»; по-блочные —
+  // для отрисовки (DOM создаётся ТОЛЬКО для текущего блока)
+  segs=[]; byBlockSegs={};
+  for(const B of blocks){
+    const arr=[];
+    for(const g of B.blk.segments||[]){
+      const s={seg:B.label, spk:B.rank[g.speaker_model_id]||0,
+        spk_model:g.speaker_model_id, gid:g.speaker_id,
+        t0:wallToStream(g.start_ms), t1:wallToStream(g.end_ms),
+        w0:g.start_ms, w1:g.end_ms, conf:g.conf, text:g.text};
+      segs.push(s); arr.push(s);
+    }
+    byBlockSegs[B.label]=arr;
+  }
+  segs.sort((a,b)=>a.t0-b.t0);
+  // слова: wall -> stream; spk=display-ранг ВНУТРИ блока (0 — неизвестный);
+  // ОДИН глобальный массив за ВЕСЬ ДЕНЬ (транскрипция непрерывная);
+  // по-блочные массивы слов больше не нужны (таймлайн не показывает слова)
+  words=[];
+  for(const B of blocks){
+    for(const w of B.blk.words||[]){
+      const t0=wallToStream(w.start_ms);
+      const mid=w.speaker_id>0?(B.modelOfGid[w.speaker_id]||0):0;
+      const e={text:w.word,
+        t0:t0==null?-1:t0,
+        t1:t0==null?-1:t0+(w.end_ms-w.start_ms),
+        w0:w.start_ms, w1:w.end_ms,
+        seg:B.label, spk:mid?B.rank[mid]||0:0, spk_model:mid, gid:w.speaker_id,
+        method:w.method||"", reason:w.reason||"",
+        has_seg:w.method!=="UNKNOWN"};
+      words.push(e);
+    }
+  }
+  words.sort((a,b)=>a.t0-b.t0||a.w0-b.w0);
+  // непрерывная транскрипция: строки ВЕСЬ ДЕНЬ (группировка по
+  // «блок:display-спикер» + разрыв >3 s), индекс строки каждого слова
+  words.forEach((w,i)=>w.__i=i);
+  linesAll=groupLines(words);
+  wordLine=new Array(words.length);
+  linesAll.forEach((ln,i)=>{ for(const w of ln.ws) wordLine[w.__i]=i; });
+  // минуты (линии на широкой шкале)
+  minutes=[];
+  for(const B of blocks){
+    for(const m of B.blk.minutes||[]){
+      const t0=wallToStream(m.wall_start_ms);
+      if(t0==null) continue;
+      minutes.push({t0, no:m.minute_no, blk:B.label,
+        wall0:m.wall_start_ms, wall1:m.wall_end_ms});
+    }
+  }
+  // глобальные spk-объекты (для подсказок/цветов; чипы — по текущему блоку)
+  speakers=[];
+  for(const B of blocks){
+    for(const e of B.speakerList){
+      speakers.push({key:B.label+":"+e.rank, seg:B.label, disp:e.rank,
+        label:"С"+e.rank+" · "+B.label, gid:B.gidOfModel[e.mid],
+        model:e.mid, color:spkColor(e.rank)});
+    }
+  }
+}
+/* провенанс файла (свёрнутый блок, не статистика) */
+function renderFileNote(){
+  const S=SUMMARY;
+  document.getElementById("fileNote").innerHTML=
+    `файл: <code>${esc(FILE_PATH)}</code><br>` +
+    `SHA256: <code>${esc(FILE_SHA)}</code><br>` +
+    `algo: ${esc(ALGO)} · ASR: ${esc((S.models||{}).asr||"—")} · ` +
+    `диаризация: ${esc((S.models||{}).diarization||"—")}<br>` +
+    `оригинальный S3 <code>audio-sessions</code> (read-only) · ` +
+    `inference = 0 · тишина не вставляется (разрыв — продолжение со ` +
+    `следующей сессии)`;
+}
+
+/* ================= плеер: оконный (механика 8024, stream-вкладка) ================= */
+function audioUrl(s,e){
+  return `/api/stream_audio?path=${encodeURIComponent(FILE_PATH)}&t0=${s}&t1=${e}`;
+}
+function setTrackNote(msg,isErr){
+  const el=document.getElementById("trackNote");
+  el.textContent=msg||(""); el.style.color=isErr?"#b91c1c":"#6b7280";
+}
+function syncPlayBtn(){
+  document.querySelector("#player").style.opacity=playing?"1":".96";
+  const b=document.getElementById("btnStopNear");
+  if(b){ b.textContent=playing?"⏸ Пауза":"▶ Играть";
+         b.classList.toggle("on",playing); }
+}
+/* ждать готовности metadata после смены src (иначе currentTime бросит
+   InvalidStateError в некоторых браузерах) */
+function whenMeta(){
+  return new Promise((res)=>{
+    if(player.readyState>=1) return res();
+    let done=false;
+    const f=()=>{ if(done) return; done=true;
+      player.removeEventListener("loadedmetadata",f); res(); };
+    player.addEventListener("loadedmetadata",f);
+    setTimeout(f,5000); // страховка
+  });
+}
+async function ensureWindow(t,forceStart){
+  let s=winStart;
+  if(forceStart || t<s+2000 || t>=winEnd-LEAD_MS || !ready)
+    s=Math.round(Math.max(0,Math.min(TOTAL-WIN_MS,t)));
+  if(s===winStart && ready) return;
+  const e=Math.round(Math.min(TOTAL,s+WIN_MS));
+  const myseq=++seq;
+  setTrackNote("загрузка "+fmtStream(s)+"–"+fmtStream(e)+"…");
+  const r=await fetch(audioUrl(s,e),{cache:"no-store"});
+  if(myseq!==seq) return;
+  if(!r.ok){
+    let msg="HTTP "+r.status; try{ msg=(await r.json()).error||msg; }catch(_){}
+    // явная немедленная ошибка: останавливаем воспроизведение (продолжать
+    // старый фрагмент, показывая ошибку на табло, — вводит в заблуждение)
+    player.pause(); playing=false; syncPlayBtn();
+    setTrackNote("ОШИБКА ЗАГРУЗКИ: "+msg,true); throw new Error(msg);
+  }
+  const blob=await r.blob();
+  if(myseq!==seq) return;
+  if(url) URL.revokeObjectURL(url);
+  url=URL.createObjectURL(blob);
+  winStart=s; winEnd=e;
+  player.src=url;
+  await whenMeta();
+  if(myseq!==seq) return;
+  ready=true;
+  setTrackNote("дорожка: оригинальный S3 (audio-sessions)");
+}
+async function playAt(t){
+  if(!TOTAL) return;
+  t=Math.max(0,Math.min(TOTAL,t));
+  try{ await ensureWindow(t, player.ended||!ready); }catch(e){ return; }
+  player.currentTime=Math.max(0,(t-winStart)/1000);
+  try{ await player.play(); playing=true; playhead=t; syncPlayBtn(); }
+  catch(e){ setTrackNote("браузер: "+e.message,true); return; }
+}
+function pos(){
+  // готовое окно — позиция из плеера; окно не загружено — сохранённая
+  // позиция (перемотка НЕ сбрасывает позицию в ноль и не запускает
+  // воспроизведение сама)
+  return ready? winStart+player.currentTime*1000 : playhead;
+}
+function toggle(){
+  if(playing){ player.pause(); playing=false; syncPlayBtn(); }
+  else playAt(pos());
+}
+function seekTo(t,force){
+  t=Math.max(0,Math.min(TOTAL,t));
+  playhead=t;
+  if(!force && ready && t>=winStart+1500 && t<winEnd-30000){
+    player.currentTime=(t-winStart)/1000;
+  } else {
+    const was=playing;
+    ensureWindow(t,true).then(()=>{
+      if(ready){ player.currentTime=Math.max(0,(t-winStart)/1000);
+        if(was) player.play().catch(()=>{}); }
+    }).catch(()=>{});
+  }
+}
+/* бесшовная смена окна: новое окно начинается РОВНО с текущей позиции,
+   точка возобновления = позиция в момент запроса + время загрузки
+   (без отката и без пропуска аудио) */
+player.addEventListener("timeupdate",()=>{
+  if(!ready) return;
+  const t=pos();
+  if(t>=winEnd-LEAD_MS && t<TOTAL-1000 && !swap){
+    swap=true;
+    const s=Math.max(0,Math.min(TOTAL-WIN_MS,t));
+    const tAtSwap=t;
+    const t0=performance.now();
+    ensureWindow(s,true).then(()=>{
+      // ВАЖНО: смена player.src ОСТАНАВЛИВАЕТ элемент (paused=true всегда
+      // после src), поэтому player.paused здесь не индикатор намерения —
+      // индикатор это собственный флаг playing (ставится play/pause-событиями)
+      if(!playing){ swap=false; return; }
+      const elapsed=performance.now()-t0;
+      player.currentTime=Math.max(0,(tAtSwap+elapsed-s)/1000);
+      player.play().catch(()=>{ playing=false; syncPlayBtn(); });
+      swap=false;
+    }).catch(()=>{ swap=false; });
+  }
+});
+player.addEventListener("play",()=>{ playing=true; syncPlayBtn(); });
+player.addEventListener("pause",()=>{
+  const atEnd=player.ended||(isFinite(player.duration)&&player.currentTime>=player.duration-0.05);
+  if(playing && !atEnd){ playing=false; syncPlayBtn(); }
+});
+player.addEventListener("ended",()=>{ playing=false; syncPlayBtn(); });
+
+/* ================= навигация по блокам Nemotron =================
+   Показывается ОДИН блок за раз: от одной красной пунктирной границы до
+   следующей. Блоки — непрерывное покрытие потока [0, TOTAL) (разрывы
+   записи — wall-дыры, в потоке они не занимают времени). */
+function blockAt(t){
+  if(!blocks.length) return 0;
+  t=Math.max(0,Math.min(TOTAL-1,t));
+  let lo=0,hi=blocks.length-1,ans=0;
+  while(lo<=hi){ const mid=(lo+hi)>>1;
+    if(blocks[mid].t0<=t){ ans=mid; lo=mid+1; } else hi=mid-1; }
+  return ans;
+}
+/* показать блок i: обновляются сегменты, дорожки спикеров, чипы и
+   временной диапазон таймлайна; ВОСПРОИЗВЕДЕНИЕ НЕ ЗАТРАГИВАЕТСЯ
+   (окно аудио — отдельная механика, позиция сохраняется); транскрипция
+   НЕ ЗАТРАГИВАЕТСЯ (непрерывная лента всего дня: позиция прокрутки,
+   отрисованные строки и подсветка сохраняются). Данные блока — из
+   готовых по-блочных массивов (без повторной обработки JSON). */
+function showBlock(i,force){
+  if(!blocks.length) return;
+  i=Math.max(0,Math.min(blocks.length-1,i));
+  if(i===curBlock && !force) return;
+  curBlock=i;
+  const B=blocks[i];
+  view={t0:B.t0,t1:B.t1};
+  viewStack.length=0;
+  lastLane=-1; lastSegKey=null;
+  if(lastSegEl){ lastSegEl.classList.remove("tlSegNow"); lastSegEl=null; }
+  buildTimeline();
+  buildChips();
+  updateBlockNav();
+  updateZoomNote();
+  document.getElementById("metaLine").textContent=
+    `${DAILY.date} · ${DAILY.store31} · блок ${B.label} / ${blocks.length}`;
+}
+function updateBlockNav(){
+  const i=curBlock, B=blocks[i];
+  const w0=wallOf(B.t0), w1=wallOf(B.t1);
+  document.getElementById("blkInfo").textContent=
+    `${B.label} / ${blocks.length} · ` +
+    `${w0!=null?fmtWall(w0).slice(0,8):"—"}–${w1!=null?fmtWall(w1).slice(0,8):"—"} MSK`;
+  document.getElementById("blkInfo").title=
+    "блок Nemotron "+B.label+" · wall "+(w0!=null?fmtWall(w0):"—")+
+    "–"+(w1!=null?fmtWall(w1):"—")+" MSK · поток "+fmtStream(B.t0)+"–"+
+    fmtStream(B.t1);
+  const prev=document.getElementById("btnBlkPrev");
+  const next=document.getElementById("btnBlkNext");
+  prev.textContent=i>0?"◀ "+blocks[i-1].label:"◀ —";
+  prev.disabled=i<=0;
+  prev.title=i>0?"предыдущий блок Nemotron":"первый блок дня";
+  next.textContent=i<blocks.length-1?blocks[i+1].label+" ▶":"— ▶";
+  next.disabled=i>=blocks.length-1;
+  next.title=i<blocks.length-1?"следующий блок Nemotron":"последний блок дня";
+}
+/* переход к соседнему блоку: пауза — только смена отображаемого блока;
+   воспроизведение — перемотка к началу блока и продолжение (без
+   прерывания, позиция аудио = начало блока) */
+function stepBlock(d){
+  const i=Math.max(0,Math.min(blocks.length-1,curBlock+d));
+  if(i===curBlock) return;
+  // воспроизведение — перемотка к началу блока и продолжение (без
+  // прерывания); пауза — курсор тоже переводится к началу блока:
+  // позиция всегда остаётся ВНУТРИ отображаемого диапазона, и вся
+  // навигация (клик по словам/дорожкам/шкале) остаётся корректной
+  if(playing) playAt(blocks[i].t0);
+  else {
+    // ручное переключение в паузе: транскрипция НЕ прокручивается
+    // (подсветка следует за курсором, позиция прокрутки — за пользователем)
+    followSuppressUntil=performance.now()+800;
+    seekTo(blocks[i].t0, true);
+    showBlock(i);
+  }
+}
+document.getElementById("btnBlkPrev").onclick=()=>stepBlock(-1);
+document.getElementById("btnBlkNext").onclick=()=>stepBlock(+1);
+
+/* ================= единый таймлайн ТЕКУЩЕГО блока ================= */
+function vf(t){ return (t-view.t0)/(view.t1-view.t0); }
+function makeRow(label,color,cls,buildSegs,dataSpk){
+  const row=document.createElement("div");
+  row.className="tlRow"+(cls?" "+cls:"");
+  if(dataSpk!=null) row.dataset.spk=dataSpk;
+  const lab=document.createElement("div"); lab.className="tlLabel";
+  lab.style.color=color; lab.textContent=label;
+  const track=document.createElement("div"); track.className="tlTrack";
+  if(buildSegs) buildSegs(track);
+  track.onclick=(ev)=>{
+    if(justZoomed) return;
+    const rect=track.getBoundingClientRect();
+    const frac=Math.max(0,Math.min(1,(ev.clientX-rect.left)/rect.width));
+    seekTo(view.t0+frac*(view.t1-view.t0));
+  };
+  row.append(lab,track);
+  return row;
+}
+function spkObj(key){ return speakers.find(s=>s.key===key)||null; }
+function buildTimeline(){
+  const grid=document.getElementById("tlGrid");
+  const ruler=document.getElementById("tlRuler");
+  grid.innerHTML=""; ruler.innerHTML="";
+  const span=view.t1-view.t0;
+  const B=blocks[curBlock];
+  const bsegs=(B&&byBlockSegs[B.label])||[];
+  // --- ruler: АБСОЛЮТНОЕ wall-время (MSK); stream — в подсказке.
+  //     Подписи повёрнуты на 45° вверх; интервал тиков выбирается по
+  //     пиксельной ширине шкалы, чтобы подписи не налагались (при
+  //     нехватке — интервал растёт до 2 ч) ---
+  const steps=[1000,2000,5000,10000,15000,30000,60000,120000,300000,600000,
+               900000,1800000,3600000,7200000];
+  const rulerW=Math.max(120,ruler.clientWidth);
+  const maxTicks=Math.max(2,Math.floor(rulerW/44)); // ≥44 px на подпись
+  const step=steps.find(st=>span/st<=maxTicks)||steps[steps.length-1];
+  for(let t=Math.ceil(view.t0/step)*step;t<=view.t1;t+=step){
+    const x=vf(t)*100;
+    const tk=document.createElement("div"); tk.className="tlTick";
+    if(x>96) tk.classList.add("tlTickEnd"); // у правого края — не вылезать
+    tk.style.left=x+"%";
+    const w=wallOf(t);
+    tk.textContent=w!=null?fmtWall(w).slice(0,8):"·";
+    tk.title="wall "+(w!=null?fmtWall(w)+" MSK":"—")+
+      " · поток t+"+fmtStream(t)+" · клик — перемотка";
+    tk.onclick=()=>seekTo(t);
+    ruler.appendChild(tk);
+  }
+  // --- строка «аудио» (покрытие текущего блока) ---
+  {
+    const row=makeRow("аудио","#64748b","tlAudioRow",(track)=>{
+      const el=document.createElement("div"); el.className="tlSeg";
+      // аудио накрывает ВЕСЬ текущий блок (view ⊆ block) — вся ширина окна
+      const a=Math.max(0,vf(B.t0)), c=Math.min(1,vf(B.t1));
+      el.style.left=(a*100)+"%";
+      el.style.width=Math.max(0.02,(c-a)*100)+"%";
+      el.style.background="#93c5fd";
+      el.title="аудио: блок "+(B?B.label:"")+" · поток "+
+        (B?fmtStream(B.t0)+"–"+fmtStream(B.t1):fmtStream(0)+"–"+fmtStream(TOTAL))+
+        " · клик — перемотка в точку";
+      el.onclick=(ev)=>{
+        ev.stopPropagation(); if(justZoomed) return;
+        const rect=track.getBoundingClientRect();
+        const frac=Math.max(0,Math.min(1,(ev.clientX-rect.left)/rect.width));
+        seekTo(view.t0+frac*(view.t1-view.t0));
+      };
+      track.appendChild(el);
+    });
+    grid.appendChild(row);
+  }
+  // --- дорожки спикеров ТЕКУЩЕГО блока: 8 фиксированных горизонтальных
+  //     треков Speaker 1..Speaker 8 (display-номер ВНУТРИ блока;
+  //     нумерация изолирована и сбрасывается на каждой границе блока;
+  //     «Speaker 1» в разных блоках — обычно разные люди) ---
+  const maxDisp=bsegs.reduce((m,g)=>Math.max(m,g.spk||0),0);
+  const LANES=Math.max(8,maxDisp); // >8 только если блок выдал >8 спикеров
+  const soByKey={};
+  for(const sp of speakers) soByKey[sp.key]=sp;
+  for(let k=1;k<=LANES;k++){
+    const row=makeRow("Speaker "+k,"#374151","tlLaneRow",(track)=>{
+      for(const s of bsegs){
+        if(s.spk!==k) continue;
+        if(s.t1==null||s.t1<=view.t0||s.t0>=view.t1) continue;
+        const so=soByKey[s.seg+":"+s.spk];
+        const el=document.createElement("div"); el.className="tlSeg";
+        el.style.left=(vf(s.t0)*100)+"%";
+        el.style.width=Math.max(0.02,(vf(s.t1)-vf(s.t0))*100)+"%";
+        el.style.background=so?so.color:"#9ca3af";
+        el.dataset.t0=s.t0;
+        el.dataset.spk=s.seg+":"+s.spk;
+        el.dataset.key=s.seg+"|"+s.spk+"|"+s.t0+"|"+s.t1;
+        el.title=`${so?so.label:"S"+s.spk} (${s.seg}, model_id ${s.spk_model}, ` +
+          `глоб. id ${s.gid}): ` +
+          `${fmtWall(s.w0)}–${fmtWall(s.w1)} MSK · поток ${fmtStream(s.t0)}–`+
+          `${fmtStream(s.t1)} · conf ${s.conf}\n`+
+          `нумерация изолирована внутри блока ${s.seg}: спикер ${s.spk} не `+
+          `сопоставляется с другими блоками — в них тот же номер может быть `+
+          `другой человек (красный пунктир — граница блока; глобальный id `+
+          `дня — ${s.gid})`;
+        el.onclick=(ev)=>{ ev.stopPropagation(); if(justZoomed) return; playAt(s.t0); };
+        track.appendChild(el);
+      }
+    });
+    row.dataset.lane=k;
+    const lab=row.querySelector(".tlLabel");
+    lab.title=`Speaker ${k} — display-номер внутри блока ` +
+      "(нумерация изолирована, сбрасывается на каждой красной пунктирной " +
+      "линии). Клик по дорожке — перемотка.";
+    grid.appendChild(row);
+  }
+  // строка «слова» на таймлайне УДАЛЕНА: слова дня отображаются только
+  // в непрерывной транскрипции внизу (дорожки спикеров + сегменты
+  // диаризации на таймлайне сохранены, синхронизация — как прежде)
+  renderOverlayLines();
+  applyChipStates();
+}
+/* границы блоков Nemotron + РАЗРЫВЫ ЗАПИСИ + минуты / VAD-сессии.
+   Вид всегда ВНУТРИ одного блока, поэтому границы — только на краях
+   (левая/правая красная пунктирная линия текущего блока). */
+function renderOverlayLines(){
+  const ov=document.getElementById("tlOverlay");
+  ov.innerHTML="";
+  const span=view.t1-view.t0;
+  // ярлык у правого края не должен уходить за пределы карточки
+  const labX=x=>x>93?"translateX(calc(-100% - 4px))":"translateX(4px)";
+  // --- границы блоков: финализация Nemotron (красный пунктир, любой зум) ---
+  for(const B of boundaries){
+    // края допускаются: левая граница блока — на x=0, правая — на x=100
+    if(B.t0<view.t0-1||B.t0>view.t1+1) continue;
+    const x=vf(B.t0)*100;
+    const ln=document.createElement("div"); ln.className="tlBoundary";
+    ln.style.left=x+"%";
+    ln.title=
+      "Финализация Nemotron — конец блока "+B.from+" / начало блока "+B.to+
+      "\nwall "+(B.wall!=null?fmtWall(B.wall):"—")+" MSK · поток "+fmtStream(B.t0)+
+      "\nпоследняя VAD-сессия предыдущего блока: "+uid8(B.prevSid)+
+      "\nпервая VAD-сессия следующего блока: "+uid8(B.nextSid)+
+      " (wall-метки соседей могут перекрываться до 5450 ms — артефакт VAD, "+
+      "аудио не дублируется)\n"+
+      "stateful-сессия Nemotron изолирована на каждый блок; " +
+      "display-нумерация спикеров сбрасывается здесь\n"+
+      "клик — перемотка на границу";
+    ln.onclick=()=>seekTo(B.t0);
+    ov.appendChild(ln);
+    const lab=document.createElement("div"); lab.className="tlBoundaryLab";
+    lab.style.left=x+"%";
+    lab.style.transform=labX(x);
+    lab.textContent="граница "+B.from+"|"+B.to;
+    ov.appendChild(lab);
+  }
+  // --- РАЗРЫВЫ ЗАПИСИ (оранжевая двойная линия, любой зум) ---
+  for(const G of gapsStream){
+    // край допускается: разрыв на границе блока (x=0 или x=100) — видим
+    if(G.t0<view.t0-1||G.t0>view.t1+1) continue;
+    const x=vf(G.t0)*100;
+    const ln=document.createElement("div"); ln.className="tlGapLine";
+    ln.style.left=x+"%";
+    ln.title=
+      "РАЗРЫВ ИСХОДНОЙ ЗАПИСИ: "+(G.gap/1000).toFixed(2)+" s\n"+
+      "wall "+fmtWall(G.wallBefore)+" → "+fmtWall(G.wallAfter)+" MSK · "+
+      "поток "+fmtStream(G.t0)+"\n"+
+      "в потоке тишина НЕ вставляется: воспроизведение после линии "+
+      "продолжается со следующей непрерывной сессии (без сдвига)\n"+
+      "клик — перемотка на начало разрыва";
+    ln.onclick=()=>seekTo(G.t0);
+    ov.appendChild(ln);
+    const lab=document.createElement("div"); lab.className="tlGapLab";
+    lab.style.left=x+"%";
+    lab.style.transform=labX(x);
+    lab.textContent="разрыв "+(G.gap/1000).toFixed(0)+" s";
+    ov.appendChild(lab);
+  }
+  // серые пунктирные линии минут и их подписи УДАЛЕНЫ (визуальная
+  // перегрузка); данные минут из JSON не удалялись (массив minutes
+  // заполняется), просто не отображаются. На узкой шкале — тонкие
+  // границы VAD-сессий.
+  if(span<=180000){
+    for(const s of wallMap){
+      if(s.t0<view.t0 || s.t0>view.t1) continue;
+      const ln=document.createElement("div"); ln.className="tlSessLine";
+      ln.style.left=(vf(s.t0)*100)+"%";
+      ov.appendChild(ln);
+    }
+  }
+}
+/* ================= чипы спикеров ТЕКУЩЕГО блока (фильтр, без
+   статистики по словам) ================= */
+function buildChips(){
+  const B=blocks[curBlock]; if(!B) return;
+  const box=document.getElementById("spkChips"); box.innerHTML="";
+  const all=document.createElement("span"); all.className="spkChip all";
+  all.textContent="все";
+  all.title="показать всех спикеров блока "+B.label;
+  all.onclick=()=>{ hidden.clear(); applyChipStates(); };
+  box.appendChild(all);
+  for(const e of (B.speakerList||[])){
+    const key=B.label+":"+e.rank;
+    const el=document.createElement("span"); el.className="spkChip";
+    el.dataset.spk=key;
+    el.innerHTML=`<span class="dot" style="background:${spkColor(e.rank)}"></span>` +
+      `С${e.rank} · ${B.label}`;
+    el.title=`${B.label} · display ${e.rank} · model_id ${e.mid} · `+
+      `глоб. id дня ${B.gidOfModel[e.mid]??"—"} · `+
+      "нумерация изолирована внутри блока (между блоками не сопоставляется) · "+
+      "клик — скрыть/показать";
+    el.onclick=()=>{ hidden.has(key)?hidden.delete(key):hidden.add(key);
+      applyChipStates(); };
+    box.appendChild(el);
+  }
+}
+function applyChipStates(){
+  document.querySelectorAll("#spkChips .spkChip:not(.all)")
+    .forEach(c=>c.classList.toggle("off", hidden.has(c.dataset.spk)));
+  // дорожки содержат спикеров ОДНОГО (текущего) блока, но с разными
+  // display-номерами: гасим КОНКРЕТНЫЕ сегменты по ключу "блок:display",
+  // а не всю дорожку
+  document.querySelectorAll("#tlGrid .tlSeg[data-spk]")
+    .forEach(s=>s.classList.toggle("tlDim", hidden.has(s.dataset.spk)));
+  // транскрипция (весь день): гасим строки скрытых спикеров текущего
+  // блока; геометрия строк НЕ меняется — позиция прокрутки сохраняется
+  for(const [i,e] of trRendered){
+    e.el.classList.toggle("spkOff", hidden.has(linesAll[i].key));
+  }
+}
+
+/* ================= транскрипция: НЕПРЕРЫВНАЯ лента всего дня
+   (виртуализация) =================
+   Логически — весь день от первого слова до последнего: строки linesAll
+   считаются ОДИН раз при загрузке (группировка по «блок:спикер» +
+   разрыв >3 s). В DOM одновременно — только видимое окно строк (+буфер);
+   позиции строк — абсолютные по префиксным суммам измеренных высот.
+   Переключение блока Nemotron (сверху) транскрипцию НЕ трогает: позиция
+   прокрутки, отрисованные строки и подсветка сохраняются. */
+function groupLines(ws){
+  const out=[];
+  for(const w of ws){
+    const last=out[out.length-1];
+    const key=w.seg+":"+w.spk;
+    const gap=last? w.t0-last.t1 : Infinity;
+    // t0/t1 — stream-координаты (для перемотки/подсветки); w0/w1 —
+    // абсолютные wall (epoch ms, для отображения часов wall MSK)
+    if(!last || last.key!==key || gap>3000)
+      out.push({key,seg:w.seg,spk:w.spk,t0:w.t0,t1:w.t1,
+                w0:w.w0,w1:w.w1,ws:[w]});
+    else { last.ws.push(w); last.t1=Math.max(last.t1,w.t1);
+           last.w1=Math.max(last.w1,w.w1); }
+  }
+  return out;
+}
+function trRebuildPrefix(){
+  const n=linesAll.length;
+  trPrefix=new Array(n+1); trPrefix[0]=0;
+  for(let i=0;i<n;i++) trPrefix[i+1]=trPrefix[i]+lineH[i];
+  if(trInner) trInner.style.height=(trPrefix[n]+TR_PAD)+"px";
+}
+/* первый индекс, удовлетворяющий монотонному предикату (по prefix) */
+function trFindFirst(pred){
+  let lo=0,hi=linesAll.length,ans=linesAll.length;
+  while(lo<hi){ const mid=(lo+hi)>>1;
+    if(pred(mid)){ ans=mid; hi=mid; } else lo=mid+1; }
+  return ans;
+}
+/* строка у позиции scrollTop (верхняя видимая) */
+function trLineAt(top){
+  if(!linesAll.length) return -1;
+  return Math.max(0,Math.min(linesAll.length-1,
+    trFindFirst(k=>trPrefix[k+1]>top)));
+}
+/* довести строку i до центра окна (без scrollIntoView — позиция
+   управляется явно, чтобы не конфликтовать с ручным скроллом) */
+function trScrollToLine(i){
+  const H=trBox.clientHeight||400;
+  const max=trPrefix[linesAll.length]-H;
+  trBox.scrollTop=Math.max(0,Math.min(trPrefix[i]+lineH[i]/2-H/2,max));
+}
+function trBuildLine(i){
+  const ln=linesAll[i];
+  const el=document.createElement("div");
+  el.className="trLine"+(ln.spk>=1&&hidden.has(ln.key)?" spkOff":"");
+  el.dataset.idx=i;
+  el.style.top=trPrefix[i]+"px";
+  const so=spkObj(ln.key);
+  const col=so?so.color:"#9ca3af";
+  // ВАЖНО: ln.t0 — stream-координата (перемотка); ln.w0 — абсолютный
+  // wall epoch ms (отображение часов). Смешение шкал давало 00:00:00.000.
+  let html=
+    `<button class="trGo" data-t0="${ln.t0}" data-t1="${ln.t1}" `+
+    `title="к аудио сегмента: поток ${fmtStream(ln.t0)} · wall ${fmtWall(ln.w0)} MSK `+
+    `(перемотка к началу сегмента + воспроизведение; таймлайн перейдёт `+
+    `к нужному участку)">▶</button>`+
+    `<span class="trTime" title="wall ${fmtWall(ln.w0)}–${fmtWall(ln.w1)} MSK · `+
+    `поток ${fmtStream(ln.t0)}–${fmtStream(ln.t1)} · клик — перемотка">`+
+    `${fmtWall(ln.w0)}</span>`+
+    `<span class="trSpk" style="background:${ln.spk>=1?col+"22":"#e5e7eb"};`+
+    `color:${ln.spk>=1?col:"#6b7280"};border-color:${col}"`+
+    ` title="${so?so.label+" · model_id "+so.model+" · глоб. id "+so.gid:"?"} · `+
+    `поток ${fmtStream(ln.t0)} · клик — перемотка">`+
+    `${ln.spk>=1?(so?so.label:"S"+ln.spk):"?"}</span>`+
+    `<span class="trWords">`;
+  for(const w of ln.ws){
+    const nf=w.has_seg?"":" noseg";
+    html+=`<span class="trWord${nf}" data-wi="${w.__i}" data-w0="${w.t0}" `+
+      `title="${fmtWall(w.w0)}–${fmtWall(w.w1)} MSK · поток ${fmtStream(w.t0)}–${fmtStream(w.t1)} · `+
+      `блок ${w.seg} · ${w.method}${w.has_seg?"":" · нет сегмента Nemotron"} · клик — перемотка">`+
+      `${esc(w.text)}</span> `;
+  }
+  html+=`</span></div>`;
+  el.innerHTML=html;
+  el.querySelectorAll(".trWord").forEach(sp=>{
+    sp.onclick=()=>playAt(+sp.dataset.w0);
+  });
+  el.querySelectorAll(".trTime,.trSpk").forEach(e2=>{
+    e2.onclick=()=>{ if(ln.t0>=0) seekTo(ln.t0); };
+  });
+  el.querySelector(".trGo").onclick=()=>jumpToLine(i);
+  return el;
+}
+/* прогнать виртуализацию: отрисовать видимое окно (+буфер), убрать
+   ушедшее, измерить высоты новых строк и (если изменились)
+   скорректировать scrollTop так, чтобы верхняя видимая строка
+   не съехала. Вызывается при скролле (rAF) и после загрузки. */
+function trRender(){
+  if(!linesAll.length||!trInner) return;
+  const top=trBox.scrollTop, H=trBox.clientHeight||400, BUF=320, HYST=4;
+  let a=trFindFirst(k=>trPrefix[k+1]>top-BUF);
+  let b=trFindFirst(k=>trPrefix[k]>top+H+BUF)-1;
+  a=Math.max(0,a); b=Math.min(linesAll.length-1,b);
+  for(const [i,e] of [...trRendered]){
+    if(i<a-HYST||i>b+HYST){ e.el.remove(); trRendered.delete(i); }
+  }
+  const fresh=[];
+  for(let i=a;i<=b;i++){
+    if(trRendered.has(i)) continue;
+    const el=trBuildLine(i);
+    trInner.appendChild(el);
+    trRendered.set(i,{el});
+    fresh.push(i);
+  }
+  let changed=false;
+  for(const i of fresh){
+    const h=trRendered.get(i).el.offsetHeight||TR_EST;
+    if(h!==lineH[i]){ lineH[i]=h; changed=true; }
+  }
+  if(changed){
+    const ai=trLineAt(top);
+    const oldTop=trPrefix[ai];
+    trRebuildPrefix();
+    trBox.scrollTop+=trPrefix[ai]-oldTop;
+    for(const [i,e] of trRendered) e.el.style.top=trPrefix[i]+"px";
+  }
+  // переподсветить текущее слово, если его строка только что появилась
+  if(hl.wi>=0){
+    const e=trRendered.get(wordLine[hl.wi]);
+    if(e){
+      const sp=e.el.querySelector('.trWord[data-wi="'+hl.wi+'"]');
+      if(sp&&!sp.classList.contains("now")){
+        sp.classList.add("now"); hl.el=sp;
+      }
+      if(!e.el.classList.contains("active")){
+        e.el.classList.add("active"); hl.rowEl=e.el;
+      }
+    }
+  }
+}
+
+/* ================= переход от текста транскрипции к аудио сегмента =================
+   Кнопка ▶ рядом с текстом каждого сегмента. ТОТ ЖЕ механизм воспроизведения
+   (playAt = seek + загрузка аудио-окна + play; второй плеер НЕ создаётся).
+   Транскрипция — весь день, поэтому сегмент может быть в ЛЮБОМ блоке:
+   сначала показывается его блок (таймлайн), затем окно центрируется на
+   сегменте (не шире 10 мин, не уже 2 мин, внутри блока); сегмент
+   подсвечивается (flash 2.5 s + постоянная подсветка текущего сегмента
+   rAF-циклом); строка подсвечивается и автоскролл ведёт к ней. */
+function jumpToLine(idx){
+  if(!TOTAL||!linesAll.length) return;
+  const ln=linesAll[idx];
+  if(!ln||ln.t0<0) return;
+  const bi=blockAt(ln.t0);
+  if(bi!==curBlock) showBlock(bi);
+  const B=blocks[curBlock];
+  const inView=(ln.t0>=view.t0+4000 && ln.t0<=view.t1-4000) &&
+    (view.t1-view.t0)<=600000;
+  if(!inView){
+    const span=Math.max(120000,Math.min(view.t1-view.t0,600000));
+    let a=Math.max(B.t0,ln.t0-span/2), b=a+span;
+    if(b>B.t1){ b=B.t1; a=Math.max(B.t0,b-span); }
+    setView(a,b,true);
+  }
+  for(const el of document.querySelectorAll("#tlGrid .tlSeg[data-key]")){
+    const p=el.dataset.key.split("|");
+    if(+p[2]<ln.t1 && +p[3]>ln.t0){
+      el.classList.add("segFlash");
+      setTimeout(()=>el.classList.remove("segFlash"),2500);
+    }
+  }
+  const e=trRendered.get(idx);
+  if(e){
+    document.querySelectorAll("#transcript .trLine.active")
+      .forEach(r=>{ if(r!==e.el) r.classList.remove("active"); });
+    e.el.classList.add("active");
+    hl.rowEl=e.el;
+  }
+  playAt(ln.t0);
+}
+
+/* ================= rAF-цикл: часы, курсор, слово, спикер, АВТО-БЛОК =================
+   Транскрипция — непрерывная лента всего дня: текущее слово ищется по
+   ГЛОБАЛЬНОму отсортированному массиву words (не по блоку); подсветка
+   ставится на отрисованный элемент (виртуализация: строка может быть
+   вне DOM — тогда автоскролл доводит её до окна, если не идёт ручное
+   прокручивание). Блок Nemotron (сверху) при воспроизведении следует за
+   playhead; при паузе — за видимой строкой транскрипции. */
+function currentWordAt(t){
+  if(!words.length) return null;
+  let lo=0,hi=words.length-1,ans=-1;
+  while(lo<=hi){ const mid=(lo+hi)>>1;
+    if(words[mid].t0<=t){ ans=mid; lo=mid+1; } else hi=mid-1; }
+  // слова с t0<0 (wall внутри разрыва записи) — не считаются текущими
+  if(ans<0||words[ans].t0<0||t>=words[ans].t1) return null;
+  return words[ans];
+}
+function currentSegAt(t){
+  if(!segs.length) return null;
+  let lo=0,hi=segs.length-1,idx=-1;
+  while(lo<=hi){ const mid=(lo+hi)>>1;
+    if(segs[mid].t0<=t){ idx=mid; lo=mid+1; } else hi=mid-1; }
+  for(let k=Math.max(0,idx-4);k<=Math.min(segs.length-1,idx+4);k++){
+    const g=segs[k]; if(g.t0<=t && t<g.t1) return g;
+  }
+  return null;
+}
+function tick(){
+  requestAnimationFrame(tick);
+  if(playing && ready) playhead=pos();
+  // АВТОМАТИЧЕСКОЕ переключение блока: при воспроизведении отображаемый
+  // блок всегда = блок текущей позиции. Смена блока НЕ прерывает
+  // воспроизведение и НЕ сбрасывает позицию (окно аудио — отдельная
+  // механика); слова/дорожки/курсор/подсветка перестраиваются под новый
+  // блок и продолжают синхронизацию.
+  if(playing && blocks.length){
+    const bi=blockAt(playhead);
+    if(bi!==curBlock) showBlock(bi);
+  }
+  // часы
+  document.getElementById("clock").textContent="t+"+fmtStream(playhead);
+  document.getElementById("wallClock").textContent=fmtWall(wallOf(playhead))+" MSK";
+  // курсор
+  const ph=document.getElementById("tlPlay");
+  const track=document.querySelector("#tlGrid .tlTrack");
+  if(ph && track){
+    const wr=document.getElementById("tlWrap").getBoundingClientRect();
+    const tr=track.getBoundingClientRect();
+    ph.style.left=(tr.left-wr.left+Math.max(0,Math.min(1,vf(playhead)))*tr.width)+"px";
+  }
+  // текущее слово (непрерывная транскрипция всего дня)
+  const w=currentWordAt(playhead);
+  const wi=w?w.__i:-1;
+  if(wi!==hl.wi){
+    if(hl.el) hl.el.classList.remove("now");
+    if(hl.rowEl){ hl.rowEl.classList.remove("active"); hl.rowEl=null; }
+    hl.wi=wi; hl.el=null;
+    const now=performance.now();
+    // ручное прокручивание транскрипции (wheel/keys/touch в течение
+    // последних 2.2 s) подвешивает автоскролл: пользователь смотрит,
+    // куда хочет; воспроизведение при этом НЕ трогается
+    const canFollow=autoFollow&&now>userScrollUntil&&now>followSuppressUntil;
+    if(w){
+      const li=wordLine[wi];
+      let e=trRendered.get(li);
+      if(!e&&canFollow) trScrollToLine(li); // строка вне окна — ведём к ней
+      e=trRendered.get(li);
+      if(e){
+        const sp=e.el.querySelector('.trWord[data-wi="'+wi+'"]');
+        if(sp){ sp.classList.add("now"); hl.el=sp; }
+        e.el.classList.add("active"); hl.rowEl=e.el;
+        if(canFollow){
+          const r=e.el.getBoundingClientRect(), br=trBox.getBoundingClientRect();
+          if(r.top<br.top+16||r.bottom>br.bottom-16) trScrollToLine(li);
+        }
+      }
+    }
+  }
+  // текущий спикер (сегмент под курсором; иначе — спикер текущего слова);
+  // нумерация изолирована по блокам: key = "blkNN:display"
+  const g=currentSegAt(playhead);
+  const lkey=(g&&g.spk>=1)?g.seg+":"+g.spk
+    :(w&&w.spk>=1?w.seg+":"+w.spk:null);
+  const laneNo=(g&&g.spk>=1)?g.spk:(w&&w.spk>=1?w.spk:null);
+  const lzero=(g&&g.spk===0)||(w&&w.spk===0);
+  if(lkey!==lastLane){
+    lastLane=lkey;
+    document.querySelectorAll("#tlGrid .tlRow[data-lane]")
+      .forEach(r=>r.classList.toggle("tlActive",
+        laneNo!=null && +r.dataset.lane===laneNo));
+    const el=curSpkEl;
+    if(el){
+      if(lkey){
+        const so=spkObj(lkey);
+        el.textContent="текущий: "+(so?so.label:lkey);
+        el.style.color=so?so.color:"#6b7280";
+        el.title="model_id "+(g?g.spk_model:(w?w.spk_model:null))+
+          " · глоб. id "+(g?g.gid:(w?w.gid:null))+
+          " · изолировано внутри блока";
+      } else {
+        el.textContent=lzero?"текущий: ? (не определён)":"текущий: —";
+        el.style.color="#9ca3af"; el.title="";
+      }
+    }
+  }
+  // постоянная подсветка ТЕКУЩЕГО сегмента на таймлайне (дорожка =
+  // display-номер; key = блок|display|t0|t1; после зума/перестройки
+  // элемент может отсутствовать — тогда подсветка просто не видна,
+  // данные не затрагиваются)
+  const segKey=g?g.seg+"|"+g.spk+"|"+g.t0+"|"+g.t1:null;
+  if(segKey!==lastSegKey){
+    if(lastSegEl){ lastSegEl.classList.remove("tlSegNow"); lastSegEl=null; }
+    lastSegKey=segKey;
+    if(segKey) lastSegEl=
+      document.querySelector('#tlGrid .tlSeg[data-key="'+segKey+'"]');
+    if(lastSegEl) lastSegEl.classList.add("tlSegNow");
+  }
+}
+
+/* ================= зум / панорама (внутри текущего блока) ================= */
+const viewStack=[];
+function updateZoomNote(){
+  const B=blocks[curBlock];
+  document.getElementById("zoomNote").textContent=viewStack.length
+    ? `zoom: ${fmtStream(view.t0)}–${fmtStream(view.t1)} ` +
+      `(${Math.round((view.t1-view.t0)/60000)} мин; уровней: ${viewStack.length})`
+    : `шкала: весь блок ${B?B.label:"—"}`;
+}
+function setView(t0,t1,push){
+  if(!TOTAL) return;
+  const B=blocks[curBlock]||{t0:0,t1:TOTAL};
+  // зум/панорама НЕ выходят за границы текущего блока (один блок —
+  // одна шкала; соседние блоки — кнопки ◀/▶)
+  t0=Math.max(B.t0,Math.min(t0,B.t1-5000));
+  t1=Math.min(B.t1,Math.max(t1,t0+5000));
+  if(push) viewStack.push({t0:view.t0,t1:view.t1});
+  view={t0,t1};
+  buildTimeline(); updateZoomNote();
+}
+document.getElementById("btnZoomIn").onclick=()=>{
+  const tm=(view.t0+view.t1)/2, sp=(view.t1-view.t0)/3;
+  setView(tm-sp/2,tm+sp/2,true);
+};
+document.getElementById("btnZoomOut").onclick=()=>{
+  const tm=(view.t0+view.t1)/2, sp=(view.t1-view.t0)*1.5;
+  setView(tm-sp/2,tm+sp/2,false);
+};
+document.getElementById("btnZoomFit").onclick=()=>{
+  const B=blocks[curBlock]; if(!B) return;
+  viewStack.length=0; view={t0:B.t0,t1:B.t1};
+  buildTimeline(); updateZoomNote();
+};
+document.getElementById("btnFollow").onclick=()=>{
+  const w=currentWordAt(playhead);
+  if(w) trScrollToLine(wordLine[w.__i]);
+};
+document.getElementById("btnAutoFollow").onclick=(e)=>{
+  autoFollow=!autoFollow;
+  e.target.classList.toggle("on",autoFollow);
+  e.target.textContent=autoFollow?"Автоскролл: вкл":"Автоскролл: выкл";
+};
+/* кнопка рядом с текстом: тот же toggle(), что и основной плеер — один
+   аудиоплеер, одно состояние; подпись/класс синхронизирует syncPlayBtn() */
+document.getElementById("btnStopNear").onclick=()=>toggle();
+document.getElementById("btnPlayStart").onclick=()=>playAt(0);
+
+/* зум рамкой + колесо */
+let selStartX=null, selEl=null;
+document.getElementById("tlGrid").addEventListener("mousedown",(ev)=>{
+  if(ev.button!==0) return; selStartX=ev.clientX;
+});
+document.addEventListener("mousemove",(ev)=>{
+  if(selStartX==null) return;
+  if(!selEl && Math.abs(ev.clientX-selStartX)>=5){
+    selEl=document.createElement("div"); selEl.className="tlSel";
+    document.getElementById("tlWrap").appendChild(selEl);
+  }
+  if(selEl){
+    const wr=document.getElementById("tlWrap").getBoundingClientRect();
+    selEl.style.left=(Math.min(selStartX,ev.clientX)-wr.left)+"px";
+    selEl.style.width=Math.abs(ev.clientX-selStartX)+"px";
+  }
+});
+document.addEventListener("mouseup",(ev)=>{
+  if(selStartX==null) return;
+  const dx=ev.clientX-selStartX;
+  if(selEl && Math.abs(dx)>=5){
+    const tr=document.querySelector("#tlGrid .tlTrack");
+    if(tr){
+      const r=tr.getBoundingClientRect();
+      const f0=Math.max(0,Math.min(1,(Math.min(selStartX,ev.clientX)-r.left)/r.width));
+      const f1=Math.max(0,Math.min(1,(Math.max(selStartX,ev.clientX)-r.left)/r.width));
+      justZoomed=true; setTimeout(()=>{justZoomed=false;},0);
+      setView(view.t0+f0*(view.t1-view.t0), view.t0+f1*(view.t1-view.t0), true);
+    }
+    selEl.remove(); selEl=null;
+  } else if(selEl){ selEl.remove(); selEl=null; }
+  else if(Math.abs(dx)<5){ // простой клик по grid (не по seg) — seek
+    const tr=document.querySelector("#tlGrid .tlTrack");
+    if(tr){
+      const r=tr.getBoundingClientRect();
+      if(ev.clientX>=r.left && ev.clientX<=r.right &&
+         !ev.target.closest(".tlSeg"))
+        seekTo(view.t0+((ev.clientX-r.left)/r.width)*(view.t1-view.t0));
+    }
+  }
+  selStartX=null;
+});
+document.getElementById("tlWrap").addEventListener("dblclick",()=>{
+  const B=blocks[curBlock]; if(!B) return;
+  viewStack.length=0; view={t0:B.t0,t1:B.t1};
+  buildTimeline(); updateZoomNote();
+});
+document.getElementById("tlWrap").addEventListener("wheel",(ev)=>{
+  ev.preventDefault();
+  const tr=document.querySelector("#tlGrid .tlTrack"); if(!tr) return;
+  const r=tr.getBoundingClientRect();
+  const mx=ev.clientX-r.left; if(mx<0||mx>r.width) return;
+  const tAtMouse=view.t0+(mx/r.width)*(view.t1-view.t0);
+  const f=Math.exp(-ev.deltaY*0.0012);
+  const span=(view.t1-view.t0)*f;
+  const frac=(tAtMouse-view.t0)/(view.t1-view.t0);
+  let t0=tAtMouse-frac*span;
+  t0=Math.max(0,Math.min(TOTAL-span,t0));
+  setView(t0,t0+span,false);
+},{passive:false});
+
+/* ================= синхронизация транскрипции <-> блок Nemotron =================
+   Прокрутка транскрипции (в ПАУЗЕ): верхняя видимая строка → её время →
+   блок Nemotron → верхняя область переключается автоматически. Позиция
+   прокрутки НЕ меняется (showBlock транскрипцию не трогает). При
+   ВОСПРОИЗВЕДЕНИИ блок следует за курсором (source of truth), а
+   ручное прокручивание подвешивает автоскролл на 2.2 s — конфликтов
+   между ручной навигацией и воспроизведением нет. */
+trBox.addEventListener("scroll",()=>{
+  if(trScrollRAF) return;
+  trScrollRAF=requestAnimationFrame(()=>{
+    trScrollRAF=0;
+    trRender();
+    if(!playing){
+      const i=trLineAt(trBox.scrollTop);
+      if(i>=0){
+        const b=blockAt(linesAll[i].t0>=0?linesAll[i].t0:0);
+        if(b!==curBlock) showBlock(b);
+      }
+    }
+  });
+});
+trBox.addEventListener("wheel",
+  ()=>{ userScrollUntil=performance.now()+2200; },{passive:true});
+trBox.addEventListener("touchmove",
+  ()=>{ userScrollUntil=performance.now()+2200; },{passive:true});
+trBox.addEventListener("keydown",ev=>{
+  if(["ArrowUp","ArrowDown","PageUp","PageDown","Home","End"," "].includes(ev.key))
+    userScrollUntil=performance.now()+2200;
+});
+
+/* ================= загрузка файла (универсально: без захардкоженных
+   дат/магазинов) =================
+   daily JSON — СТОЯТЕЧНЫЙ артефакт 24/7-сервиса (read-only): inference
+   при открытии = 0, модели не вызываются, пересчётов нет. Корневая папка,
+   магазин и дата выбираются пользователем; «Загрузить» — ЕДИНСТВЕННЫЙ
+   ручной триггер загрузки (селекторы только выбирают, не загружают).
+   Payload — slim (без audio_pieces: нужен только backend-аудио). */
+let LOAD_SEQ=0;
+function findFile(store31,date){
+  return (loadList._files||[]).find(f=>f.store31===store31&&f.date===date)||null;
+}
+async function loadFile(){
+  const store31=document.getElementById("storeSel").value;
+  const date=document.getElementById("dateSel").value;
+  if(!store31||!date) return;
+  const mySeq=++LOAD_SEQ;
+  let f=findFile(store31,date);
+  if(!f){ // файл мог появиться после последнего /api/list — перечитать
+    await loadList(); if(mySeq!==LOAD_SEQ) return;
+    f=findFile(store31,date);
+    if(!f){
+      document.getElementById("metaLine").textContent=
+        "daily JSON не найден в хранилище: "+store31+"/"+date+".json";
+      return;
+    }
+  }
+  const abs=f.path;
+  setTrackNote("загрузка "+abs+"…");
+  document.getElementById("metaLine").textContent="загрузка "+abs+"…";
+  try{
+    const r=await api("/api/open?slim=1&path="+encodeURIComponent(abs));
+    if(mySeq!==LOAD_SEQ) return;
+    // остановить воспроизведение предыдущего файла
+    player.pause(); playing=false; swap=false; syncPlayBtn();
+    seq++; if(url){ URL.revokeObjectURL(url); url=null; }
+    ready=false; winStart=0; winEnd=0;
+    try{ player.removeAttribute("src"); player.load(); }catch(_){}
+    FILE_PATH=abs; FILE_SHA=r.sha256||"";
+    playhead=0; hidden.clear();
+    buildFromDaily(r.data);
+    // непрерывная транскрипция: сброс виртуализации на новый файл
+    // (высоты строк, префиксные суммы, отрисованные строки, скролл)
+    lineH=new Array(linesAll.length).fill(TR_EST);
+    trRebuildPrefix();
+    trRendered.forEach(e=>e.el.remove());
+    trRendered.clear();
+    hl.wi=-1; hl.el=null; hl.rowEl=null;
+    trBox.scrollTop=0;
+    document.getElementById("trTitle").textContent=
+      `Транскрипция — весь день ${r.data.date} · ${words.length} слов · `+
+      `${linesAll.length} строк (в DOM — видимое окно)`;
+    trRender();
+    renderFileNote();
+    showBlock(0,true);
+    setTrackNote("загружено: "+r.data.date+" · оригинальный S3-аудио · inference=0");
+  }catch(e){
+    if(mySeq!==LOAD_SEQ) return;
+    document.getElementById("metaLine").textContent=
+      "ошибка загрузки "+abs+": "+((e&&e.message)||e);
+    setTrackNote("ошибка загрузки: "+((e&&e.message)||e),true);
+  }
+}
+document.getElementById("btnLoad").onclick=loadFile;
+// селекторы ТОЛЬКО выбирают (не загружают): единственная точка загрузки —
+// кнопка «Загрузить» (+ автозагрузка при первом открытии страницы)
+document.getElementById("storeSel").onchange=()=>{
+  fillDates(document.getElementById("storeSel").value,null);
+};
+document.getElementById("rootSel").onchange=()=>{
+  loadList().catch(e=>{
+    document.getElementById("rootNote").textContent=
+      "ошибка перечитания списка: "+((e&&e.message)||e);
+    document.getElementById("rootNote").style.color="#b91c1c";
+  });
+};
+/* добавление корневой папки — безопасный механизм backend (POST /api/roots:
+   только области сканирования, только папки со схемой
+   <store31>/<YYYY-MM-DD>.json; произвольного доступа к ФС нет) */
+document.getElementById("btnAddRoot").onclick=async ()=>{
+  const path=document.getElementById("rootInput").value.trim();
+  const note=document.getElementById("rootNote");
+  if(!path){
+    note.textContent="введите абсолютный путь к папке";
+    note.style.color="#b91c1c"; return;
+  }
+  note.textContent="добавляю папку…"; note.style.color="#6b7280";
+  try{
+    const r=await (await fetch("/api/roots",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({path})})).json();
+    if(!r.ok) throw new Error(r.error||"ошибка backend");
+    await loadRoots();
+    await loadList();
+    document.getElementById("rootSel").value=path;
+    note.textContent="папка добавлена и просканирована";
+    note.style.color="#15803d";
+  }catch(e){
+    note.textContent="не добавлено: "+((e&&e.message)||e);
+    note.style.color="#b91c1c";
+  }
+};
+
+/* ================= init ================= */
+(async function init(){
+  try{ await loadRoots(); }
+  catch(e){
+    document.getElementById("metaLine").textContent=
+      "ошибка загрузки списка папок: "+((e&&e.message)||e);
+  }
+  try{ await loadList(); }
+  catch(e){
+    document.getElementById("metaLine").textContent=
+      "ошибка загрузки списка: "+((e&&e.message)||e);
+  }
+  if(loadList._files&&loadList._files.length) loadFile();
+  // debug-хук для функциональных проверок (Playwright/DOM)
+  window.__dd8025={
+    get playhead(){return playhead;}, get playing(){return playing;},
+    get ready(){return ready;}, get TOTAL(){return TOTAL;},
+    get file(){return FILE_PATH;}, get sha(){return FILE_SHA;},
+    get words(){return words;}, get segs(){return segs;},
+    get speakers(){return speakers;}, get view(){return view;},
+    get curBlock(){return curBlock;}, get blocks(){return blocks;},
+    get winStart(){return winStart;}, get winEnd(){return winEnd;},
+    get linesAll(){return linesAll;},
+    get trInfo(){
+      return {scrollTop:trBox.scrollTop,
+        rendered:trRendered.size, lines:linesAll.length,
+        words:words.length, totalH:trPrefix[linesAll.length]};},
+    playAt, seekTo, toggle, wallOf, wallToStream, loadFile, showBlock,
+    blockAt, stepBlock, trScrollToLine, trLineAt,
+  };
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

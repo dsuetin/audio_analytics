@@ -2,7 +2,607 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
-> Последнее обновление: 2026-11-26 (**P1 SPEAKER IDENTITY: ГОТОВО —
+> Последнее обновление: 2026-12-07 (**параллельное воспроизведение по ЦЕЛЫМ
+> 30-s VAD-сессиям `scripts/reproduce_daily_report_parallel.py` — 12-05:
+> 78.56 s, контент побайтово = референсу; + функция
+> `scripts/reproduce_daily_report.py` + причина зависания 12-04 + Compose-аудит
+> SE-AGCNet/MossFormer2**): (1) функция — одна команда
+> `python3 scripts/reproduce_daily_report.py --date D --store S`: полный день
+> тем же OneShot (discovery→spool→Parakeet→Nemotron→merge→finalize) в
+> изоляции (scratch-БД/каталог `reports/diarization_repro_<YYYYMMDD>/`/
+> art-бакет; аудио read-only), реальный прогресс из БД (фаза, %, ASR/Nem
+> done/total, elapsed, ETA, ошибки) + контролируемые лимиты
+> (`--stall-min` 30 / `--max-runtime-min` 360 / запрет пустого exit 0),
+> после — size/SHA256/cmp с эталоном; `--register-viewer PORT` добавляет
+> каталог корнем в Viewer :8025 (безопасный POST /api/roots). Побайтовая
+> проверка 12-01 — **PASS**: полный день (690/690 ASR, 13/13 Nem/merge,
+> finalize #1, store_days=finalized, 0 ошибок), вывод функции
+> `reports/diarization_repro_20261201/…/2026-12-01.json` побайтово идентичен
+> эталону (22 059 097 B, SHA `7dd79078…209f`, `cmp` 0 различий, эталон не
+> изменён), каталог зарегистрирован корнем в Viewer :8025; детали —
+> `docs/diarization_service/EXACT_DAILY_REPORT_REPRODUCTION.md` §3.3. (2)
+> Зависание 12-04 (`run-276c36b9cd4d`, production-БД) — ПРИЧИНА ДОКАЗАНА:
+> обработчик ошибок `asr_worker.py` (except в process_one) строил SQL
+> `SET status=pending` БЕЗ кавычек (f-string) → при первой ошибке минуты
+> (m86, s1b2, q_asr 115174; 21:41:19.980, строка
+> `WARNING asr worker: column "pending" does not exist` — единственная в
+> логе) сам обработчик падал, строка оставалась `active` вечно → блок 2 не
+> закрылся → nem/merge не пошли → one-shot молча ждал вечно (10+ ч, все
+> треды спят; заблокированных транзакций нет). Исправлено (bind mount,
+> со старта следующего контейнера; success-path не тронут): статус —
+> параметр `SET status=%s` (asr+nem worker), `_requeue_stale()` (active
+> старше 15 мин при пустой очереди → pending; nem: блок → ready),
+> `DD_ONE_SHOT_MAX_MIN` (дефолт 360, exit 3 вместо тишины) + диагностика
+> ожидания в лог. Разблокировка 12-04 — вручную (§4.1 отчёта); активный
+> процесс не трогался. (3) Compose-аудит: SE-AGCNet/MossFormer2 в активной
+> конфигурации — ТОЛЬКО в `triton-audio-ai` (`--load-model` + healthcheck,
+> 4 модели) и в `docker-compose.experimental.yml` (`exp_pipeline`,
+> EXP_TRITON_HTTP/GRPC = порты triton-audio-ai); ИСПОЛЬЗУЮТСЯ exp_pipeline
+> (enhance/diar/orchestrator), daily-diarization их не вызывает →
+> **удаление НЕ выполнено** (зависимость живой), веса/контейнеры не тронуты.
+> Ранее 2026-12-06 (**one-shot validation 2026-12-01 —
+> PASS, 0 diffs; параллельный S3 spool**): текущий one-shot-код точно
+> воспроизводит эталонный daily JSON 12-01 (МинВоды): `DD_FORCE_REFINALIZE`
+> на копии БД `daily_dd_nofilter_validation` (инференс переиспользуется из
+> БД, JSON собирается после-редакционным кодом — НЕ тавтология: эталон
+> собран снапшотом 15:05 MSK 05.12, код правили 19:25–19:48). Пословно:
+> 23 227 слов (speaker/text/start/end/method, порядок), 7 432 сегмента,
+> 1 344 vad_sessions, 28 831 audio_pieces, gaps/summary — ВСЁ совпало;
+> различий только в 3 структурных метаполях (`generated_at_ms`,
+> `processing.finalized_at`, `processing.n_finalizations`) —
+> задокументированы. Эталон не тронут (sha `7dd79078…`, mtime, БД, S3
+> `diarization-daily`). Результат:
+> `reports/diarization_daily_validation_20261201/…/2026-12-01.json`;
+> машина-читаемое сравнение:
+> `docs/diarization_service/comparison_20261201.json`; отчёт:
+> `docs/diarization_service/ONE_SHOT_VALIDATION_20261201.md`. S3 spool:
+> серийный GET → ограниченный пул (`DD_SPOOL_DOWNLOAD_WORKERS`, дефолт 8;
+> 1 = серийно, для A/B); результат побайтово идентичен (pcm_sha256 всех
+> сессий serial == parallel); замер: чистая загрузка 596→876 req/s
+> (1.47×), полный spool 3.75→3.22 s (1.16×), потолок ~880 req/s — minio
+> (16 воркеров без прироста). Бенч:
+> `daily-diarization/scripts/bench_s3_download.py`. Ограничение:
+> GPU-инференс не переигрывался (~5.6 ч); инференс верифицирован отдельно
+> 05.12 (v6b 37/37 PASS vs эталон exp_stage1).
+> Legacy-уборка пост-`original_no_filter` — завершена: удалено 8
+> доказанно неиспользуемых компонентов (~14,6 ГБ, бэкапы в
+> `backups/legacy_cleanup_20261206/`): 6 старых compose (n01/prod/t3/t5/
+> test-g/test) + `diarization-triton/` и `diarization-triton-275/`
+> (завершённые Triton-эксперименты GPU-1; root-owned venv 6 ГБ удалён
+> одноразовым alpine-контейнером, runtime проекта не тронут). Сохранены:
+> `daily_diarization/` (live-зависимость `exp_stage1`),
+> `docker-compose.experimental.yml` (historical one-day канал),
+> realtime-архитектура, `models/`, живые БД/образы/томы. Аудит:
+> `docs/diarization_service/DIARIZATION_LEGACY_CLEANUP_AUDIT.md`.
+> Ранее 2026-12-06 (**Viewer :8025 v5 — непрерывная
+> транскрипция ВЕСЬ ДЕНЬ внизу + визуальная очистка таймлайна блока**):
+> нижняя область — одна непрерывная лента дня (от первого слова до
+> последнего, без разбивки на блоки) с виртуализацией: в DOM — только
+> видимое окно строк (01.12: 3 283 строки / 23 227 слов логически, ~29
+> строк в DOM); верхняя область — по-прежнему ОДИН текущий блок
+> Nemotron (таймлайн, дорожки спикеров, чипы). Синхронизация
+> независима: прокрутка ленты в паузе переключает верхний блок по
+> верхней видимой строке (позиция прокрутки НЕ сбрасывается); ручное
+> ◀/▶ не двигает ленту; при воспроизведении блок следует за курсором
+> (без прерывания аудио), подсветка слова/строки движется по
+> непрерывной ленте, автоскролл ведёт за словом, wheel подвешивает
+> автоскролл на 2.2 s (аудио не трогается). Очистка таймлайна: слова
+> с дорожек спикеров убраны (остались дорожки + сегменты диаризации);
+> серые пунктирные вертикали минут + подписи убраны (данные JSON не
+> тронуты); красные границы Nemotron и оранжевые разрывы сохранены;
+> подписи времени повёрнуты на 45° вверх, интервал тиков
+> автоматический (≥44 px на подпись, шаг до 6 ч) — без наложений.
+> Механика `showBlock` больше не перестраивает транскрипцию (данные —
+> один раз при загрузке: `linesAll`/`wordLine`/`lineH`/`trPrefix`);
+> чипы — только opacity, без rebuild. Backend `viewer.py` без
+> изменений (slim payload, roots, stream_audio — v4); изменён только
+> `dd_viewer/viewer.html`. Механика воспроизведения (окно 300 s,
+> бесшовная смена src, разрывы без тишины) — без изменений.
+> Верификация: 25/25 PASS на живом 8025 (реальный 01.12 JSON): лента
+> = весь день, скролл→блок, ручной switch без сброса скролла,
+> курсор/подсветка синхронны (подсвеченное слово сверено с playhead),
+> авто-switch на границе с плотной речью (blk11|blk12, speech-gap
+> 0.6 s) без прерывания, wheel при воспроизведении (подвешивание
+> 2.2 s → возобновление), seek/клик по слову, разрыв 302 s
+> 17:03:32→17:08:40 MSK без прерывания, «Загрузить» 02.12 (12 блоков,
+> 26 832 слов) — универсальность; 0 ошибок JS. Perf (01.12): первый
+> рендер 1 785 → 197 ms, DOM 3 577 → 711. Факты данных: первое слово
+> дня на t≈11.8 s (не t=0); тишина у некоторых границ (до 114 s) —
+> auto-switch тестируется на самой плотной границе. Изоляция: 8024 не
+> тронут (pid 1360759, HTTP 200), sha256 JSON не изменились
+> (7dd79078… / ebe4b802…), inference = 0. Детали:
+> `docs/diarization_service/viewer_8025_whole_day_transcript_2026-12-06.md`;
+> тест: `/tmp/opencode/test_8025_v5.py` (25 проверок).
+> Ранее 2026-12-06 (Viewer :8025 v4 — режим «один блок Nemotron»,
+> быстрый загруз, безопасный выбор папки): 8025 показывает
+> ровно ОДИН блок Nemotron за раз (view = [block.t0, block.t1], красные
+> пунктирные границы на обеих краях), кнопки ◀/▶ (пауза — курсор к началу
+> блока; воспроизведение — перемотка к началу + продолжение), АВТО-
+> переключение при Play по `blockAt(playhead)` в rAF-цикле БЕЗ прерывания
+> воспроизведения (окно аудио 300 s + бесшовная смена src — механика v3/8024
+> без изменений). Удалены: статистический блок (число слов дня/по спикерам)
+> и вседневная таблица слов/8 спикеров — таймлайн/транскрипция/дорожки/чипы
+> строятся ТОЛЬКО для текущего блока (данные — готовые по-блочные массивы,
+> обработанные ОДИН раз при загрузке). Загрузка: `GET /api/open?slim=1`
+> (без `audio_pieces` — UI их не использует; 22.3 → 10.0 МБ, −55%) +
+> `GET/POST /api/roots` (безопасное добавление корневой папки: только
+> области сканирования — корень репозитория и home, realpath против
+> symlink-выхода, каталог содержит ≥1 `<store31>/<YYYY-MM-DD>.json`;
+> произвольного доступа к ФС нет). UI-цепочка: Папка → Магазин (только этой
+> папки) → Дата → «Загрузить» (единственный ручной триггер; inference = 0).
+> Perf (измерено до/после, 01.12): первый рендер 2 691 → 1 785 ms (−34%),
+> DOM 85 128 → 3 577 элементов (−96%), `/api/open` 199 → 73 ms.
+> Верификация: функциональный тест 22/22 PASS на живом 8025 (реальный
+> 01.12 JSON): view == границы blk01 из JSON, слова 1 188 (не 23 227 дня),
+> prev/next, авто-switch без прерывания (playing на всех сэмплах),
+> sync слово/строка/дорожка, клик по слову, разрыв 302 s
+> 17:03:32→17:08:40 MSK без прерывания, «Загрузить» 02.12 (12 блоков) —
+> универсальность; 0 ошибок JS. Изоляция: 8024 не тронут, sha256 JSON
+> 12-01/12-02 не изменились, inference = 0. Детали:
+> `docs/diarization_service/viewer_8025_block_mode_2026-12-06.md`; тесты:
+> `/tmp/opencode/test_8025_block.py`, `/tmp/opencode/perf_8025.py`.
+> Ранее 2026-12-06 (Viewer :8025 v3 — ПОЛНАЯ функциональная реплика
+> stream-плеера 8024 — синхронное воспроизведение оригинального аудио,
+> движущийся таймлайн-курсор, подсветка сегментов/спикеров/текста;
+> `/api/stream_audio` byte-exact; 45/45 PASS, 0 ошибок консоли;
+> обоснование различия сегментов 01.12 8024 vs 8025 — покрытие после
+> разрыва, а не данные:
+> `docs/diarization_service/viewer_8024_8025_comparison_2026-12-01.md`).
+> Ранее 2026-12-06 (утро) (Viewer v2 — универсальный Viewer daily-JSON на
+> :8025 — реализован и верифицирован**): `dd_viewer/` v2 — универсальный:
+> магазины/даты НЕ захардкожены, `/api/list` перечитывает корневые
+> каталоги (`<root>/<store31>/<YYYY-MM-DD>.json`) при каждом запросе —
+> новый JSON появляется без кода/рестарта (проверено); UI 1:1 по
+> эталону 8024 (`exp_ctrl_stand/static/index.html`: светлая тема,
+> те же классы/компоненты, спикеры-чипы, сессии→блоки→сегменты,
+> ▶-механика) + карточка «Весь день» (календарные сутки, абсолютное
+> время MSK, разрывы >5 s красным, без склейки/тишины/сдвига);
+> `/api/daily_audio` — оригинальный S3-аудио для абсолютного wall-окна
+> (конкатенация `audio_pieces`, без тишины; разрыв → явная 502).
+> Независимая S3-земля 02.12 (МинВоды): 31 429 объектов = 31 429
+> `audio_pieces` JSON (set 1:1, dur 0 расхождений, 41 875.2 с diff 0.00);
+> разрывов >5 с: **0** (макс 3 250 мс); per-chunk ts_ms old-service —
+> единственный разрыв >5 с: 6.20 с 07:35:09.034→07:35:15.234 MSK в
+> первой VAD-сессии (внутри-сессионная wall-дыра, свойство формата
+> JSON); ожидание «два разрыва >5 с» — это разрывы 01.12
+> (17:03:36→17:08:38, 302 с; 19:07:52.750→19:11:28, 215.25 с), на 02.12
+> их нет. AGENTS.md: правило 7 — постоянные правила Viewer/тестовых
+> стендов. Docs: `docs/diarization_service/universal_diarization_viewer_8025.md`.
+> Изоляция: 8024/production/24-7/JSON 12-01+12-02 не тронуты (sha256
+> до==после), inference в моменте = 0.
+> Ранее 2026-12-05: (**daily-diarization (original_no_filter)
+> v2.1 — переписанный 24/7-сервис: one-shot catch-up произвольной даты,
+> state-based progress API, самодостаточный daily JSON, независимый
+> Viewer :8025; верифицирован**): сервис `daily-diarization` (образ 2.0,
+> код bind-mount) переписан с чистого листа: ОДИН процесс без Kafka —
+> S3-дисквери → планировщик (непрерывные сессии gap>5 c; часовые блоки;
+> 60-с минуты) → транзакционные PG-очереди q_asr/q_nemotron →
+> Parakeet+Nemotron → merge → finalize (30 мин тишины) → daily JSON
+> `reports/diarization_daily/<store31>/<day>.json` (самодостаточен для
+> внешнего Viewer: таймлайн, разрывы, спикеры, текст, ссылки на
+> ИСХОДНОЕ S3-аудио, run-метаданные, reuse). Критические фиксы v2.1:
+> атомарная персистентность nemotron_blocks (nem-persistence bug —
+> результаты v5 терялись), percent по каноническим blocks+queue,
+> crash-recovery в one-shot-scope + integrity-репар, изоляция
+> параллельных one-shot, health. API v2.1 на :8027: `/api/store-days`,
+> `/api/progress` (state-based: discovered/processed/stage/%/errors/
+> reuse), `/api/daily`, `POST /api/run`. Viewer: `dd_viewer/` порт 8025
+> (список/открытие JSON, таймлайн, клик сегмента → исходный S3-чанк с
+> seek, чистые ошибки 400/404/502, traversal-защита). Верификация:
+> Stage-9 61/61 (вкл. worker-level ASR-reuse по identity); v6b (12-01,
+> МинВоды) — 37/37 PASS vs эталон (coverage 83.73 % — собственное
+> значение эталона по формуле чекера; 4 инверсии Nemotron end<=start
+> идентичны эталону); изолированный тест 12-02 в отдельном пространстве
+> `reports/diarization_daily_test_20261202/` — **7/7 PASS** (1374/1374
+> VAD-сессии, 0 разрывов, суммарное аудио == S3 41 875 c diff 0.00 c,
+> конец дня +26.1 с = хвост последней сессии, который old-service не
+> принял (3 из 22 чанков), 34 сессии `Подтвердите личность!` с 1–2
+> заполняющими токенами realtime — 0 слов offline, разница моделей,
+> не потеря контента). 24/7-контейнер в этом окружении НЕ запускался
+> (аудит Stage-1) — все прогоны one-shot `docker compose run`. Docs:
+> `docs/diarization_service/STREAMING_NO_FILTER_{IMPLEMENTATION_REPORT,
+> ARCHITECTURE}.md`, `STAGE1_AUDIT_REPORT.md`. НЕ тронуто: stand :8024
+> и его данные, без сбросов БД, модели/GPU, пере-инференс валидных
+> результатов (reuse по identity).
+> Ранее 2026-12-05: (**exp_stage1 ВАРИАНТ original_no_filter —
+> ПОЛНЫЙ ДЕНЬ 2026-12-01: 10 часовых блоков / 567 минут / PASS; персистентные
+> `nf_hour_results` + identity-reuse; повторный прогон 0-inference; stand :8024
+> — 2 вкладки (filtered 2h / nofilter полный день)**): закрыто расширение
+> 2-часового варианта на весь день. Магазин `г_Минеральные_Воды_ул_Московская_д_29_6`,
+> исходник ТОЛЬКО S3 `audio-sessions` (без SE-AGCNet/MossFormer2). Непрерывный
+> участок до первого разрыва >5 s между ID-таймстампами VAD-сессий: 1106
+> сессий / 33 859 950 ms / wall 07:39:19–17:03:36 MSK; стоп-пара
+> `…170306…b9ae9586…` → `…170838…b507a4a5efeb`, gap 302 000 ms. 10 блоков
+> (целые сессии, ≤3 600 000 ms; b10 частичный 1 602 300 ms); блоки 1-2 ≡
+> seg1/seg2 (проверено по суммам и спискам сессий). Итог: 567 минут, Parakeet
+> 16 102 слова, Nemotron 5 362 сегмента (60-с запросы, stateful per block
+> `…_nofilter_p1..p10`), 48 глобальных спикеров (display изолирован в блоке).
+> Постоянное хранилище: PG `speech_db.daily_dd_exp_nofilter.nf_hour_results`
+> (10×completed, полный результат блока: сегменты с local+abs границами,
+> raw stream_state, req_log, identity) + `nf_full_day` (план). Reuse:
+> identity (минуты sha256 + сессии + модель + ALGO_VERSION
+> `exp_stage1.nofilter/v1`) проверяется ДО inference; повторный прогон
+> 2026-12-05 01:38 MSK — все 10 блоков из state/PG, inference 0, PASS.
+> Stand :8024: вкладка «Без фильтрации» — 10 блоков, 9 границ финализации,
+> 1 106 сессий, трек только `nf_orig` (оригинал, без fallback); «С
+> фильтрацией» не изменён (4019/835/10, 2h). GPU1 только (free 5743 MiB,
+> `NEM_MIN_FREE_MIB=3072`); GPU0/production не тронуты. Код:
+> `exp_stage1/run_nofilter.py`, `exp_stage1/full_day.py` (NEW),
+> `exp_ctrl_stand/app.py`+`static/index.html`; документация повторения (13
+> пунктов): `exp_stage1/NO_FILTER_FULL_DAY.md`; итог: раздел 11
+> `exp_stage1/EXP_STAGE1_NO_FILTER_REPORT.md`.
+> Днём 2026-12-05 обновлён UI стенда (только клиентская логика,
+> `exp_ctrl_stand/static/index.html`; бэкап
+> `exp_ctrl_stand/BACKUPS_pre_UI_lanes_20261205/`): ВСЕ часовые блоки — на
+> ОДНОЙ временной шкале, 8 горизонтальных дорожек Speaker 1..8 (дорожка =
+> display-номер ВНУТРИ блока; нумерация изолирована и сбрасывается на
+> границах блоков — красные пунктирные линии, спикеры между блоками не
+> объединяются; новые блоки не добавляют вертикальной высоты: сетка 10
+> строк вместо 50+); кнопка «⏸ Стоп/▶ Играть» рядом с текстом транскрипции
+> (синхронна с основным плеером — тот же toggle()/syncPlayBtn(), второго
+> плеера нет); кнопка ▶ у каждой строки сегмента — переход к аудио сегмента
+> (перемотка к началу + воспроизведение существующим механизмом, таймлайн
+> перемещается к участку, сегмент подсвечен). Данные НЕ пересчитывались:
+> PG/S3/аудио/бэкенд не тронуты (5362/835 сегментов, 16 102/4 019 слов —
+> без изменений), Playwright-проверки DOM/геометрии: 28/28 PASS, ошибок JS
+> нет.
+> Ранее: 2026-12-04 (**Жёсткий кап 30.000 s VAD-сессий CONTINUOUS_BYPASS:
+> root cause + sample-level split + 16 регрессионных тестов; production НЕ деплоен**):
+> deep-аудит формирования VAD-сессий. Root cause: в обеих bypass-стратегиях
+> `client/client_vad_service.py` (`_bypass_stream_failfast`/`_bypass_stream_buffered`)
+> граница сегмента стояла на границе чанка — весь чанк переменной длины (шаги 150 мс из
+> `windows_autorun/audio_buffer.py`) прибавлялся, и только потом проверялось
+> `is_end = seg["samples"] >= BYPASS_SEGMENT_SAMPLES` → сессии до 33.750 s. Подтверждено
+> read-only по `streaming_diarization.exp_enh`: 2487/3526 finalized > 30.000 s (макс
+> 33.750 s = 540000 сэмплов), все превышения кратны 150 мс. Фикс: новый хелпер
+> `VADGateway._bypass_slice_chunk` (L983) + пер-часть циклы: чанк, пересекающий 480000
+> сэмплов, режется на уровне сэмплов — голова закрывает сегмент ровно на капе
+> (`is_end=True`), хвост открывает новый (`is_begin=True`); `is_end` теперь срабатывает
+> только ровно на капе → overrun невозможен на любом пути завершения (тишина/timeout/
+> flush/конец записи/рестарт/error recovery). Точная партиция: без потерь/дублей/тишины.
+> Метрики: новый `chunks_split`, инвариант
+> `chunks_in + chunks_split == chunks_empty + chunks_out + chunks_lost (+undelivered_tail)`.
+> Тесты: НОВЫЙ `client/test_vad_max_duration.py` 16/16 (хелпер R1/R1b + S1–S12: 60 s /
+> 5 мин / 1 ч / 150-мс кратно / crossing / чанк 90 s / flush ровно 30 s / flush через
+> лимит / timeout+chunk / residual / silence / restart + fail-fast S5–S9); max сессия по
+> ВСЕМ тестам — ровно 30.000 s (480000 сэмплов); полная байт-идентичная реконструкция
+> потока. Существующие 78/78 (`test_vad_bypass` 16, `test_continuous_recording` 13,
+> `test_audio_continuity` 18, `test_vad_marks` 12, `test_pre_roll_env` 10, `test_preroll`
+> 9) — 0 регрессий, итого 94/94. Исторический анализ (read-only): 2487 превышающих
+> сессий → 2487×30.000 s + 2487 остатков 0.150–3.750 s (всего 1550.1 s), сессий > 30.000 s
+> — 0. НЕ тронуто: конфиги, S3, БД, Triton, GPU, downstream; деплоя/перезапусков не было.
+> Бэкап: `client/client_vad_service.py.backup_vad_max_dur_20261204-074940`.
+> Отчёт: `VAD_MAX_DURATION_FIX_REPORT_2026-12-04.md` (root cause, механизм, тесты,
+> исторический анализ, rollout/rollback).
+> Ранее: 2026-12-03 (**daily-diarization 24/7: backfill-верификация дня 20261202, end-to-end поток**): новый compose-стек (`daily-diarization`, `dd-asr`, `dd-diarization`; 3 PG `daily_dd_{main,asr,diar}`; outbox+reconciliation; checkpoints; авто-rollover 00:00 MSK) — ingestion текущих чанков из S3 → SE-AGCNet → MossFormer2-se-48k на GPU1 (`triton-audio-ai:8000`) → enhanced в S3 `audio-experimental/daily-diarization/enhanced/` → Kafka → два независимых потребителя (Parakeet ASR; Nemotron diarization, стрим 2-с чанки) → изолированные БД. Верификация one-shot backfill `DD_TARGET_DATE=20261202` (1374 окна / 11.62 ч). Ключевые фиксы: (1) **SE OOM** — 60-с вход ≈10 GiB > free GPU1 ~9.4 GiB; замеры 12 с=9.35 GiB (OOM), **8 с — безопасно, без накопления** → протокол `DD_SE_SLICE_SEC=8` (4 среза + concat + ассерт длины), `FILTER_CHAIN_VERSION=se-agcnet+v1-slice8s|mosshformer2-se-48k+v1`; Moss длина-независим (~4.4 GiB, полное 30-с окно); (2) aiokafka 0.15: `AIOKafkaProducer` без `retries` (TypeError тихо убивал publish task); (3) publish loop: outer-guard + перезапуск producer + `wait_for(send, 90)` (инцидент 2026-12-03: task умер без лога, ~1 ч без публикаций); (4) `ThreadLocalPG.conn()` самоисцеляется (ping + rollback INERROR); (5) diar consumer: `t_cursor = t0w + (off+len(sub))/SR` (была длина вместо позиции → «t_start earlier than the session cursor» на каждой сессии) + `replace_run_segments` (PG 16.15: `ON CONFLICT DO UPDATE` с опущенными NOT NULL-колонками идёт по INSERT-пути → NotNullViolation; фикс UPDATE-first + INSERT-fallback). Итог: 1301/1374 published (`asr_results` 1:1), **diar_runs done 34/34** (repaired `scripts/repair_diar_sessions.py`), 63 failed-окна → `_one_shot_repair` после close (drain 6 ч), GPU1 free стабилен ~8.6 GiB, RTF: SE 0.025 / Moss 0.17 / ASR 0.04 / Nemotron 0.31, window p50 5.0 с. Docs: `DAILY_DIARIZATION_{ARCHITECTURE,CONFIGURATION,OPERATIONS,PERFORMANCE}.md` + `DAILY_DIARIZATION_FINAL_REPORT.md`. НЕТРОНУТО: `triton275-gpu1-nemotron`, parakeet (:28100), `parakeet-online-gpu1`, GPU0, исходный S3, production БД. Завершено: backfill exit 0 в 03:34 UTC (1374/1374 published, asr 1374, diar done 40/40, S3 1374 объекта, outbox 0); 24/7 `daily-diarization` up (phase live, day 20261203, health :8024/:8025/:8026 ok, seek_end для тихого дня — фикс crash-loop); exp-троя убрана; **`daily-dd-mock-nemotron` — НЕ stale, это backend `daily-dd-service-t5`** (по ошибке остановлен при cleanup → восстановлен `docker compose -f docker-compose.t5.yml up -d mock-nemotron`); watchdog `scripts/gpu_watchdog.sh` работает.
+> Ранее: 2026-12-02 (**Стенд :8023 «день эксперимента»
+> переделан в UI-копию эталона :8017 + дневной режим**): canvas-UI заменён
+> на точную копию `stage8_viewer` (CSS/тема/компоненты 1:1) с выбором
+> календарного дня (20261130/20261201, live-день авто-перечисляется),
+> одним 24-ч таймлайном (реальные гэпы без тишины) и day-плеером
+> (playhead = wall-время **MSK**, как в эталоне; смена дорожек
+> Original/SE/MossFormer2; click-to-seek по словам/сегментам;
+> подсветка слова; WebKit-фиксы сохранены). §12 «день начинается в
+> ~04:00» — ошибка **отображения** (старый UI: UTC + суффикс Z); все слои
+> данных (S3 ID ↔ DB start_wall ↔ manifest ↔ blocks ↔ batch t0) — MSK,
+> Δ = 0 ms для 804+1344 сессий, сдвиг не применялся; таблица контроля
+> §12.6 — в отчёте. E2E chromium+webkit × 2 дня: 122/122 PASS; данные
+> не изменялись (integrity идентичны пре-UI снапшотам). Изменено:
+> `exp_day_viewer/static/index.html` (переписан), `exp_day_viewer/app.py`
+> (+read-only `/api/words-day`, `store` в `/api/dates`). :8017/:8018/
+> production не тронуты. Отчёт:
+> `EXPERIMENT_DAY_VIEWER_UI_REPORT_2026-12-02.md` (заменяет по UI
+> `EXPERIMENT_DAY_VIEWER_REPORT_2026-12-02.md`).
+> Ранее: 2026-12-02 (**Nightly Offline Analysis переведён на
+> GPU 0 (llama-8081) + унификация LLM-конфигурации**): корневая причина
+> деградации ночного захода 2026-12-01 (5723/5723 unknown, 0 диалогов) —
+> `.env` `LLAMACPP_HOST=llama-8082` (GPU 1), контейнера которого нет
+> (DNS failure); фикс-план выполнен: `.env` → `llama-8081`; compose: новый
+> единый якорь `x-llm-env` (LLAMACPP_HOST/OFFLINE_LLM_MODEL/
+> OFFLINE_ANALYSIS_ENABLED/OFFLINE_WORKERS/OFFLINE_LLM_TIMEOUT) мерджится в
+> `x-daily-stats` + `daily_stats_api` + `daily_stats_api_test` (ранее
+> собственный environment API-сервисов из-за YAML-merge молча отбрасывал
+> LLM-блок — API не имел LLM-переменных вовсе); model id приведён к
+> фактическому `/v1/models` идентификатору
+> `/models/Qwen3.8-27B-UD-Q4_K_XL.gguf` во всех источниках (.env,
+> compose-фоллбэки, CLI-default `run.py --model`, фоллбэки `llm.py`,
+> setdefault `scheduler.py`, fallback `diarization_merge.py` — Qwen3.5
+> убран из активного пути); recreate: `daily-stats-scheduler` (обязательно)
+> + `daily-stats-api`/`daily-stats-api-test` (по явному согласию);
+> верификация из нового scheduler: DNS OK, GET /v1/models 200, тестовый
+> POST /v1/chat/completions (точный model id) → 200; GPU 1 и сервис
+> `llama-8082` (оставлен в compose для будущего) не тронуты; повторный
+> offline-анализ за 2026-12-01 НЕ запускался (по задаче). Важно:
+> llama-server-8081 (-np 1) одновременно бэкенд LLM-сессий агентов
+> (opencode → host :8081) — ночной заход и агентские сессии делят один
+> слот. Отчёт: `NIGHTLY_OFFLINE_ANALYSIS_GPU0_SWITCH_2026-12-02.md`;
+> бэкапы: `config_backup_2026-12-02_gpu0/`.
+> Ранее: 2026-12-01 (**GPU1 batch scaling: 20 магазинов как
+> batch 20 — можно ли запускать?**): read-only-бенчмарк экспериментального
+> конвейера SE-AGCNet → MossFormer2 → Parakeet Ultra на GPU1 (RTX 5090,
+> 32607 MiB): лестница N=1/4/8/16/20 (per-model) + полный конвейер
+> Scenario A (per-store) / B (stage-based) × N=16/20, вход 20×60 s
+> реальной речи (sha256-manifest), мониторинг nvidia-smi 0.5 s + per-app
+> VRAM-атрибуция, 220/220 запросов ok, 0 ошибок. Главные результаты
+> (MEASURED): «batch N» — не тензорный батч (сервер сериализует: lock +
+> max_batch_size=1), поэтому VRAM не зависит от N: пик 28744 MiB
+> (baseline 13286 + транзиент SE-AGCNet ~13.5 GiB на запрос) и free на
+> пике 3863 MiB одинаковы при N=16 и N=20 во всех 8 pipeline-запусках;
+> OOM-гейт (free<2 GiB) ни разу не срабатывал; benchmark не добавляет
+> перманентного VRAM. Время линейно по N: SE ≈1.05 s/60 s (RTF 0.018),
+> Moss ≈20–27 s/60 s (бутылочное горлышко, ~90–95 % service), Parakeet
+> ≈0.3–0.6 s/60 s (host-VRAM 3268 MiB постоянна); полный конвейер N=16 →
+> wall 381–401 s (RTF 0.40–0.42), N=20 → 445–462 s (RTF 0.37–0.39),
+> throughput константа 2.4–2.7 аудио-s/s. GPU0 не тронут в каждом тесте
+> (31042 MiB const). **Вывод: batch 20 — можно**, цена — +25 % очереди
+> (max per-store latency ≈454 s vs ≈400 s), VRAM/безопасность не
+> отличаются от 16. Найдено и исправлено клиентское баг pipeline-bench v1
+> (raw PCM вместо WAV на SE → code=400, ok=0); документировано
+> отклонение Moss-клиента (read-timeout 300→3600 s при N≥16). Отчёт
+> (30 разделов + decision table + рекомендация):
+> `GPU1_BATCH_SCALING_REPORT_2026-12-01.md` (repo root); данные —
+> `benchmark/gpu1_batch_scaling_2026-12-01/` (results/*.json,
+> asr_results/ — отдельно, не в БД экспериментального контура).
+> Ранее: 2026-12-01 (**Экспериментальный конвейер
+> exp_pipeline: SE-AGCNet → MossFormer2 → Parakeet Ultra + часовая
+> Nemotron-диаризация, изолированно на GPU 1**):
+> построен и задеплоен полностью изолированный конвейер
+> `exp_pipeline/` (Kafka `exp-enh-parakeet-v1` / S3-скан → 60-с блоки →
+> усиление по сессиям ≤34 s → Parakeet word-level → часовые
+> Nemotron-батчи, спикеры scoped per batch) — 3 контейнера
+> (`exp-orchestrator` :8021 live-день 20261201, `exp-orchestrator-hist`
+> :8022 s3-день 20261130, профиль `hist`, `exp-web` :8020), host-сеть,
+> readiness-гейты, `restart: unless-stopped`; production не тронут ни в
+> одном объекте (GPU 1 — только вызовы существующих эндпоинтов Triton
+> :18000/:18001 + Parakeet :28100; VRAM 22062→13070 MiB после остановки
+> Whisper и unload PASE). Checkpointing: PG-схема `exp_enh` (9 таблиц,
+> per-chunk state machine, sha256, retry, `model_version`
+> `parakeet-ultra@c9608f36d0ab`, audit `exp_events`). На момент записи:
+> live — 109 блоков / 3944 слова, h04 diar_done (35 сегм.), h05 (59
+> блоков) running, h06 pending; hist 20261130 — 820 сессий (только тестовый
+> мик `Подтвердите личность!` — в S3 за тот день нет `вакалов_артем`),
+> сквозной прогон. Web :8020 — **32/32 Playwright-DOM PASS** (таймлайн,
+> общий playhead, 3 дорожки с сохранением позиции, click-to-seek +
+> подсветка слов, штриховые батч-границы, пунктирные часовые, Range-прокси
+> `?key=`). Проверены: kill/SIGTERM → graceful 66 s → авто-рестарт,
+> stale-`running` re-queue (×3), from-scratch rebuild (dup=0), Kafka-resume
+> с committed offset (8358720→8390547, dup=0), идемпотентность повторного
+> S3-скана. Исправлено 8 дефектов (все задеплоены): s3-scan full session_id
+> (0→820 сессий), split-brain двух оркестраторов (scope-фильтр
+> `stream_in_scope`), self-heal спула (13 failed-блоков → ready),
+> revival failed-сессий (late-чанк → received), LATE-гейт closed-режима
+> (единый гейт «часовой батч создан»; late1–7 superseded), stale-`running`
+> re-queue, gap-тишина в enhance, web-аудио URL. Отчёт (28 разделов):
+> `EXP_PIPELINE_REPORT_2026-12-01.md` (repo root).
+> Ранее: 2026-12-01 (**Новый Parakeet-pipeline —
+> самостоятельный эксперимент стенда :8017 + упрощение интерфейса**):
+> pipeline **Original → SE-AGCNet → MossFormer2 → Parakeet Ultra** (+
+> параллельная диаризация) добавлен как самостоятельный вариант — это
+> **существующий эксперимент F** (stage17: Parakeet Ultra на выходе
+> SE-AGCNet→MossFormer2, 2516 слов, нативные word-level timestamps;
+> `audio_md5` F = `c0fe1684…` = md5 `stage13_seq_ef/f_moss/
+> enhanced_hour.wav`) — **вычислений не было, результат уже существовал**.
+> Интерфейс переработан: верхние селекторы «Эксперимент» (9: A/B/C/PASE/
+> AGC/E/F/G/GC, фактические названия, F — дефолт), «ASR» (только
+> рассчитанные: F — stage8/Whisper/Parakeet, B — stage8, G/GC — Whisper)
+> и «Аудио-дорожка» (F/G/GC: Original / SE-AGCNet / MossFormer2, все
+> 3600.000 s, одна шкала, позиция сохраняется при переключении). Убрано
+> из основного UI: подробные списки «Speaker N — интервалы», word-diff
+> блоки («Удалено/Добавлено/Новые/Удалённые»), кнопки запуска/обновления
+> ASR, дублирующие ASR-карточки с плеерами; старый исследовательский
+> интерфейс сохранён на **`/legacy`** (`serve.py`: +`LEGACY_PAGE`,
+> +маршрут; стенд перезапущен, pid 2706398; GPU/production не тронуты).
+> Сохранено: один плеер с бегунком (нативный `<audio controls>`),
+> Play/Pause, позиция (MSK + t+), seek, word-level timestamps, подсветка
+> текущего слова, click-to-seek (слово/время/интервал диаризации),
+> компактный таймлайн спикеров, связь слова↔спикер (JSON не тронуты).
+> Верификация (Playwright, DOM/text, без изображений):
+> `verify_stand_ui.py` **59/59 PASS**; `verify_parakeet_dom.py` (34)
+> теперь на `/legacy` — **34/34 PASS**; frozen-md5 (5 viewer JSON +
+> `transcribe_file_hour.json` + контрольный WAV) не изменились.
+> **§9 (отдельный отчёт) — максимальная длина Parakeet Ultra Offline
+> Mode** (только по коду/конфигам/результатам прошлых прогонов, новые
+> пробы не запускались): сейчас принимает **ровно 1 час (3600 s)** —
+> единственный жёсткий лимит — `assert frames == 3600*SR` в клиенте
+> `run_parakeet_stage17.py:73`; в модели/сервисе/API/UI лимита длины нет;
+> фактический потолок одного вызова — VRAM O(L²) (измерено 30/300/900 s →
+> 1387/2302/9816 MiB); час подтверждён реальным inference дважды
+> (120×30 s чанки, 0 ошибок, RTF 0.0071); час одним вызовом не
+> исполнялся (≈13–40 GB → OOM на shared-GPU1); чанкованный путь
+> теоретически часы/сутки (лимит RAM ~32 KB/s); увеличение лимита —
+> снять/параметризовать assert (ничего больше менять не нужно). Отчёт
+> (15 пунктов, §9 — самостоятельный раздел):
+> `PARAKEET_PIPELINE_STAND_UIREWORK_2026-12-01.md` (repo root).
+> Ранее: 2026-12-01 (**Часовой результат Parakeet Ultra стал виден при
+> открытии стенда :8017**): аудит цепочки
+> inference(2519)→viewer JSON(2519)→API(2519)→DOM(2519) — данные не
+> терялись; корневая причина — discoverability: Parakeet-карточка была на
+> 5495 px из 24971 px страницы (≈6 экранов вниз), дефолт ASR-селектора —
+> Whisper (его карточка при загрузке рендерилась пустой), main-транскрипт —
+> stage8 (1444 слов), навигации к карточке не было. Фикс только в
+> `stage8_viewer/page.html` (бэкап `page.html.bak_20261201_parakeet_display`,
+> md5 `996e417f…`): дефолт ASR-модели → Parakeet Ultra; одноразовый
+> автоскролл к `#parakeetCard` после доставки обоих JSON (явный клик по
+> ASR-кнопкам — приоритет); заметка в шапке «Parakeet Ultra — полный час:
+> 2519 слов»; `loadWhisper()` авторендерит транскрипт (симметрия с
+> `loadParakeet()`). `verify_parakeet_dom.py` расширен 24→34 проверки —
+> **ALL PASS**: карточка top=0 в viewporте при открытии без кликов,
+> 2519==2519==2519==2519 (DOM/JSON/inference/API, свежий fetch), первое/
+> среднее/последнее слова часа, click-to-seek 48.320/1500.160/3594.480
+> (отклонение 0.000), `.now` в обеих карточках, Whisper независим (1709 слов
+> при загрузке), 0 ошибок JS. Повторного inference не было; GPU-процессы,
+> frozen-JSON (`55619d86…`/`1b9b081a…`/`820562bc…`), WAV (`6be4a764…`,
+> mtime 2026-11-25) и production не тронуты. Отчёт (13 пунктов §9):
+> `PARAKEET_STAND_DISPLAY_FIX_2026-12-01.md` (repo root).
+> Ранее: 2026-12-01 (**PARAKEET ULTRA на контрольном часе
+> «Московская» + исследование максимальной длины Offline Mode**):
+> подтверждён тот же контрольный WAV, что во всех прошлых экспериментах —
+> `reports/VAD_SESSION_RESEARCH/moskovskaya_minvody_0900_1000_continuous.wav`
+> (md5 `6be4a764…`, sha256 `99c22ab3…`, 16 kHz mono s16, ровно 3600.000 s,
+> `г_Минеральные_Воды_ул_Московская_д_29_6`, запись 2026-11-25, окно
+> **09:00–10:00 MSK** — в задаче было подписано 08:00–09:00; WAV за
+> 08:00–09:00 на диске нет, с заказчиком подтверждено: тот же час, что на
+> стенде). Parakeet Ultra (stage17) на этом WAV: A=2519 слов, 120×30 s,
+> 0 ошибок, RTF 0.0071–0.0076; **новый** прогон полного часа через
+> `POST /transcribe_file` (25.49 s, 2519 слов = детерминизм между днями).
+> Viewer :8017 — тот же стенд: дорожка Parakeet (карточка, ASR-селектор,
+> click-to-seek 48.320==48.320, подсветка `.now` в обеих карточках,
+> side-by-side Whisper A=1709/F=1968) — `verify_parakeet_dom.py`
+> **ALL PASS** (24 проверки). **Максимальная длина Offline Mode**
+> (исследование, лимиты НЕ менялись): в модели/сервисе лимита НЕТ (нет
+> `max_new_tokens`; `max_position_embeddings=5000` не жёсткий —
+> sinusoidal-relative dynamic; 900 s > 5000 кадров прошёл); единственный
+> жёсткий лимит «часа» — `assert frames == 3600*SR` в клиенте
+> `run_parakeet_stage17.py`; VRAM суперлинейный (O(L²) encoder-attention):
+> 30 s → 1387 MiB, 300 s → 2302, **900 s → 9816 MiB** (измерено, безопасно);
+> 1 час ОДИМ вызовом ≈ 13–40 GB → OOM на shared-GPU (не исполнялось);
+> чанкованный путь: час подтверждён (0 ошибок), теоретически часы/сутки
+> (лимит RAM ~32 KB/s); UI загрузчика файлов не имеет (6×3600 s);
+> увеличение лимита — снять assert в клиенте (сервис уже принимает любую
+> длину). Сравнение vs Whisper (stage14, тот же WAV): A 2519/1709 слов,
+> RTF 0.0076/0.014, word-diff matched 937/added 1582/removed 772,
+> Δt median 160 ms; «продолжение следует»: Whisper 452 слова (68 чанков
+> тишины) → Parakeet **0** (35/68 пустые, `zero_frames` — маркер).
+> После пробы 900 s паркет-сервис перезапущен (сброс torch-резерва
+> ~10 GB): новый pid 1814758, nvidia-smi 1836 MiB; 9 pre-existing
+> GPU1-pid и контейнеры без изменений; frozen-JSON/WAV md5-неизменны.
+> Детали (A–F) — `PARAKEET_ULTRA_MOSKOVSKAYA_OFFLINE_REPORT.md` (repo
+> root) + `stage17_parakeet/max_length_probe.json` +
+> `transcribe_file_hour.json`.
+> Ранее: 2026-11-30 (**STAGE 17 / PARAKEET ULTRA в тестовом
+> контуре ASR (viewer `:8017`, параллельно Whisper large-v3, GPU1)**):
+> `moondream/parakeet-ultra` (ParakeetForTDT 0.6B, post-trained
+> nvidia/parakeet-tdt-0.6b-v3, CC-BY-4.0, weights sha256 `c9608f36…`) —
+> standalone HTTP-сервис `parakeet_deploy/parakeet_service.py` на
+> `127.0.0.1:28100` (НЕ Triton; GPU1 по UUID, fp16, greedy, чанки 30 s;
+> VRAM сервиса 1287/1387 MiB; pid 1689842; лаунчер `start_service.sh`).
+> Таймстемпы **нативные** (TDT per-token duration 0..4 @ 12.5 Гц = 0.08
+> с/кадр; word = merge BPE-сабвордов по `▁`; внешний aligner НЕ нужен — в
+> отличие от Whisper+ctranslate2). **zero_frames**: слово с 0 кадрами
+> (короче 80 мс / токен-галлюцинация в тишине) → `end = start + 0.08` +
+> флаг (позиция не меняется; нативный маркер галлюцинаций). confidence —
+> null (TDT не выдаёт). Полный час (120 чанков) × 6 дорожек A/C/PASE/AGC/E/F:
+> 12 997 слов, 0 ошибок, RTF 0.0058–0.0076, инварианты таймстемпов
+> (neg/end>start/порядок/3600s) — 0 нарушений. «Продолжение следует»:
+> 68 чанков-галлюцинаций Whisper (452 слова A) → Parakeet **0** таких слов,
+> 35/68 чанков пустые, БЕЗ постобработки. Тишина: 0 слов (smoke чанк 4:
+> 0 токенов). Дрейф часа: Δt median константный (−201/−279 ms по половинам,
+> не растёт); sync vs production ASR median 140–160 ms. Детерминизм: 3
+> runs — текст+таймстемпы байт-в-байт. UI: ASR-селектор Whisper/Parakeet,
+> Parakeet-карточка (таблица 6 дорожек, side-by-side Whisper, run/status),
+> подсветка текущего слова в обеих карточках, click-to-seek;
+> `verify_parakeet_dom.py` — **ALL PASS ×2** (24 проверки). Спикеры —
+> привязка ПО ВРЕМЕНИ (тот же alignment-модуль, ID не изобретаются).
+> Изоляция: 9 pre-existing GPU1-процессов + Whisper-контейнер healthy,
+> frozen-JSON/WAV md5-неизменны, `.venv` проекта не тронут
+> (`parakeet_deploy/.venv` — read-only `.pth`). Детали (11 секций) —
+> `PARAKEET_ULTRA_REPORT.md` (repo root) + `reports/DAILY_DIARIZATION_
+> SERVICE/HARDENING/ASR_DIAR_INVESTIGATION_2026-11-29/stage17_parakeet/`.
+> Ранее: 2026-11-30 (**STAGE 16 / G CORRECTED: дефект legacy G
+> исправлен — Nemotron теперь получает FINAL CLEAN AUDIO (выход MossFormer2),
+> а не Original; ОБЕ ВЕТКИ (Whisper large-v3 offline ∥ Nemotron) стартуют
+> ПАРАЛЛЕЛЬНО ПОСЛЕ MossFormer2 на ОДНОМ И ТОМ ЖЕ файле** (одна PCM: md5
+> `055821d3f4889025bf697337815d5fd0`, file md5 `c0fe1684…`, 16 kHz mono
+> int16, 3600.0 s; runtime-assert в обоих runners, fallback на Original
+> исключён). **Вердикт: `F vs G corrected diarization: EXACT MATCH`** — 915 ==
+> 915 сегментов, bit-level raw (speaker IDs/timestamps/confidence/порядок),
+> identity-mapping (7!=5040, 0 расхождений), final-выходы идентичны, 6/6
+> PASS-критериев; расхождение F vs legacy G (134.4 s / 16.79 %) полностью
+> объяснено разными входами, недетерминизм Nemotron отвергнут. Ветка A'
+> Whisper: 1972 слова, 73.9 s, RTF 0.0205, 0 ошибок (20:43:42→20:44:57) ∥
+> B' Nemotron: 915 сегментов, 7 spk, 1178.6 s (20:43:42→21:03:21, session
+> `-r2`); matching L1/L2/L3 (EXACT 1450 / TOLERANCE 147 / CONTEXT 52 /
+> AMBIGUOUS 16 / UNKNOWN 307). Viewer `:8017` — новый режим **GC**
+> (`/api/gc`, `stage16_gc.json`): identity-блок «Whisper Input / Nemotron
+> Input: Final Clean Audio — HASH», pipeline 5 стадий, параллельность+VRAM,
+> блок сравнения F vs GC, сырой ASR / сырая диаризация (915 интервалов) /
+> alignment — отдельно; 3 аудио (Original / SE-AGCNet / Final Clean) с
+> сохранением позиции. **Legacy G сохранён** (`G — LEGACY: Diarization on
+> Original`, `/api/g` byte-for-byte). E2E Playwright: GC **ALL PASS (23
+> проверки)**, legacy G **ALL PASS (12)**; A–F без изменений; frozen-артефакты
+> F/G/Original md5-неизменны (preservation hashes до/после). GPU: только GPU1
+> (20218 → пик 21562 → 20218 MiB, 0 % до/после), GPU0 не тронут,
+> shared-сервисы не перезапускались, процессов не убивалось, весов не
+> менялось. Детали — `reports/DAILY_DIARIZATION_SERVICE/HARDENING/
+> ASR_DIAR_INVESTIGATION_2026-11-29/stage16_gc/STAGE16_G_CORRECTED_CLEAN_
+> DIARIZATION_REPORT.md`). После верификационного прогона `stage8_viewer/`
+> редактировалась параллельно другой сессией (serve.py 22:11, page.html
+> 22:19 — pk-transcript секции): GC-функциональность повторно
+> верифицирована интактной (9 режимов, точные счётчики слов, pageerrors 0).
+> Найден и исправлен реальный баг `swapSrc` (page.html): отложенное
+> восстановление позиции по `loadedmetadata` бесшумно перезаписывало
+> пользовательский seek/pause в окне загрузки и возобновляло play (гонка,
+> поймана E2E на 777 s); фикс — queued seek/play сразу после `load()`,
+> обработчик удалён. Стресс 40/40, E2E G 3/3 + GC 2/2 ALL PASS, записи —
+> `stage16_gc/e2e_result_g_legacy.txt` / `e2e_result_gc.txt`; плюс 2-строчный
+> фикс `hlCardWords` (`card.last.el.classList`).
+> Ранее: 2026-11-30 (**AUDIO CLEANING STAND `:8017` — НОВЫЙ
+> ВАРИАНТ G: Original → SE-AGCNet → MossFormer2 → Whisper large-v3 (offline,
+> GPU1) + ПАРАЛЛЕЛЬНАЯ диаризация Original (nemotron) + matching L1/L2/L3
+> (word-level)**). Всё в существующем viewer'е (`/api/g` + режим G + карточка
+> G), без нового порта/frontend/стенда. Whisper — СВЕЖИЙ offline-прогон над
+> выходом MF2 (1971 слово, 66.3 s, RTF 0.0184, 0 ошибок; md5-guard: вход
+> `055821d3…` == out_pcm MF2 stage13 F — PASS); SE-AGCNet/MF2 — готовые WAV
+> stage11/13 (md5-цепочка Original→AGC→MF2→Whisper все PASS, 1:1 3600.000 s).
+> Ветка B — свежий параллельный nemotron на Original (799 сегментов, 7 spk,
+> 738.7 s; протокол stage13, модель/пороги не тронуты): B 17:22:28→17:34:47 ∥
+> A 17:25:38→17:26:44 (МСК). Matching: EXACT 1410 / TOLERANCE 138 / CONTEXT 37 /
+> AMBIGUOUS 36 / UNKNOWN 350 (386 слов честно не назначены). Сырые ASR / сырая
+> диаризация / вычисленный alignment — ТРИ ОТДЕЛЬНЫХ блока в `stage15_g.json`;
+> frozen-данные `stage8_data_full.json` INTACT (frozen-md5 A/B/C/PASE/AGC/
+> segments/speakers/diff). VRAM GPU1 `GPU-f56e8753…`: 20218 → пик 21498 → 20218
+> MiB (P0-контроль: 20218→20346→20218, RTF 0.0144 — GPU-доказательство).
+> E2E Playwright (DOM + API :8017): **12/12 PASS**, 0 JS/HTTP ошибок; старые
+> варианты A/B/C/PASE/AGC/E/F + Whisper-карточка — работают. GPU0 не тронут,
+> Whisper не перезапускался, Nemotron не останавливался, CPU-образ
+> `whisper-triton:2.75` сохранён как recipe (не в GPU-пути). Детали +
+> доказательства — `reports/DAILY_DIARIZATION_SERVICE/HARDENING/
+> ASR_DIAR_INVESTIGATION_2026-11-29/stage15_seq_g/REPORT_STAGE15_G.md`).
+> Ранее: 2026-11-29 (**DAILY-DD VIEWER → РАБОЧИЙ ПОСЛУШИТЕЛЬНЫЙ
+> СТАНД, **СВЕТЛАЯ ТЕМА**: `:8014/viewer` пересобран по образцу
+> `:8010/nemotron-offline` — светлая тема 1:1 с референсом (bg `#f3f5f9`,
+> card `#fff`, accent `#2563eb`) + та же структура: карточки
+> магазин/день/блок → плеер WAV блока-часа с Range-seek → таймлайн спикеров
+> с playhead → word-level транскрипт с атрибуцией → карточка спикеров с
+> фильтром). **ИСПРАВЛЕНИЕ 2026-11-29**: ранняя сборка стенда была с
+> ТЁМОЙ темой (ошибка — задача явно требовала светлую, как у референса);
+> CSS в `page.py` переведён на светлую палитру 1:1 с `/nemotron-offline`,
+> механика/JS синхронизации не тронуты. Аудио — синтез WAV блока-часа из
+> spool/S3 (read-only), слова — `speech_db.daily_dd_asr.transcripts_test`,
+> сегменты/спикеры — `streaming_diarization.daily_dd`. Play/scrub/
+> клик-по-слову/подсветка слова+строки+строки-спикера (rAF, всегда синхронно
+> с аудио) + автоскролл проверены в браузере (Playwright, DOM): цель
+> `г_Минеральные_Воды_ул_Московская_д_29_6` 28.11 блок 09:00–10:00 — 1444
+> слова, 799 сегментов, 7 спикеров, UNKNOWN/AMBIGUOUS показаны честно.
+> Изменён только `daily_diarization/viewer/page.py` (бэкапы:
+> `stand/backups/viewer_before_ui_20261129/` — до переписи UI, и
+> `stand/backups/viewer_before_light_20261129/` — тёмная версия перед
+> переводом на светлую); БД/S3/ASR не тронуты (счётчики 22/15779/4330/10
+> без изменений; production-ASR не затронут тестовым стендом). Детали —
+> `reports/DAILY_DIARIZATION_SERVICE/HARDENING/
+> VIEWER_LISTENING_STAND_2026-11-29.md`).
+> Ранее: 2026-11-27 (**P1 CLOSURE MATCH-E2E: Synthetic Employee
+> `TEST_EMPLOYEE_P1_E2E` — MATCH E2E на production `:8000`, без деградации P0.
+> Run A (production path, реальный PG-каталог read-only) → `NO_MATCH` (score1
+> 0.213 < T_LOW 0.45, margin 0.057) — ложного имени нет; Run B (isolated
+> synthetic, in-process каталог) → `EMPLOYEE_MATCH` (score1 0.947); Stage F
+> protection regression 8/8; Stage G UI 18/18 (имя на MATCH, `SPEAKER 1`/NO_MATCH
+> на Run A, Play, 0 JS/0 5xx); ASR НЕ тронут (`asr idle`), GPU0 вычислений 0,
+> GPU1 — только одобренный override `triton275-gpu1-nemotron`, employee DB
+> READ-ONLY (48/24, синтетика не в каталоге), пороги STAGE7 0.65/0.45/0.10
+> НЕ менялись. Итог: **PASS — production path verified** + **PASS — isolated
+> synthetic decision test**; **NOT VERIFIED — production UI MATCH with synthetic
+> identity** (синтетика не записывается в production БД). Детали + доказательства
+> — `P1_CLOSURE_MATCH_E2E_REPORT_2026-11-27.md`, `reports/p1_closure_e2e_20261127/`).
+> Ранее: 2026-11-27 (**REGRESSION FIX: автоотчёт 26.11 собрался
+> БЕЗ аудиоманифестов (PENDING × 118) — корень: нет S3_* env в контейнере
+> `daily-stats-scheduler` + дефолт `localhost:9000` (недостижим изнутри); фикс —
+> цепочка эндпоинтов в `run.py` (сразу действует, bind-mount) + S3_* в compose
+> (при пересоздании) + `validate_final_report` больше не принимает PENDING;
+> контрольный магазин «Мин. Воды» 26.11 — 19/19 PASS (report==S3-PCM==playback,
+> 0.000 ms), corrected-отчёт + манифесты, оригинал не тронут (sha256);
+> тесты 16F/305P = базовой линии. Детали — `FIX_TECHNICAL_REPORT_2026-11-26.md`).
+> Ранее: 2026-11-26 (**P1 SPEAKER IDENTITY: ГОТОВО —
 > v2 ДЕПЛОЕН и верифицирован на GPU (бит-в-бит B==1, cos 1.0 B>1,
 > реальные grouped forwards, per-item изоляция); E2E 600 s OFFLINE +
 > ONLINE (streaming, cumulative no-flip) — 0 ложных назначений, защита
@@ -680,6 +1280,9 @@
 > ~25 ГБ VRAM; production-пайплайн ходит в `llama-8082` — `.env`
 > `LLAMACPP_HOST=llama-8082`; решение задокументировано в
 > `kafka_recovery_and_memory_plan.md`): сервис удалён из compose (NOTE в файле)
+> [ОБНОВЛЕНО 2026-12-02: ночной Offline Analysis снова на `llama-8081`
+> (GPU 0); `llama-8082` сохранён в compose как резерв GPU 1 — см. отчёт
+> NIGHTLY_OFFLINE_ANALYSIS_GPU0_SWITCH_2026-12-02.md]
 > + контейнер остановлен; GPU0 теперь ~6.9 GB занято / ~25.4 GB свободно.
 > Осторожно: контейнер после простого `docker stop` вернулся сам при
 > `docker compose up -d` (convergence), поэтому убран из compose, а не просто
@@ -825,6 +1428,387 @@
 > (JS-fix страницы: SyntaxError в тернарнике; URL без `/session/`; guard кнопки до
 > загрузки; 30/30). 2026-11-12 18:40 MSK (PF-rollout: `diarization_online_pf`
 > персистентно смонтирована в Triton + автозагрузка; страница `:8010` 30/30; logging).
+
+## Итог сессии 2026-12-07 (reproduce_daily_report: функция побайтового воспроизведения + корневая причина зависания 12-04 + Compose-аудит SE-AGCNet/MossFormer2)
+
+### Задача
+Довести историческую диаризацию до рабочего состояния: рабочая функция
+`scripts/reproduce_daily_report.py` (одна команда на произвольную дату,
+изоляция, реальный прогресс/ETA, отчёт в каталог Viewer :8025), побайтовая
+проверка эталона 12-01, точная причина зависания 12-04, Compose-аудит
+SE-AGCNet/MossFormer2.
+
+### Корневая причина зависания 12-04 (доказана; активный процесс не тронут)
+- Прогон `audio_analytics-daily-diarization-run-276c36b9cd4d` (OneShot 12-04,
+  production-БД `daily_dd_nofilter`), 12-06: m86 (s1b2, q_asr item 115174)
+  заявлен 21:41:15.981; запрос Parakeet отправлен 21:41:15.991 и завершён
+  на стороне Triton 21:41:19.972 (4.0 с, ответ получен); 21:41:19.980 воркер
+  умер в обработчике ошибки:
+  `WARNING asr worker: column "pending" does not exist` (строка 459 лога
+  `/tmp/opencode/oneshot_20261204_run.log` — единственная WARNING в логе,
+  ровно между m85 и m87).
+- Корень: except-обработчик `process_one` в `asr_worker.py` строил
+  `SET status={'failed' if ... else 'pending'}` — f-string подставляет
+  голое слово без кавычек → `SET status=pending` → ошибка SQL → сам
+  обработчик падал: первоначальная ошибка (пост-обработка/коммит после
+  полученного ответа Parakeet; текст безвозвратно потерян) терялась, а
+  строка оставалась `active` вечно. Тот же паттерн был в `nem_worker.py`
+  (не сработал — ошибок в nem-очереди не было).
+- Цепочка: воркер клеймит только `pending` → m86 не берут повторно →
+  block 2 не закрывается (все минуты блока) → nem/merge блока 2 не
+  запускаются → `_day_ready()` никогда не истинен → one-shot finalize-цикл
+  молча опрашивает раз в 15 c вечно (ожидание не логируется) → контейнер
+  «healthy» 10+ ч, все треды спят (faulthandler: asr/nem — опрос, merge —
+  ожидание). Заблокированных транзакций нет (`pg_stat_activity` чистый).
+- Исправления (применены в `daily-diarization/`; bind mount — вступают в
+  силу при следующем старте контейнера; success-path НЕ изменён):
+  1. `asr_worker.py` + `nem_worker.py`: статус в обработчике ошибки —
+     привязанный параметр (`SET status=%s`);
+  2. `asr_worker.py` + `nem_worker.py`: `_requeue_stale()` — при пустой
+     очереди `active`-строки старше 15 мин (`STALE_CLAIM_SEC=900`,
+     one-shot scope) → `pending` (у nem дополнительно блок
+     `processing`→`ready`); самоисцеление от любого сиротского claim'а;
+  3. `main.py`: `DD_ONE_SHOT_MAX_MIN` (дефолт 360 мин, 0 = без лимита) —
+     явный `exit 3` вместо бесконечной тишины + каждые ~60 с во время
+     ожидания — фактическое состояние очередей в лог;
+  4. `config.py`: поле `one_shot_max_min`. `py_compile` всех 4 файлов OK.
+- Разблокировка 12-04 (вручную, пользователем; см. §4.1 отчёта):
+  A) минимальная — `UPDATE nf.q_asr SET status='pending', claimed_at=NULL
+  WHERE item_id=115174;` (риск: работающий контейнер со СТАРЫМ кодом);
+  B) рекомендуемая — остановить `run-276c36b9cd4d` (только с разрешения)
+  и выполнить 12-04 новой функцией (изоляция, исправленный код,
+  прогресс/ETA/лимиты). Строки production-БД сохраняются.
+
+### Функция `scripts/reproduce_daily_report.py`
+- Одна команда: `python3 scripts/reproduce_daily_report.py --date D --store S`
+  — весь день исходным OneShot v2.1 (тот же код/модели/triton) в изоляции:
+  scratch-БД `daily_dd_nofilter_repro_<YYYYMMDD>` (предзаполнена
+  эталонным `day_processing_id`), каталог
+  `reports/diarization_repro_<YYYYMMDD>/`, art-бакет
+  `diarization-daily-repro<YYYYMMDD>`; исходное аудио — только чтение из
+  `audio-sessions`. Production-БД/каталог/сервисы не трогает (имена
+  защищены префиксом-отказом).
+- Определённость replay при наличии эталона: пин
+  `DD_FIXED_GENERATED_AT_MS` + `DD_REPLAY_COMPAT=1` + свежая БД (4
+  механизма — §3.1 отчёта). Без эталона (новая дата): wall-clock
+  `generated_at_ms`, новый uuid4, `n_finalizations=1` — ветвления по дате
+  нет; dry-run 12-04 подтвердил команду.
+- Реальный прогресс (из scratch-БД, НЕ по таймеру; каждые 15 с): фаза
+  (discovery/ASR/Nemotron/merge/finalize), %, ASR done/total, Nem done/total,
+  merged, elapsed, ETA (скользящее окно 10 мин), ошибки/retry, последняя
+  активность. Лимиты: `--stall-min` (дефолт 30: нет новых результатов →
+  аборт, exit 2), `--max-runtime-min` (дефолт 360 → exit 3),
+  `--quiet`, `--register-viewer PORT`. Защита от «пустого exit 0»: после
+  exit 0 проверяется `store_days.status='finalized'`, иначе FAIL.
+- После успешного прогона: size/SHA-256/`cmp` с эталоном + поле-в-поле diff
+  при различии + целостность эталона до/после; `--register-viewer 8025` —
+  POST /api/roots (безопасный механизм viewer: только внутри области
+  сканирования, только каталог с ≥1 `<store31>/<дата>.json`; корень живёт
+  до перезапуска viewer).
+- Побайтовая проверка 12-01 — **PASS** (2026-12-07): прогон самой функцией
+  (контейнер `audio_analytics-daily-diarization-run-21921642f044`, 3490 с,
+  exit 0, scratch-БД `daily_dd_nofilter_repro_20261201`): discovery
+  planned=1344/corrupt=0, ASR 690/690 (0 failed), Nemotron 13/13, merge
+  13/13, finalize #1 «84.37% coverage, 23 227 слов, 7 432 segs, 62
+  спикеров», `store_days=finalized`, событий `*error*` = 0. Вывод
+  `reports/diarization_repro_20261201/diarization_daily/г_Минеральные_Воды_ул_Московска/2026-12-01.json`
+  побайтово идентичен эталону (22 059 097 B, SHA-256
+  `7dd790788f40…d16209f`, `cmp` 0 различий; эталон не изменён — SHA до/после
+  одинаков). Перепроверено независимо, не только выводом функции. Каталог
+  зарегистрирован корнем в Viewer :8025 (POST /api/roots), отчёт виден в
+  `/api/list` и открывается `/api/open`. Лог:
+  `/tmp/opencode/repro_20261201_run1.log`. Детали — §3.3 отчёта.
+
+### Compose-аудит SE-AGCNet / MossFormer2 (2026-12-07)
+- Активные compose: `docker-compose.yml`, `docker-compose.experimental.yml`,
+  `docker-compose.llama.yml` (остальные — в `backups/`, неактивны).
+- Упоминания в активных: `docker-compose.yml` — ТОЛЬКО сервис
+  `triton-audio-ai`: `--load-model=se_agcnet`,
+  `--load-model=mossformer2_se_48k` (explicit-список 4 моделей, стр. 766–767)
+  + healthcheck «все 4 модели READY» (стр. 809) + 2 комментария
+  (стр. 92, 863); `docker-compose.experimental.yml` — сервисы
+  `exp_pipeline` c `EXP_TRITON_HTTP=http://127.0.0.1:18200` /
+  `EXP_TRITON_GRPC=127.0.0.1:18201` (хост-порты triton-audio-ai). В `.env`
+  DD_SE_MODEL/DD_MOSS_MODEL нет.
+- Использование: **ИСПОЛЬЗУЮТСЯ** — `exp_pipeline` (`exp/enhance.py`:
+  SEClient gRPC `se_agcnet` + MossFormer2Client HTTP `mossformer2_se_48k`;
+  `exp/diar.py`, `exp/orchestrator.py` — ожидание READY всех 4 моделей).
+  `daily-diarization` их НЕ вызывает: `SEClient`/`MossFormer2Client` в
+  `triton_client.py` определены, но не имеют вызовов; конвейер берёт
+  ТОЛЬКО исходное S3 (комментарий `docker-compose.yml:92`).
+- Вывод: удаление ссылок НЕ выполняется — модели являются реальной
+  зависимостью exp_pipeline (удаление `--load-model`/healthcheck сломало бы
+  экспериментальный канал при следующем старте Triton). Зависимость:
+  `triton-audio-ai` (4 модели, GPU1, model_repository = bind-mount
+  `~/devbox/triton-audio-ai-stack/model_repository`) ← `exp_pipeline`
+  (18200/18201). Компоненты не тронуты, `docker compose config` не
+  требовался (изменений нет), контейнеры не перезапускались, веса не
+  удалялись.
+
+### Не тронуты
+- production `daily-diarization` (24/7 не запущен), `triton-audio-ai`
+  (Up, healthy, 4 модели загружены), зависший прогон 12-04
+  `run-276c36b9cd4d` (активен, не остановлен — ждёт решения пользователя),
+  эталоны 12-01/12-02 (`reports/diarization_daily/`), Viewer :8024/:8025
+  (процессы), S3, production-БД.
+
+### Где лежит
+- Отчёт: `docs/diarization_service/EXACT_DAILY_REPORT_REPRODUCTION.md`
+  (разделы 1–2: эталон + merge; 3.1–3.2: функция + перепроверка byteval;
+  3.3: побайтовая проверка 12-01 — **PASS** (IDENTICAL);
+  4 + 4.1: запуск 12-04 + причина зависания + разблокировка).
+- Код: `scripts/reproduce_daily_report.py`; исправления —
+  `daily-diarization/daily_diarization/{asr_worker,nem_worker,main,config}.py`.
+
+---
+
+## Итог сессии 2026-12-02 (Nightly Offline Analysis → GPU 0 / llama-8081 + унификация LLM-конфигурации; Qwen3.8 model id; GPU 1 не тронут)
+
+### Задача
+Переключить ночной Offline Analysis на GPU 0 (`llama-8081`), привести LLM-конфигуцию
+к единому согласованному состоянию (scheduler == api), согласовать model id с
+фактически загруженной Qwen3.8, сохранив `llama-8082` (GPU 1) для будущего
+использования. Read-only аудит уже проведён
+(`NIGHTLY_OFFLINE_ANALYSIS_GPU0_AUDIT_2026-12-02.md`).
+
+### Корневая причина (подтверждено аудитом)
+`.env` `LLAMACPP_HOST=http://llama-8082:8080/v1` (GPU 1) имел приоритет над
+fallback в `llm.py`; контейнер `llama-server-8082` отсутствовал → DNS failure
+→ ночной заход 2026-12-01 21:00 UTC деградировал (5723/5723 `unknown`, 0
+диалогов, header-only final). `docker restart` не обновляет env — нужен recreate.
+
+### Что изменено
+- **`.env`**: `LLAMACPP_HOST=http://llama-8081:8080/v1` (GPU 0);
+  `OFFLINE_LLM_MODEL=/models/Qwen3.8-27B-UD-Q4_K_XL.gguf` (точный id из
+  `/v1/models` работающего сервера, не выдуманный).
+- **`docker-compose.yml`**: новый якорь `x-llm-env` (5 LLM/OFFLINE-переменных,
+  единый источник) мерджится в `x-daily-stats` + `daily_stats_api` +
+  `daily_stats_api_test`. Фоллбэки всех трёх — `llama-8081` + Qwen3.8 id.
+  Блок сервиса `llama-8082` — **не тронут** (diff против бэкапа: UNCHANGED).
+- **`offline_analysis/llm.py`**: фоллбэки → Qwen3.8 id + `llama-8081`.
+- **`offline_analysis/run.py`**: CLI-default `--model` → Qwen3.8 id
+  (устаревший Qwen3.5 убран; `--model` переопределяет env).
+- **`stats_service/scheduler.py`**: `setdefault(OFFLINE_LLM_MODEL)` → Qwen3.8 id
+  (было `qwen3.8:27b`).
+- **`stats_service/diarization_merge.py`**: fallback `MERGE_LLM_MODEL` → Qwen3.8 id.
+- **`CURRENT_STATUS.md`** (этот файл): заголовок «Последнее обновление» + NOTE
+  над устаревшим 2026-11-18 блоком.
+
+### Почему API пересоздан
+`daily_stats_api`/`daily_stats_api_test` имели собственный `environment`-блок,
+который через YAML-merge **отбрасывал** LLM-блок якоря `x-daily-stats` → API не
+получал LLM-переменных вовсе (LLM-путь `diarization_merge` в API молча сломан —
+пустой `LLAMACPP_HOST`). Фикс = мердж `x-llm-env` в environment обоих + recreate
+(по явному согласию пользователя; downtime ~несколько секунд на :8000/:8010,
+аудио-контур не затронут).
+
+### Верификация (из нового scheduler, 2026-12-02)
+- DNS `llama-8081` → `172.18.0.18` OK.
+- `GET /v1/models` → HTTP 200, id `/models/Qwen3.8-27B-UD-Q4_K_XL.gguf`,
+  `n_ctx=131072`.
+- Тестовый `POST /v1/chat/completions` (точный id) → **HTTP 200**,
+  content `OK`, `usage {prompt:18, completion:2}`.
+- Runtime-env трёх daily-stats-контейнеров идентичен: `LLAMACPP_HOST=
+  http://llama-8081:8080/v1`, `OFFLINE_LLM_MODEL=/models/Qwen3.8-...gguf`.
+- Логи нового scheduler: 0 упоминаний `8082`; контейнер `llama-8082` отсутствует.
+- GPU 1: 0% util, `llama-8082` не поднимался; production-аудио не тронуто.
+
+### Не тронуты
+`llama-8082` (сервис в compose, GPU-привязка, image, параметры — всё как было);
+GPU 1 и эксперименты на нём; повторный Offline Analysis за 2026-12-01 (по задаче
+НЕ запускался); Excel/PDF-отчёты; ASR-данные; схема БД; алгоритмы
+сегментации/классификации; другие аудиосервисы; образы не пересобирался.
+
+### Бэкапы / откат
+`config_backup_2026-12-02_gpu0/` (6 файлов, md5 в отчёте). Откат = вернуть
+бэкапы + `docker compose up -d daily_stats_scheduler daily_stats_api
+daily_stats_api_test` (recreate). Отчёт: `NIGHTLY_OFFLINE_ANALYSIS_GPU0_SWITCH_2026-12-02.md`.
+
+### Замечание (наблюдение, не дефект)
+`llama-server-8081` поднят с `-np 1` (один слот) и одновременно является
+бэкендом LLM-сессий агентов (`opencode` → host `:8081`). Ночной заход и
+агентские сессии делят один слот — при активной агентской сессии задержка
+ночного LLM-запроса может вырасти (наблюдалось ~110–170 s на тривиальном
+запросе во время активной сессии). На корректность не влияет; при необходимости
+рассмотреть `-np >1` или отдельный слот — отдельное решение.
+
+---
+
+## Итог сессии 2026-11-27 (Daily Diarization service — real-data pilot на GPU1: READY_FOR_REAL_DATA_PILOT; T1–T10 PASS; P0 feed-loss найден/исправлен/доказан (T4 run2: 0 потерь))
+
+### Задача
+Превратить `daily_diarization/` в production-pilot сервис **только на GPU1**:
+production-масштабная S3 discovery, почасовой конвейер (H+1 очередь/
+backpressure), day-end merge с production ASR (read-only `SELECT`), изолированный
+read-only viewer; изолированная БД `daily_dd`; без обработки реального архива,
+без docker prune/CUDA/Triton-обновлений/commit-push.
+
+### Что сделано (кратко)
+- **Стенд**: `docker-compose.test.yml` (+overlays t3/t5): `daily-dd-service`
+  (CPU-only, :8014) → Nemotron только через `triton275` (GPU1); `feeder`,
+  CPU-mock Nemotron (T5), изолированные схемы `daily_dd`/`daily_dd_asr`/
+  `daily_dd_t5`, бакет `daily-dd-test`.
+- **GPU-изоляция (T7)**: UUID↔PID-карта доказана live; во всех 4 снапшотах
+  (13:57/14:31/15:38/20:02 MSK) 0 PIDs сервиса на GPU0. Внешний авто-рестарт
+  production `triton-asr` (18:00:13 MSK, `unless-stopped`) — не действием
+  пилота; документирован честно. `triton-asr-test` остановлен, рецепт
+  рестарта в `stand/restart_triton_asr_test.sh`.
+- **Discovery (production-масштаб)**: day-index Delimiter-listing зацикливается
+  на MinIO → date-predictable day-plan + per-day StartAfter + full-rescan
+  safety net (`DIARIZATION_SCAN_RECENT_DAYS`); MinIO LIST-lag ~10 min
+  (только latency, не целостность); `store_id[:31]` truncation подтверждён live.
+- **P0-баг (T4 run1)**: фид шёл «на лету» из памяти — kill посреди фид-потока
+  терял непрокормленные объекты (2 233/4 800). Фикс: crash-safe фид по
+  watermark `store_state.last_fed_key` (обновляется в том же UPDATE, что и окно)
+  + bootstrap store_state в discovery + миграция только closed-дней.
+  **T4 run2: kill mid-feed → 0 потерь (sum=7 200 000 ms), 0 дублей.**
+- **Тесты T1–T10 — PASS** (детали — в отчёте §5): H+1/FIFO/без потерь,
+  backpressure, kill/restart (in-flight + mid-feed), изоляция ошибок
+  Nemotron (mock), late-object reopen, GPU, day-end merge с ASR (честные
+  UNKNOWN/AMBIGUOUS/EXACT_OVERLAP; catch-up закрытого дня 10.1 s), viewer
+  (GET-only, Range 206, 405 на мутации), production-проба read-only.
+- **11 багов** найдено/исправлено (§7 отчёта), в т.ч. P0 (#10) и viewer
+  f-string-баг (#11: `timeline`/`words` 500 → 200 после фикса).
+
+### Итоговый статус (строго по доказательствам)
+**READY_FOR_REAL_DATA_PILOT** — все 11 критериев приёмки выполнены.
+Ограничения/рекомендации — §8 отчёта (`DIARIZATION_SCAN_RECENT_DAYS=7`,
+throughput ~15 min/h аудио на инстанс, MinIO LIST-lag, residual crash-window).
+
+### Не тронуты (соблюдено)
+Production ASR (0 записей — no-write proof T10; единственный внешний
+рестарт `triton-asr` — не пилотом); GPU0 (0 сервисных PIDs); Kafka/offsets;
+`triton-asr-test` остановлен; без docker prune/CUDA/Triton-обновлений/
+commit-push; реальный архив не обрабатывался.
+
+### Где лежит
+- Отчёт: `reports/DAILY_DIARIZATION_SERVICE/REAL_DATA_PILOT_AND_UI_REPORT.md`
+  (728 строк, бэкап пред. версии `…REPORT.md.bak-20261127-1809`).
+- Доказательства: `/tmp/opencode/dd_pilot_tests/` (`evidence.jsonl`,
+  `t1`–`t10` логи, `rebuild_verify.log`, `probe_production.json`,
+  `gpu_baseline.txt`, `viewer_page.html`) — полный список §9 отчёта.
+- Код: `daily_diarization/` (untracked в git — версии только в образах).
+
+---
+
+## Итог сессии 2026-11-27 (P1 CLOSURE MATCH-E2E: синтетический сотрудник TEST_EMPLOYEE_P1_E2E — MATCH E2E на production :8000, без деградации P0; PASS production path + PASS isolated synthetic; NOT VERIFIED production UI MATCH with synthetic identity)
+
+### Задача
+Закрыть P1 Speaker Identity: end-to-end E2E (вход диаризации → отображение имени
+в UI) синтетического сотрудника `TEST_EMPLOYEE_P1_E2E` на production `:8000`
+(`daily-stats-api`) + доказательство «нет деградации P0». Реальный SV,
+production-код `OfflineExperiment.run_worker`.
+
+### Что сделано (минимальный набор)
+- **Stage C**: узкий container-only рестарт `daily-stats-api` (0.82 s, тот же ID
+  `f4572dc75cfd`, изоляция PASS); без `compose down`, без изменений compose.
+- **Фикстура** `TEST_EMPLOYEE_P1_E2E`: полностью синтетическая (3 eSpeak-
+  embedding, L2-normalized), **не записана** в production employee DB;
+  временные файлы удалены после теста.
+- **Stage E (MATCH E2E)** — ровно два override (`triton_url` → одобренный GPU1;
+  `_start_asr` → no-op):
+  - **Run A** (production path, реальный PG-каталог read-only, exp
+    `20261127_121031_8134d2f7`) → `NO_MATCH` (score1 0.213 < T_LOW 0.45,
+    margin 0.057) — ложного имени нет. **PASS — production path verified.**
+  - **Run B** (isolated synthetic, in-process `sv.load_references_cached` →
+    синтетический каталог, exp `20261127_121031_08d09583`) → `EMPLOYEE_MATCH`
+    `TEST_EMPLOYEE_P1_E2E` (score1 0.947, margin 0.947).
+    **PASS — isolated synthetic decision test.**
+- **Stage F (protection regression 8/8)**: S1 EMPLOYEE_MATCH 0.9158;
+  S2 force-manual → UNKNOWN; S3 random → NO_MATCH 0.1103; S4 close candidates →
+  AMBIGUOUS (cos 0.99875, margin 0.0); S5 low audio → INSUFFICIENT_AUDIO
+  (1000 < 2000 ms); S6 bad WAV в батче → ошибка только этого элемента
+  (ok `[true,false,true]`); S7 no-flip gate 6/6; S8 embedder-down →
+  diarization survives (state=done, spk1 UNKNOWN, ошибки изолированы).
+  Пороги не менялись.
+- **Stage G (UI в браузере 18/18)**: zero inference; saved-experiment-путь —
+  Run B speaker card: `TEST_EMPLOYEE_P1_E2E` + `EMPLOYEE_MATCH · сотрудник ·
+  score 0.947`; Run A: `SPEAKER 1` + `NO_MATCH · score 0.2131`; Play работает;
+  0 JS / 0 console / 0 5xx. Скриншоты `ui_runA.png`/`ui_runB.png`.
+- **Stage H (нет-деградации)**: 5xx=0; GPU0 97 %/31010 MiB и GPU1 96 %/26018 MiB
+  (базовые состояния, не тронуты); `GET /` 200; `daily-stats-api` — единственный
+  рестартованный нами контейнер; изменения `daily-dd-*`/`feeder-run` — внешняя
+  daily-pipeline-активность (12:32–12:41Z, ПОСЛЕ последнего нашего действия);
+  employee DB read-only (48 сотрудников / 24 force-manual, нет `TEST_`-ключей,
+  синтетика не в каталоге).
+
+### Итоговый статус (строго по доказательствам)
+- **PASS — production path verified** (Run A).
+- **PASS — isolated synthetic decision test** (Run B + Stage F/G).
+- **NOT VERIFIED — production UI MATCH with synthetic identity** (синтетическая
+  идентичность отсутствует в production-каталоге и туда не записывается — БД
+  READ-ONLY; обход не выполнялся).
+
+### Не тронуты / ограничения (соблюдены)
+ASR STRICT NO TOUCH (`asr idle`, тестом не вызывался); GPU0 — 0 вычислений;
+GPU1 — только одобренный override; employee DB read-only (без INSERT/migrations/
+PII); пороги STAGE7 0.65/0.45/0.10 не менялись; без cleanup/prune/удаления
+бэкапов; без постороннего рефакторинга; **без git commit**.
+
+### Где лежит
+- Отчёт: `P1_CLOSURE_MATCH_E2E_REPORT_2026-11-27.md` (10 секций).
+- Доказательства: `reports/p1_closure_e2e_20261127/` (`e2e_result.json`,
+  `stage_f_result.json`, `stage_g_result.json`, `ui_runA.png`/`ui_runB.png`,
+  `ROLLBACK_PLAN.md`).
+- 4 test-эксперимент-каталога сохранены в `reports/NEMOTRON_DIARIZATION_OFFLINE/`
+  (`20261127_121014_b73143aa`, `…_8134d2f7` A, `…_08d09583` B,
+  `20261127_121844_53864562` S8).
+- Rollback готов (НЕ исполнялся): `backups/p1_speaker_identity_20261126_162005/`
+  + `ROLLBACK_PLAN.md`. Все P1-изменения кода — не закоммичены.
+
+---
+
+## Итог сессии 2026-11-27 (Регрессия аудиоманифестов в автоотчёте 26.11.2026: корень — нет S3 env в scheduler-контейнере; цепочка эндпоинтов; контрольный магазин Мин. Воды 19/19 PASS)
+
+### Задача
+Автоотчёт `final_transcript_report_2026-11-26.xlsx` (118 строк, 8 магазинов)
+собран БЕЗ аудиоманифестов: все строки `AUDIO_INTEGRITY_PENDING`,
+`dialog_duration_sec` = размах транскрипта. Фикс 25.11 (коммит `fc4d288`)
+был в живом пути, но S3 в контейнере был недоступен. Доказано по коду и
+логам scheduler: `[WARN] S3 unavailable ... audio manifest disabled`.
+
+### Корневая причина (доказана)
+Контейнер `daily-stats-scheduler` не имел env `S3_*` (в compose они были
+только у `daily_stats_api`); `_open_s3_for_manifests()` в
+`offline_analysis/run.py` использовал дефолт `http://localhost:9000`,
+недостижимый из контейнера (`ConnectionRefusedError(111)`) → тихий fallback
+на PENDING. `http://minio:9000` из контейнера **доступен**, но не пробовался.
+Усиливал: `validate_final_report()` принимал PENDING как валидный → идемпотентность
+запрещала пересчёт.
+
+### Что сделано (минимальный набор; бэкапы — `/tmp/opencode/fix2/backups/`)
+- `offline_analysis/run.py::_open_s3_for_manifests` — цепочка эндпоинтов
+  `S3_ENDPOINT_URL` → `localhost:9000` → `minio:9000`, каждый проверяется
+  `list_buckets()`; действует **сразу** (bind-mount, следующий subprocess `run.py`);
+- `docker-compose.yml` — S3_* в общем якоря `x-daily-stats` (scheduler + api) —
+  действует при пересоздании контейнеров (отложено: рестарты запрещены в задаче);
+- `stats_service/scheduler.py::validate_final_report` — строки
+  `AUDIO_INTEGRITY_PENDING/FAILED` = проблемы; старые отчёты без колонки не
+  блокируются; действует после рестарта scheduler (долгоживущий процесс,
+  в памяти с 21.11 старый код).
+
+### Результаты (контрольный магазин «Мин. Воды, на Московской», 26.11.2026)
+- `reports/final_transcript_report_2026-11-26_corrected.xlsx`
+  (листы `report`/`control_table`/`audio_manifests`) +
+  `reports/final_transcript_report_2026-11-26_corrected_audio_manifests.json`;
+- **19/19 PASS**: по каждому диалогу `report.dialog_duration_sec == S3-PCM ==
+  playback` (макс. Δ = 0.000 ms), integrity PASSED, release RELEASE_READY,
+  gap 0/NONE, пропусков/дублей чанков нет;
+- суммарно 10375.650 s (Σ PCM, 340 сессий / 7244 чанка) против 9749.274 s
+  (размах транскрипта) в автоотчёте → +626.376 s (bridge-сессии вошли);
+- контент не изменился: 19 диалогов × 10 колонок + `client_id` — 0 различий
+  с автоотчётом; оригинальные xlsx/pdf/debug.json — sha256 UNCHANGED;
+- тесты: `test_audio_manifest.py` 20/20, `test_client_numbering.py` 26/26;
+  полный сьют 16F/305P = базовой линии (0 новых падений).
+
+### Статус / далее
+- Следующий ночной запуск (отчёт 27.11) уже построит манифесты (цепочка в
+  `run.py` подхватит `minio:9000`) — без пересоздания контейнера;
+- деплой: `docker compose up -d daily_stats_scheduler` (пересоздание с S3_*
+  env) — после согласования; тогда вступит в силу и усиленный
+  `validate_final_report`;
+- детали: `FIX_TECHNICAL_REPORT_2026-11-26.md`; контрольная таблица
+  `/tmp/opencode/fix2/recalc_control_table_2026-11-26.csv`.
 
 ## Итог сессии 2026-11-26 (Единый аудиоманифест: длительность отчёта == воспроизводимому аудио; контрольный магазин Мин. Воды «на Московской» 25.11 — 18/18 PASS)
 
@@ -4750,3 +5734,175 @@ SELECT session_id, (speakers->0->>'absolute_start_ms') as abs_start,
 FROM diarization_results WHERE store_id = 'г_Ставрополь_ул._Доваторцев_62_А' LIMIT 3;
 ```
 
+## Итог сессии 2026-11-29 (исследование ASR+диаризации: Минеральные Воды, Московская 29/6, 09:00–10:00)
+
+Полный отчёт: `reports/DAILY_DIARIZATION_SERVICE/HARDENING/ASR_DIAR_INVESTIGATION_2026-11-29/REPORT.md`
+(10 стадий; всё — файлы в этом каталоге, production не тронут).
+
+### Ключевые факты
+
+1. **Диаризация полная**: 799 сегментов, ни одного НЕ-word сегмента с устойчивой
+   речью (≥2.5 s, rms≥200/100). 3 коротких burst (<1.1 s) — рядом с рестартом
+   triton-asr ~09:49 MSK (25.11). S3-аудит 2400/2400, дыр нет.
+2. **Word-timestamp bias (важно для production)**: `abs = nominal_session_start
+   + rel`, но реальное аудио сессии начинается раньше на per-session pre-roll
+   (195–1470 ms, медиана 791). Энергия: 87.9% → 95.8% после per-session
+   коррекции. Оффлайн-ревыравнивание (тот же L1/L2/L3, пороги без изменений):
+   атрибуция 85.87% → 86.70%, 161 real-speaker flip (133 подтверждены).
+   Валидная коррекция — per-session pre-roll, не глобальный сдвиг.
+3. **Жёсткий предел ASR (эмпирика, изолированный тритон на GPU1)**:
+   **325 чанков = 52.0 s** (max_full_len = 1300 фреймов; 326-й чанк →
+   shape error, последовательность умирает). Production `SEQ_CHUNKS=280`
+   (44.8 s) — запас ~16%.
+4. **Re-ASR часа** (71 лента ≤52.0 s, надрезы в тишине): **1486 слов**
+   (production 1444); 17 пустых FINAL — все на тишине (voiced ≤2.1%),
+   реальных слов не потеряно.
+5. **Diff**: 1099 SAME / 95 CHANGED / 292 ADDED / 250 REMOVED;
+   медиана Δt −575 ms (согласовано с pre-roll).
+6. **Сравнительный viewer A/B**: `http://<host>:8017/` (light theme,
+   нейтральные Speaker N, позиция аудио переживает A/B-переключение,
+   метки added/changed). DOM-верификация Playwright 13/13 PASS.
+   Остановить: убить процесс `python3 serve.py` в
+   `reports/DAILY_DIARIZATION_SERVICE/HARDENING/ASR_DIAR_INVESTIGATION_2026-11-29/stage8_viewer/`.
+7. **Безопасность**: production triton-asr (GPU0, 31042 MiB) не тронут;
+   эксперименты на `triton-asr-test` (GPU1, без host-маунтов); БД/S3/Kafka/
+   offsets — read-only; без re-diarization; без commit/push.
+
+### Провенанс (для будущих проверок)
+
+- Контроль-час: `reports/VAD_SESSION_RESEARCH/moskovskaya_minvody_0900_1000_continuous.wav`
+  (md5 `6be4a764b862cef0b95447dbd8fd06d3`), t=0 == 09:00:00.067 MSK,
+  byte-идентична конкатенации production S3 2026-11-25 09h.
+- Блок «2026-11-28» на тестовом стенде = реплей 2026-11-25 (70 ASR-строк —
+  переименованная копия production; 120 grid-сессий фидера без ASR — норма).
+
+
+## Stage 12 (2026-11-30): последовательное улучшение SE-AGCNet → PASE / MossFormer2 (Ставрополь, 50 лет ВЛКСМ 43А, 30 min)
+
+Полный отчёт: `experiments/sequential_enhancement_stage12/REPORT.md`
+(эксперимент изолирован, GPU1; production/GPU0 не тронуты; без скачиваний/
+установок/рестартов; без commit/push; verif 24/24 PASS).
+
+- 4 дорожки 1:1 по времени (1800.0 s): A=Original, B=SE-AGCNet (контроль
+  quiet_speech_ab, не пересчитан), C=B→PASE (36×50 s, gRPC), D=B→MossFormer2
+  (30×60 s, HTTP). ASR — один протокол для всех 4 (14.88 s сегменты);
+  диаризация B/C/D — production NemotronClient, 2 s чанки (B впервые).
+- Слова: A=1254, B=1392, C=1185, D=1429. Diar: A=331/4, B=390/6, C=313/4,
+  D=420/7 сегм./спк.
+- **Главный вывод**: второй фильтр после SE-AGCNet не выигрывает. C (PASE)
+  вреден: gain тихой полосы 0.045, удалено 388/1392 слов B (29 тихих из 33
+  восстановленных AGC), стирание речи у 8 стыков (до 2 s/сторона). D
+  (MossFormer2) лучший среди C/D (громкая 1:1, recall A 88.2%), но тоже
+  подавляет тихую полосу (0.181) и даёт 65 слов «в тишине» (кандидаты в
+  ложные) + 7.35 % слов вне VAD + фрагментация диара (7 спк.).
+  Рекомендация: последовательное улучшение в production не вводить.
+- Viewer A/B/C/D: `http://127.0.0.1:8018/` (отдельный, stage11 :8017 не тронут);
+  остановка: `kill <pid python serve12.py>` (logs/serve12.log).
+- Ручное прослушивание: 40 фрагментов в
+  `experiments/sequential_enhancement_stage12/comparison/fragments_for_listening.json`
+  (список в viewer; раздел REPORT.md §14 заполняется пользователем).
+
+## Nemotron: проверка размещения CPU/GPU + live-investigation 2026-12-01 (2026-12-01, 20:00–20:15 UTC)
+
+Полный отчёт: `NEMOTRON_LIVE_PERFORMANCE_INVESTIGATION_2026-12-01.md`
+(раздел «GPU1 RESOURCE CONSUMPTION INVESTIGATION» — §3).
+
+- **Nemotron уже работает на GPU1** (UUID `f56e8753-…`, PID 2432334, stub
+  1098 MiB = 379 MB весов fp32 (~99M params) + CUDA-контекст; диагностический
+  чанк 2.0 s — 44.1 ms model-side; torch 2.14.1+cu130; `model.to(cuda:0)`,
+  код GPU0/GPU1 идентичен). Гипотеза «CPU inference» **опровергнута** →
+  разрешённый целевой перезапуск **не выполнен: переносить нечего**.
+  `KIND_CPU` в config.pbtxt — задокументированная кривька этого build'a Triton
+  (STRING-тензоры), не CPU inference.
+- Root cause RTF≈1.0 (измерено, окно 180 s метрик `:18002`):
+  **очередь 1.048 s** (два оркестратора делят один инстанс, глобальный
+  `infer_lock`, model.py:124) + **per-request rebuild всей сессии
+  0.5→2.0 s в течение часа** (O(n²) на батч). Сам forward ≈ 0.05 s.
+  Offline-бенчмарк (11.18, 15.5×) — без очереди и без per-chunk rebuild.
+- GPU1 VRAM 13222/13286 MiB полностью объяснены 7 известными процессами
+  (Nemotron stub 1098, wavlm_ecapa 2006, MossFormer2 1062, SE-AGCNet 856,
+  triton275 main 562, triton-asr-test 4370, Parakeet 3268) — утечки нет.
+  «0–9% utilization» на этом хосте — сломанный замер (pmon 0/1002),
+  доказательством использовать нельзя.
+- **Застрявший блок**: mic2 20261201 #0000 (60.6 s, 2 сессии с гэпом 11.5 ч
+  внутри одного блока) — батч h04 failed `gap-split degenerate`
+  (`_split_batch` diar.py:638 не может разделить один блок), блок asr_done,
+  late-проход его не подберёт (`_assigned_keys` включает failed-батчи).
+  Фикс задокументирован в отчёте §4 (разделение по сессиям + исключить
+  failed из assigned) — **отложен**, требует рестарта.
+- Состояние на 20:00 UTC: live mic1 432 done / 236 queued (442.0 / 242.6 min),
+  hist 1130 310 / 109 (305.1 / 106.0 min); running: h10 (1201) + h06 (1130).
+  ETA: hist ≈ 22:00 UTC, live mic1 ≈ 00:00–00:45 UTC 02.12 (03:00–03:45 MSK).
+  Пайплайн жив с 13:38 UTC, 0 рестартов, вмешательств в прогон не было
+  (едиственный вызов к живой модели — 2.0 s тишины, ~1 c lock).
+- Бэкап до append: `CURRENT_STATUS.md.bak_20261201_230644`.
+
+## Nemotron live-эксперимент 2026-12-01: ЗАВЕРШЁН + recovery застрявшего аудио (финал 23:01 UTC)
+
+Полный отчёт с финалом (§9.1–9.4): `NEMOTRON_LIVE_PERFORMANCE_INVESTIGATION_2026-12-01.md`.
+
+- **Итог**: все **1089** блоков за 20261201+20261130 — `diar_done`, 0 активных батчей,
+  пайплайн **0 рестартов** с 13:38 UTC. GPU0 не тронут, Nemotron — 1 инстанс на GPU1 (READY).
+- **Финал 20261201 (live, цель задачи)**: **670 блоков / 686.6 min** аудио; 15 done-батчей
+  (mic1 h04–h16 + mic2 h16); **4445 diar-сегментов**; **22 336 слов с word-alignment**
+  (`exp_words`: per-word `start_s`/`end_s` + S3 `words/{block_key}.json`); 0 дублей
+  (каждый блок ровно в одном done-батче). Текст + word-метки присутствуют.
+- **Финал 20261130 (replay)**: 419 блоков / 411.1 min; 9 done-батчей; 2792 сегм.; 16 093 слов.
+- **Recovery застрявшего аудио** (баг `gap-split degenerate` ударил дважды: h04 mic2-1201,
+  1 блок, гэп 11.5 ч; h07 mic2-1130, 47 блоков — всего 47.3 min): выполнено
+  **standalone-скриптом** `scripts/recover_gap_split_stuck.py` (согласовано пользователем)
+  **без рестарта пайплайна и без изменения кода**. Recovery-батчи `h04-r1` (13 сегм.) и
+  `h07-r1` (338 сегм.) state=done, верифицированы: wall-старты сессий 1:1 с manifest,
+  все 351 сегмент внутри окон сессий, `batch.wav`/`segments.json` в S3, блоки → diar_done.
+  Исходные failed-батчи остались tombstones.
+- **Отложено до maintenance window** (иначе баг повторится на каждом будущем дне с
+  разреженными микрофонами): (1) `_split_batch`/`_run` — делить батч по **сессиям** при
+  внутреннем гэпе > max_gap; (2) `_assigned_keys` — не считать блоки failed-батчей (иначе
+  бесконечный цикл late1→late2); (3) rebuild сессии не на каждый чанк. Подробности — отчёт §4/§8.
+- Бэкап до append: `CURRENT_STATUS.md.bak_20261201_230328`.
+
+## Параллельное воспроизведение по ЦЕЛЫМ 30-s VAD-сессиям (2026-12-07)
+
+- `scripts/reproduce_daily_report_parallel.py` — standalone (host-Python,
+  БЕЗ PostgreSQL/docker): S3 inventory → parallel download (16 workers,
+  retry×3, контроль полноты/size) → сборка PCM по целым сессиям (чанки 1..N,
+  без тишины, sha256) → план (новая непрерывная сессия только при gap >5000 ms;
+  блок ≤3 600 000 ms) → ASR: **1 запрос Parakeet = 1 целая 30-s VAD-сессия**
+  (480 000 сэмплов, workers=2; `max_batch_size=1` — сериализация на стороне
+  Triton, пул даёт пайплайнинг) → Nemotron stateful 60-s по блоку (правила
+  сервиса verbatim: `build_fragments`/`stream2wall`/`wall_of_stream`) → merge
+  (`align_words` per блок + глобальный speaker-offset) → finalize
+  `diarization_daily/v1` + диагностический блок `processing.parallel`.
+- Изоляция: tmp `/tmp/opencode/par_dd_<day8>_…`, результаты
+  `reports/diarization_parallel_<day8>/diarization_daily/<store31>/<day>.json`,
+  отдельный art-бакет `diarization-parallel-<day8>`; production-БД/репорты/
+  арт-бакет не трогаются (скрипт отказывается, если reports-каталог =
+  production). Прогон 12-06 (уже завершившийся сам) не тронут.
+- Прогон 12-05 (реальный, 2026-12-07 12:28 UTC): 47 VAD-сессий × ровно
+  30 000 ms (47/47), 1055 чанков / 43.1 MiB; 14 дыр (13×1 s + 1×2 s) и 14
+  overlaps (12×1 s + 2×2 s) — все ≤5 s → 1 непрерывная сессия, 1 блок
+  `nf_20261205_г_Минеральные_Воды_ул_Московска_s1b1` (idem production).
+  **ИТОГО 78.56 s**: inventory 0.87, download 3.72 (11.57 MiB/s, 1055/1055),
+  prep 0.08, ASR 8.37 (47×30 s; inference mean 0.176 / med 0.157 / p95 0.394),
+  Nemotron 65.45 (24×60 s), merge+finalize 0.004.
+- Сравнение с референсом 12-05: 132/132 слова (idx+text+start+end+speaker),
+  42/42 сегмента, 2/2 спикера, 47/47 vad_sessions (включая pcm_sha256),
+  1055/1055 audio_pieces, 0/0 gaps, wall 07:08:14–07:31:43 MSK, coverage
+  92.42 — идентично. Отличия: `n_minutes` 47 (30-s ASR-единицы) vs 24
+  (60-s фрагменты; оба — 1 410 000 ms), новый блок `processing.parallel`,
+  `config.asr_unit=vad_session_whole_30s`.
+- Скорость (то же аудио 1410 s): total 78.56 vs 161.76 s (≈2.1×); ASR-стадия
+  8.37 vs 43.4 s (≈5.2×; запросов 47×30 s vs 24×60 s, audio/запрос 30.0 vs
+  58.75 s); Nemotron 65.45 vs 113.85 s (GPU1 был занят прогоном 12-06).
+  Масштаб: на 12-01 (690 мин, 3490 s wall старого контура) ASR-стадия
+  690×~1.4 s ≈ 16 мин serial → 1380×~0.18 s ≈ 4.1 мин суммарного compute.
+- Viewer :8025: каталог зарегистрирован корнем (POST /api/roots), отчёт
+  12-05 открыт (sha256 `54d784df…`); DOM: таймлайн 07:08:14–07:31:43,
+  транскрипция 132 слова / 13 строк, чипы С1/С2, первый word 07:24:31.480;
+  воспроизведение → `/api/stream_audio` из нового отчёта (readyState=4).
+  Аудио-верификация: 47/47 окон `daily_audio` byte-идентичны независимой
+  реконструкции из локальных S3-оригиналов; 20/20 «чистых» сессий (без
+  overlap) = файл сессии байт-в-байт (30.000 s); сырой чанк `/audio` = S3;
+  окно за концом аудио — явная 502 (тишина не вставляется).
+- Детали: `docs/diarization_service/EXACT_DAILY_REPORT_REPRODUCTION.md` §5;
+  полный лог `/tmp/opencode/par_dd_logs/run_20261205.log`.

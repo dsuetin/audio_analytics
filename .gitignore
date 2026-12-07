@@ -59,3 +59,15 @@ experiments/*
 .svg
 diarization_worker/*
 diarization-triton/*
+diarization-triton-275/*
+daily_diarization/stand/backups/*
+daily_diarization/stand/challenges/*
+docker-copose.*.yaml
+exp_stage1/*
+exp_pipeline/*
+exp_day_viewer/*
+exp_ctrl_stand/*
+benchmark/*
+config_backup_2026-12-02_gpu0/*
+test_*
+night_experiment_2026-10-14/
