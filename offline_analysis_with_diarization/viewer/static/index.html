@@ -1,0 +1,3215 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Аудио по отчётам — Audio Analytics</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<style>
+  :root {
+    --bg: #f3f5f9;
+    --card: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --error-bg: #fef2f2;
+    --error-border: #fecaca;
+    --error-text: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, sans-serif;
+    padding: 24px;
+  }
+  .container {
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.06);
+    padding: 32px;
+    margin-bottom: 24px;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 24px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+  .subtitle {
+    margin: 0 0 24px;
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .page-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 8px;
+  }
+  .page-header img {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    object-fit: cover;
+    flex: 0 0 auto;
+  }
+  .page-header h1 { margin-bottom: 0; }
+  label {
+    display: block;
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  select, input[type="date"] {
+    width: 100%;
+    padding: 11px 12px;
+    font-size: 15px;
+    color: var(--text);
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+    margin-bottom: 16px;
+  }
+  select:focus, input[type="date"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  .filters > div {
+    display: flex;
+    flex-direction: column;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 16px;
+  }
+  th, td {
+    padding: 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  th {
+    background: #f9fafb;
+    font-weight: 600;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  td {
+    font-size: 14px;
+  }
+  tr:hover {
+    background: #f9fafb;
+  }
+  .btn {
+    padding: 8px 16px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--accent);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s;
+    text-decoration: none;
+    display: inline-block;
+    text-align: center;
+  }
+  .btn:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.7; cursor: not-allowed; }
+  .audio-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .audio-progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .progress-time, .progress-duration {
+    min-width: 45px;
+  }
+  .progress-slider {
+    flex: 1;
+    height: 4px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: var(--border);
+    border-radius: 2px;
+    outline: none;
+  }
+  .progress-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+  }
+  .progress-slider::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    background: var(--accent);
+    border-radius: 50%;
+    cursor: pointer;
+    border: none;
+  }
+  .alert {
+    display: none;
+    padding: 12px 14px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--error-text);
+    background: var(--error-bg);
+    border: 1px solid var(--error-border);
+    border-radius: 10px;
+    margin-top: 16px;
+  }
+  .alert.visible { display: block; }
+  .player-status {
+    display: none;
+    margin-top: 16px;
+    padding: 10px 12px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: #3730a3;
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 10px;
+  }
+  .player-status.visible { display: block; }
+  /* Прогрессбар загрузки аудио: реальные байты, без имитации % */
+  .player-load {
+    display: none;
+    margin-top: 12px;
+  }
+  .player-load.visible { display: block; }
+  .player-load-bar {
+    position: relative;
+    width: 100%;
+    height: 6px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .player-load-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    border-radius: 3px;
+    transition: width 0.15s linear;
+  }
+  /* Размер неизвестен (нет Content-Length): бегущий индикатор */
+  .player-load-bar.indeterminate .player-load-fill {
+    width: 35%;
+    animation: player-load-slide 1.2s ease-in-out infinite;
+  }
+  @keyframes player-load-slide {
+    0% { margin-left: -35%; }
+    100% { margin-left: 100%; }
+  }
+  .player-load-text {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  /* Прогрессбар загрузки внутри строки: отступы берёт gap .audio-controls */
+  .audio-controls .player-load { margin-top: 0; }
+  .audio-controls .player-load-text { margin-top: 2px; }
+  /* Блок плеера в строке (виден у активного диалога): скорости и «Скачать»
+     одной горизонтальной строкой — [×1][×1.5][×2]        [↓ Скачать] */
+  .player-extra {
+    display: none;
+  }
+  .player-extra.visible { display: block; }
+  .speed-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .speed-group { display: flex; gap: 4px; }
+  .speed-btn {
+    padding: 2px 7px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--text);
+    background: #f3f4f6;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .speed-btn:hover { background: #e5e7eb; }
+  .speed-btn.active {
+    color: #fff;
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .btn-download {
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    color: var(--accent);
+    background: #fff;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .btn-download:hover:not(:disabled) { background: rgba(37, 99, 235, 0.08); }
+  .btn-download:disabled { opacity: 0.5; cursor: not-allowed; }
+  .nav-link {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 8px 12px;
+    color: var(--accent);
+    text-decoration: none;
+    border-radius: 8px;
+    transition: background 0.15s;
+  }
+  .nav-link:hover { background: rgba(37, 99, 235, 0.1); }
+  .loading {
+    text-align: center;
+    padding: 40px;
+    color: var(--muted);
+  }
+  .spinner {
+    width: 24px;
+    height: 24px;
+    border: 3px solid rgba(37, 99, 235, 0.2);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin: 0 auto 16px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .no-data {
+    text-align: center;
+    padding: 40px;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .tooltip-cell {
+    position: relative;
+    cursor: help;
+  }
+  .tooltip-cell:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    right: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    background: linear-gradient(135deg, #f8f9ff 0%, #f0f4ff 100%);
+    color: #1a1a2e;
+    padding: 20px 24px;
+    border-radius: 16px;
+    font-size: 15px;
+    line-height: 1.7;
+    min-width: 350px;
+    max-width: 600px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    z-index: 1000;
+    box-shadow: 0 12px 48px rgba(59, 130, 246, 0.25);
+    margin-right: 16px;
+    border: 2px solid #e8efff;
+  }
+  .tooltip-cell:hover::before {
+    content: '';
+    position: absolute;
+    right: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    border: 12px solid transparent;
+    border-left-color: #e8efff;
+    margin-right: -12px;
+    margin-top: -12px;
+    z-index: 999;
+  }
+  .comment-input {
+    width: 100%;
+    padding: 8px 12px;
+    border: 2px solid #e0e7ff;
+    border-radius: 8px;
+    font-size: 13px;
+    transition: all 0.2s ease;
+    background: #fafbff;
+  }
+  .comment-input:focus {
+    outline: none;
+    border-color: #3b82f6;
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  }
+  .comment-input::placeholder {
+    color: #94a3b8;
+  }
+  .add-dialog-btn {
+    display: block;
+    width: 100%;
+    text-align: center;
+    padding: 6px;
+    margin: 4px 0;
+    background: linear-gradient(135deg, #f0f4ff 0%, #e8efff 100%);
+    color: #3b82f6;
+    border: 2px dashed #c7d2fe;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    transition: all 0.2s ease;
+  }
+  .add-dialog-btn:hover {
+    background: linear-gradient(135deg, #e8efff 0%, #dbeafe 100%);
+    border-color: #3b82f6;
+    transform: translateY(-1px);
+  }
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 10000;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-overlay.active {
+    display: flex;
+  }
+  .modal {
+    background: #fff;
+    border-radius: 16px;
+    padding: 24px;
+    width: 90%;
+    max-width: 500px;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  }
+  .modal h2 {
+    margin: 0 0 20px;
+    color: #1a1a2e;
+    font-size: 20px;
+  }
+  .form-group {
+    margin-bottom: 16px;
+  }
+  .form-group label {
+    display: block;
+    margin-bottom: 6px;
+    color: #374151;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .form-group input,
+  .form-group textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border: 2px solid #e5e7eb;
+    border-radius: 8px;
+    font-size: 14px;
+    transition: all 0.2s ease;
+    box-sizing: border-box;
+  }
+  .form-group input:focus,
+  .form-group textarea:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  }
+  .form-group textarea {
+    min-height: 80px;
+    resize: vertical;
+  }
+  .modal-buttons {
+    display: flex;
+    gap: 12px;
+    margin-top: 20px;
+  }
+  .modal-buttons button {
+    flex: 1;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+    color: #fff;
+  }
+  .btn-primary:hover {
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    transform: translateY(-1px);
+  }
+  .btn-secondary {
+    background: #f3f4f6;
+    color: #374151;
+  }
+  .btn-secondary:hover {
+    background: #e5e7eb;
+  }
+  .error-message {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #dc2626;
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    margin-bottom: 16px;
+    display: none;
+  }
+  .error-message.active {
+    display: block;
+  }
+  .error-message.info-message {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1e40af;
+  }
+  .error-message.warning-message {
+    background: #fef3c7;
+    border-color: #fde68a;
+    color: #92400e;
+  }
+  .manual-badge {
+    display: inline-block;
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+    color: #fff;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    margin-left: 4px;
+  }
+  .delete-btn {
+    background: #fee2e2;
+    color: #dc2626;
+    border: none;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  .delete-btn:hover {
+    background: #fecaca;
+  }
+  .edit-btn {
+    background: #fef3c7;
+    color: #d97706;
+    border: none;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    margin-right: 4px;
+  }
+  .edit-btn:hover {
+    background: #fde68a;
+  }
+  .action-buttons {
+    display: flex;
+    gap: 2px;
+    align-items: center;
+  }
+  .time-slider-container {
+    margin: 16px 0;
+  }
+  .time-slider-wrapper {
+    position: relative;
+    padding: 12px 0;
+  }
+  .time-slider-labels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .time-slider-track {
+    position: relative;
+    height: 4px;
+    background: #e5e7eb;
+    border-radius: 2px;
+  }
+  .time-slider-range {
+    position: absolute;
+    height: 100%;
+    background: linear-gradient(90deg, #3b82f6 0%, #2563eb 100%);
+    border-radius: 2px;
+    pointer-events: none;
+  }
+  .time-slider-handle {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    background: #fff;
+    border: 2px solid #2563eb;
+    border-radius: 50%;
+    cursor: grab;
+    top: 50%;
+    transform: translateY(-50%);
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
+  }
+  .time-slider-handle:hover {
+    transform: translateY(-50%) scale(1.1);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+  }
+  .time-slider-handle:active {
+    cursor: grabbing;
+    transform: translateY(-50%) scale(1.15);
+  }
+  .time-slider-handle.time-slider-start {
+    border-color: #10b981;
+  }
+  .time-slider-handle.time-slider-end {
+    border-color: #f59e0b;
+  }
+  .btn-preview {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    color: #fff;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    width: 100%;
+  }
+  .btn-preview:hover {
+    background: linear-gradient(135deg, #059669 0%, #047857 100%);
+    transform: translateY(-1px);
+  }
+  .btn-preview:disabled {
+    background: #d1d5db;
+    cursor: not-allowed;
+    transform: none;
+  }
+  #audio-preview-container {
+    display: none;
+  }
+  #audio-preview-container.active {
+    display: block;
+  }
+   #audio-preview {
+     width: 100%;
+     height: 40px;
+   }
+
+    /* ================================================================
+       OAWD: панель диаризированного текста (единственное отличие от
+       оригинального /audio). Раскрывается непосредственно под диалогом,
+       стили — те же переменные оригинала (светлая тема).
+       ================================================================ */
+    .oad-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+      overflow: hidden;
+      animation: oad-open 0.18s ease;
+    }
+    @keyframes oad-open {
+      from { opacity: 0; transform: translateY(-4px); }
+      to   { opacity: 1; transform: none; }
+    }
+    .oad-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: #f9fafb;
+      flex-wrap: wrap;
+    }
+    .oad-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .oad-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--muted);
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px 9px;
+      white-space: nowrap;
+    }
+    .oad-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      flex: 0 0 auto;
+    }
+    .oad-close {
+      margin-left: auto;
+      border: none;
+      background: transparent;
+      font-size: 17px;
+      line-height: 1;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .oad-close:hover {
+      background: #f3f4f6;
+      color: var(--text);
+    }
+    .oad-body {
+      max-height: 420px;
+      overflow-y: auto;
+      padding: 10px 14px;
+      font-size: 14px;
+      line-height: 1.95;
+    }
+    .oad-line {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+      flex-wrap: wrap;
+      padding: 1px 6px;
+      border-radius: 6px;
+    }
+    .oad-line.active {
+      background: #eff6ff;
+    }
+    .oad-spk {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      flex: 0 0 auto;
+      min-width: 92px;
+    }
+    .oad-w {
+      border-radius: 4px;
+      padding: 0 2px;
+      cursor: pointer;
+    }
+    .oad-w:hover {
+      background: #e0e7ff;
+    }
+    .oad-w.now {
+      background: var(--accent);
+      color: #fff;
+    }
+    .oad-loading,
+    .oad-empty {
+      padding: 14px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .oad-err {
+      padding: 12px 14px;
+      font-size: 13px;
+      color: var(--error-text);
+      background: var(--error-bg);
+      border-top: 1px solid var(--error-border);
+    }
+    /* OAWD: дорожки спикеров под блоком воспроизведения.
+       Кол-во дорожек ДИНАМИЧЕСКОЕ = число спикеров, реально
+       присутствующих в диалоге (2→2, 5→5, 1→1; фиксированного
+       набора нет). Сегменты — интервалы речей из word timestamps
+       (те же, что в тексте панели); фон дорожки — тишина.
+       Клик по дорожке/сегменту — перемотка; красная линия —
+       текущая позиция (синхронизирована с аудио). Логика и вид —
+       как у дорожек стенда 8025 (dd_viewer). */
+    .oad-tracks {
+      padding: 10px 14px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+    .oad-trk-note {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .oad-trk-row {
+      display: flex;
+      align-items: center;
+      margin-top: 4px;
+    }
+    .oad-trk-label {
+      flex: 0 0 118px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-left: 2px;
+      white-space: nowrap;
+    }
+    .oad-trk-track {
+      position: relative;
+      height: 20px;
+      background: #edf0f4;
+      border-radius: 6px;
+      overflow: hidden;
+      cursor: pointer;
+      flex: 1;
+    }
+    .oad-trk-seg {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      opacity: .92;
+    }
+    .oad-trk-seg.oad-trk-now {
+      box-shadow: 0 0 0 2px rgba(17, 24, 39, .85);
+      z-index: 3;
+      opacity: 1;
+    }
+    .oad-trk-playhead {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #dc2626;
+      z-index: 6;
+      pointer-events: none;
+    }
+    /* мини-шкала wall-времени над дорожками (клик — перемотка) */
+    .oad-trk-ruler {
+      position: relative;
+      height: 16px;
+      margin-left: 118px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .oad-trk-tick {
+      position: absolute;
+      bottom: 1px;
+      font-size: 9.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      transform: translateX(-50%);
+      font-variant-numeric: tabular-nums;
+    }
+    .oad-trk-tick.oad-trk-tick-end { transform: translateX(-100%); }
+    .oad-trk-tick.oad-trk-tick-first { transform: translateX(0); }
+    /* OAWD: нумерация диалогов 1..N в видимом списке (только отображение;
+       исходные ID — в tooltip). Пересчитывается при каждом
+       отрисовывании (добавление диалога вверх/вниз). */
+    .oad-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 11px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      font-size: 12px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .oad-report-link {
+      display: inline-block;
+      margin-top: 10px;
+    }
+</style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div class="page-header">
+        <img src="/logo" alt="Батарейка" width="44" height="44">
+        <h1>Аудио по отчётам</h1>
+      </div>
+      <p class="subtitle">Выберите дату отчёта, магазин и клиента для просмотра доступных аудиозаписей.</p>
+      <!-- OAWD: скачивание отчёта на главном адресе стенда (сохранено
+           при замене страницы на копию /audio) -->
+      <a href="/report.xlsx" class="nav-link oad-report-link" title="Скачать отчёт стенда (XLSX)">⬇ Скачать отчёт (XLSX)</a>
+
+      <div class="filters">
+        <div>
+          <label for="date-select">Дата отчёта</label>
+          <select id="date-select"></select>
+        </div>
+         <div>
+           <label for="store-select">Магазин</label>
+           <select id="store-select">
+             <option value="all">Все магазины</option>
+           </select>
+         </div>
+       </div>
+
+       <div id="table-container">
+         <div class="loading">
+           <div class="spinner"></div>
+           <div>Выберите дату для загрузки данных</div>
+         </div>
+       </div>
+
+       <div class="alert" id="alert" role="alert"></div>
+       <div class="player-load" id="player-load">
+         <div class="player-load-bar" id="player-load-bar"><div class="player-load-fill" id="player-load-fill"></div></div>
+         <div class="player-load-text" id="player-load-text"></div>
+       </div>
+       <div class="player-status" id="player-status" role="status"></div>
+
+         <div class="modal-overlay" id="modal-overlay">
+          <div class="modal">
+            <h2>Добавить пропущенный диалог</h2>
+            <div class="error-message" id="modal-error"></div>
+            <form id="manual-dialog-form">
+              <div class="form-group">
+                <label>Временной интервал</label>
+                <div class="time-slider-container">
+                  <div class="time-slider-wrapper">
+                    <div class="time-slider-labels">
+                      <span id="slider-min-label">--:--:--</span>
+                      <span id="slider-max-label">--:--:--</span>
+                    </div>
+                    <div class="time-slider-track" id="time-slider-track">
+                      <div class="time-slider-range" id="time-slider-range"></div>
+                      <div class="time-slider-handle time-slider-start" id="time-slider-start"></div>
+                      <div class="time-slider-handle time-slider-end" id="time-slider-end"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="manual-start-time">Начало сессии</label>
+                <input type="time" id="manual-start-time" step="1" required />
+              </div>
+              <div class="form-group">
+                <label for="manual-end-time">Конец сессии</label>
+                <input type="time" id="manual-end-time" step="1" required />
+              </div>
+               <div class="form-group">
+                 <button type="button" class="btn-preview" id="modal-preview">▶ Прослушать</button>
+                 <div id="audio-preview-container" class="" style="margin-top:8px;">
+                   <audio id="audio-preview" controls></audio>
+                   <div class="player-load" id="preview-load">
+                     <div class="player-load-bar" id="preview-load-bar"><div class="player-load-fill" id="preview-load-fill"></div></div>
+                     <div class="player-load-text" id="preview-load-text"></div>
+                   </div>
+                 </div>
+               </div>
+               <div class="form-group">
+                 <label for="manual-seller">Консультант</label>
+                 <input type="text" id="manual-seller" placeholder="Например: Иван Петров" />
+               </div>
+               <div class="form-group">
+                 <label for="manual-dialog-type">Цель миссии</label>
+                 <textarea id="manual-dialog-type" placeholder="Например: Покупка товара" required></textarea>
+               </div>
+              <div class="form-group">
+                <label for="manual-result">Итог</label>
+                <textarea id="manual-result" placeholder="Например: Клиент совершил покупку" required></textarea>
+              </div>
+              <div class="modal-buttons">
+                <button type="button" class="btn-secondary" id="modal-cancel">Отмена</button>
+                <button type="submit" class="btn-primary">Сохранить</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <a href="http://172.16.20.111:8000/mic-monitoring" class="nav-link">Мониторинг микрофонов</a>
+        <a href="http://172.16.20.111:8000/audio/time-range" class="nav-link">Скачать аудио по времени</a>
+        <a href="http://172.16.20.111:8000/" class="nav-link">← Вернуться к отчётам</a>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  var dateSelect = document.getElementById("date-select");
+  var storeSelect = document.getElementById("store-select");
+  var tableContainer = document.getElementById("table-container");
+  var alertBox = document.getElementById("alert");
+  var currentData = null;
+  var sliderMinSeconds = 0;
+  var sliderMaxSeconds = 86400;
+  var isDragging = null;
+  var audioPreview = null;
+  var previewBlobUrl = null;  // текущий object URL предпросмотра
+  var previewReady = false;   // аудио предпросмотра уже загружено (можно play в жесте)
+
+  // Блок плеера в строке (виден только у активного диалога): скорости
+  // ×1/×1.5/×2 и кнопка «Скачать» одной горизонтальной строкой, справа
+  // от скоростей. Прогрессбар загрузки #player-load вставляется
+  // AudioController непосредственно под кнопку Play (между кнопкой и этим блоком).
+  var PLAYER_EXTRA_HTML =
+    '<div class="player-extra">' +
+    '<div class="speed-row">' +
+    '<div class="speed-group">' +
+    '<button type="button" class="speed-btn" data-rate="1">×1</button>' +
+    '<button type="button" class="speed-btn" data-rate="1.5">×1.5</button>' +
+    '<button type="button" class="speed-btn" data-rate="2">×2</button>' +
+    '</div>' +
+    '<button type="button" class="btn-download" disabled>⬇ Скачать</button>' +
+    '</div>' +
+    '</div>';
+
+  function showError(message) {
+    console.log('[SHOWERROR] Вызов showError с сообщением:', message);
+    console.log('[SHOWERROR] alertBox:', alertBox);
+    console.log('[SHOWERROR] alertBox === null:', alertBox === null);
+    if (!alertBox) {
+      console.error('[SHOWERROR] alertBox не найден! Создаю элемент.');
+      alertBox = document.getElementById("alert");
+      if (!alertBox) {
+        console.error('[SHOWERROR] alertBox всё ещё null!');
+        return;
+      }
+    }
+    alertBox.textContent = message;
+    alertBox.style.display = 'block';
+    alertBox.style.visibility = 'visible';
+    alertBox.style.opacity = '1';
+    alertBox.classList.add("visible");
+    console.log('[SHOWERROR] Уведомление показано. alertBox.style.display:', alertBox.style.display);
+  }
+
+  function hideError() {
+    if (alertBox) {
+      alertBox.classList.remove("visible");
+    }
+  }
+
+  window.showError = showError;
+
+  function fmtLoadBytes(n) {
+    if (n >= 1048576) { return (n / 1048576).toFixed(1) + ' MB'; }
+    if (n >= 1024) { return Math.round(n / 1024) + ' KB'; }
+    return n + ' B';
+  }
+
+  // Читает тело ответа ПОТОКОМ (fetch + ReadableStream) и считает реально
+  // полученные байты — для честного прогрессбара без имитации процентов.
+  // onProgress(received, total, done): total = 0, если Content-Length не
+  // известен (тогда UI показывает indeterminate). Возвращает Promise<Blob>.
+  // Если ReadableStream в браузере недоступен — fallback на blob() без
+  // промежуточного прогресса.
+  function streamResponseToBlob(response, onProgress) {
+    var totalHeader = response.headers.get('Content-Length');
+    var total = totalHeader ? parseInt(totalHeader, 10) : 0;
+    if (!total || isNaN(total) || total < 0) { total = 0; }
+    if (response.body && typeof response.body.getReader === 'function') {
+      var reader = response.body.getReader();
+      var chunks = [];
+      var received = 0;
+      var lastTick = 0;
+      var TICK_MS = 100; // троттлинг DOM-обновлений: не на каждый chunk
+      function tick() {
+        return reader.read().then(function(res) {
+          if (res.done) {
+            var blob = new Blob(chunks, { type: response.headers.get('Content-Type') || 'application/octet-stream' });
+            try { onProgress(blob.size, total, true); } catch (e) {}
+            return blob;
+          }
+          chunks.push(res.value);
+          received += res.value.byteLength;
+          var now = Date.now();
+          if (now - lastTick >= TICK_MS) {
+            lastTick = now;
+            try { onProgress(received, total, false); } catch (e) {}
+          }
+          return tick();
+        });
+      }
+      return tick();
+    }
+    return response.blob().then(function(blob) {
+      try { onProgress(blob.size, 0, true); } catch (e) {}
+      return blob;
+    });
+  }
+
+  function formatDuration(seconds) {
+    var mins = Math.floor(seconds / 60);
+    var secs = Math.floor(seconds % 60);
+    return mins.toString().padStart(2, "0") + ":" + secs.toString().padStart(2, "0");
+  }
+
+  function renderTable(dialogs) {
+    // Останавливаем аудио предыдущего контроллера (фикс «призрачного»
+    // воспроизведения при перерисовке таблицы: смена даты/магазина,
+    // удаление диалога, повторная загрузка отчёта)
+    if (window.AudioController) {
+      try {
+        window.AudioController.stop();
+      } catch (e) {}
+    }
+    // OAWD: при перерисовке таблицы закрываем панель диаризации
+    if (window.OAWD) {
+      OAWD.close();
+    }
+    var dateStr = dateSelect.value;
+    var storeId = storeSelect.value === "all" ? null : storeSelect.value;
+    
+    if (!dialogs || dialogs.length === 0) {
+      if (storeId) {
+        tableContainer.innerHTML = '<div style="display:flex;flex-direction:column;gap:4px;"><button class="add-dialog-btn" data-prev-end="08:00:00" data-next-start="20:00:00">+ Добавить диалог</button></div>';
+        var addButtons = tableContainer.querySelectorAll('.add-dialog-btn');
+        for (var k = 0; k < addButtons.length; k++) {
+          (function(btn) {
+            btn.addEventListener('click', function() {
+              openAddDialogModal(btn.dataset.prevEnd, btn.dataset.nextStart);
+            });
+          })(addButtons[k]);
+        }
+      } else {
+        tableContainer.innerHTML = '<div class="no-data">Нет данных для отображения</div>';
+      }
+      return;
+    }
+
+    var html = '<div style="display:flex;flex-direction:column;gap:4px;">';
+
+     for (var i = 0; i < dialogs.length; i++) {
+       var d = dialogs[i];
+       var isManual = d.is_manual === true;
+       
+       if (storeId) {
+         if (i === 0) {
+           // Add button before first dialog
+           var nextStart = d.start_time;
+           html += '<button class="add-dialog-btn" data-prev-end="08:00:00" data-next-start="' + nextStart + '">+ Добавить диалог</button>';
+         } else {
+           // Add button between dialogs
+           var prevDialog = dialogs[i - 1];
+           var prevEnd = prevDialog.end_time;
+           var nextStart = d.start_time;
+           html += '<button class="add-dialog-btn" data-prev-end="' + prevEnd + '" data-next-start="' + nextStart + '">+ Добавить диалог</button>';
+         }
+       }
+      
+      var dialogType = isManual ? d.dialog_type : getDialogTypeLabel(d.dialog_type);
+       var saleResult = isManual ? d.result : (d.is_sale ? "Покупка" : "Нет покупки");
+       var reasoning = d.model_reasoning || "Нет объяснения";
+       var reasoningEscaped = escapeHtml(reasoning);
+       var recognitionText = d.recognition_text || "Нет текста";
+       var recognitionTextEscaped = escapeHtml(recognitionText);
+       // Для ручных диалогов используем manual_id, для обычных — client_id
+       var commentKey = isManual && d.manual_id 
+         ? dateStr + '_' + d.store_id + '_manual_' + d.manual_id
+         : dateStr + '_' + d.store_id + '_' + d.client_id;
+       var existingComment = userComments[commentKey] || '';
+       var existingCommentEscaped = escapeHtml(existingComment);
+       
+        if (isManual) {
+        var sellerName = d.seller_id ? escapeHtml(d.seller_id.replace(/_/g, ' ')) : '—';
+        html += '<table style="margin:0;border:2px solid #3b82f6;border-radius:8px;overflow:hidden;"><thead style="background:#dbeafe;"><tr>' +
+          '<th>Магазин</th>' +
+          '<th>Консультант</th>' +
+          '<th>Клиент</th>' +
+          '<th>Начало</th>' +
+          '<th>Конец</th>' +
+          '<th>Длительность</th>' +
+          '<th>Цель визита</th>' +
+          '<th>Результат</th>' +
+          '<th>Комментарий</th>' +
+          '<th>Аудио</th>' +
+          '<th></th>' +
+          '</tr></thead><tbody>' +
+          '<tr data-comment-key="' + commentKey + '" data-client="Manual">' +
+            '<td>' + escapeHtml(d.store_id) + '</td>' +
+            '<td>' + sellerName + '</td>' +
+            '<td class="oad-num-cell" title="Manual"><span class="oad-num">' + (i + 1) + '</span>&nbsp;Manual <span class="manual-badge">Ручной</span></td>' +
+            '<td>' + d.start_time + '</td>' +
+            '<td>' + d.end_time + '</td>' +
+            '<td class="tooltip-cell" data-tooltip="' + recognitionTextEscaped + '">' + formatDuration(0) + '</td>' +
+            '<td class="tooltip-cell" data-tooltip="' + reasoningEscaped + '">' + escapeHtml(dialogType) + '</td>' +
+            '<td>' + escapeHtml(saleResult) + '</td>' +
+            '<td style="width: 300px;">' +
+              '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" />' +
+            '</td>' +
+             '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-store="' + escapeHtml(d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
+            '<td><div class="action-buttons">' +
+              '<button class="edit-btn" data-manual-id="' + d.manual_id + '" onclick="editManualDialog(this.dataset.manualId || this.getAttribute(&quot;data-manual-id&quot;))" title="Изменить">✏️</button>' +
+              '<button class="delete-btn" data-manual-id="' + d.manual_id + '" onclick="deleteManualDialog(this.dataset.manualId || this.getAttribute(&quot;data-manual-id&quot;))" title="Удалить">❌</button>' +
+            '</div></td>' +
+          '</tr>' +
+          '</tbody></table>';
+       } else {
+          var sellerName = d.seller_id ? escapeHtml(d.seller_id.replace(/_/g, ' ')) : '—';
+          html += '<table style="margin:0;"><thead><tr>' +
+            '<th>Магазин</th>' +
+            '<th>Консультант</th>' +
+            '<th>Клиент</th>' +
+            '<th>Начало</th>' +
+            '<th>Конец</th>' +
+            '<th>Длительность</th>' +
+            '<th>Цель визита</th>' +
+            '<th>Результат</th>' +
+            '<th>Комментарий</th>' +
+            '<th>Аудио</th>' +
+            '</tr></thead><tbody>' +
+            '<tr data-comment-key="' + commentKey + '" data-client="' + d.client_id + '">' +
+              '<td>' + escapeHtml(d.store_id) + '</td>' +
+              '<td>' + sellerName + '</td>' +
+              '<td class="oad-num-cell" title="client_id: ' + escapeHtml(d.client_id) + '"><span class="oad-num">' + (i + 1) + '</span></td>' +
+              '<td>' + d.start_time + '</td>' +
+              '<td>' + d.end_time + '</td>' +
+              '<td class="tooltip-cell" data-tooltip="' + recognitionTextEscaped + '">' + formatDuration(d.duration_sec) + '</td>' +
+              '<td class="tooltip-cell" data-tooltip="' + reasoningEscaped + '">' + dialogType + '</td>' +
+              '<td>' + saleResult + '</td>' +
+              '<td style="width: 300px;">' +
+                '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" />' +
+              '</td>' +
+                '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
+            '</tr>' +
+           '</tbody></table>';
+       }
+    }
+    
+    if (storeId) {
+      var lastDialog = dialogs[dialogs.length - 1];
+      var lastEnd = lastDialog ? lastDialog.end_time : '08:00:00';
+      html += '<button class="add-dialog-btn" data-prev-end="' + lastEnd + '" data-next-start="20:00:00">+ Добавить диалог</button>';
+    }
+    
+    html += '</div>';
+    tableContainer.innerHTML = html;
+    
+    var inputs = tableContainer.querySelectorAll('.comment-input');
+    for (var j = 0; j < inputs.length; j++) {
+      inputs[j].addEventListener('blur', function(e) { saveCommentInput(e.target); });
+      inputs[j].addEventListener('change', function(e) { saveCommentInput(e.target); });
+      inputs[j].addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveCommentInput(e.target);
+          e.target.blur();
+        }
+      });
+    }
+    
+    var addButtons = tableContainer.querySelectorAll('.add-dialog-btn');
+    for (var k = 0; k < addButtons.length; k++) {
+      (function(btn) {
+        btn.addEventListener('click', function() {
+          openAddDialogModal(btn.dataset.prevEnd, btn.dataset.nextStart);
+        });
+      })(addButtons[k]);
+    }
+    
+    // Global AudioController - single audio element with cache for the entire page
+    var AudioController = (function() {
+      var audio = null;
+      var currentState = 'idle';  // idle | loading | ready | playing | paused | error
+      var currentDialogId = null;
+      var audioDataForCurrent = null;  // audioData текущего диалога (для повторов)
+      var isLoading = false;
+      var audioCache = {};  // dialogId -> { audio, url, duration }
+      var cacheOrder = [];  // dialogId в порядке вставки (LRU)
+      var MAX_CACHE_ENTRIES = 8;  // максимум Blob-элементов в кэше
+      var requestToken = 0;  // токен для отбрасывания устаревших ответов
+      var abortController = null;  // AbortController для in-flight запроса
+      // ЖЁСТКОГО таймаута загрузки нет намеренно: длинные диалоги (30+ минут,
+      // десятки МБ) легитимно загружаются дольше. Потеря соединения — ошибка
+      // fetch в .catch; отмена при переключении диалога — AbortController.
+      var retryCount = 0;  // Счётчик попыток перезагрузки
+      var MAX_RETRIES = 3;  // Максимум 3 попытки
+      var RETRY_DELAY = 2000;  // Задержка между попытками 2 секунды
+      
+      function getState() {
+        return currentState;
+      }
+      
+      function isPlaying() {
+        return currentState === 'playing';
+      }
+      
+      function isLoadingState() {
+        return isLoading;
+      }
+      
+      function getDuration() {
+        return audio ? audio.duration : 0;
+      }
+      
+      function getCurrentTime() {
+        return audio ? audio.currentTime : 0;
+      }
+      
+      function setCurrentTime(time) {
+        if (audio) {
+          audio.currentTime = time;
+        }
+      }
+      
+        var statusBox = null;
+
+        function showStatus(message) {
+          if (!statusBox) {
+            statusBox = document.getElementById('player-status');
+          }
+          if (!statusBox) {
+            return;
+          }
+          if (message) {
+            statusBox.textContent = message;
+            statusBox.classList.add('visible');
+          } else {
+            statusBox.textContent = '';
+            statusBox.classList.remove('visible');
+          }
+        }
+
+        // ---- Прогрессбар загрузки аудио (реальные байты, не имитация) ----
+        // Единый узел #player-load живёт В СТРОКЕ активного диалога:
+        // непосредственно под кнопкой Play (внутри .audio-controls,
+        // вставляется placeLoadProgress). Таблица перерисовывается innerHTML,
+        // поэтому узел может быть уничтожен вместе со строкой — в этом случае
+        // loadProgressEls восстанавливает его из шаблона.
+        var LOAD_BAR_HTML = '<div class="player-load" id="player-load">' +
+          '<div class="player-load-bar" id="player-load-bar">' +
+          '<div class="player-load-fill" id="player-load-fill"></div></div>' +
+          '<div class="player-load-text" id="player-load-text"></div></div>';
+        var loadBox = null, loadBarEl = null, loadFillEl = null, loadTextEl = null;
+        var hideProgressTimer = null;
+
+        function loadProgressEls() {
+          loadBox = document.getElementById('player-load');
+          if (loadBox) {
+            loadBarEl = loadBox.querySelector('.player-load-bar');
+            loadFillEl = loadBox.querySelector('.player-load-fill');
+            loadTextEl = loadBox.querySelector('.player-load-text');
+            return;
+          }
+          // Узел уничтожен перерисовкой таблицы — восстанавливаем из шаблона
+          var holder = document.createElement('div');
+          holder.innerHTML = LOAD_BAR_HTML;
+          loadBox = holder.firstChild;
+          loadBarEl = loadBox.querySelector('.player-load-bar');
+          loadFillEl = loadBox.querySelector('.player-load-fill');
+          loadTextEl = loadBox.querySelector('.player-load-text');
+        }
+
+        function placeLoadProgress() {
+          if (!currentDialogId) { return; }
+          var controls = tableContainer.querySelectorAll('.audio-controls');
+          var control = null;
+          for (var i = 0; i < controls.length; i++) {
+            if (controls[i].dataset.dialogId === currentDialogId) {
+              control = controls[i];
+              break;
+            }
+          }
+          if (!control) { return; }
+          var btn = control.querySelector('.btn-playpause');
+          if (loadBox.parentNode !== control || loadBox.previousSibling !== btn) {
+            control.insertBefore(loadBox, btn ? btn.nextSibling : null);
+          }
+        }
+
+        function showLoadProgress(received, total) {
+          loadProgressEls();
+          if (!loadBox) { return; }
+          if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
+          if (total > 0) {
+            var pct = Math.min(100, Math.floor(received * 100 / total));
+            loadBarEl.classList.remove('indeterminate');
+            loadFillEl.style.width = pct + '%';
+            loadTextEl.textContent = 'Загрузка аудио: ' + pct + '% — ' + fmtLoadBytes(received) + ' / ' + fmtLoadBytes(total);
+          } else {
+            // Content-Length неизвестен: indeterminate, без выдуманного %
+            loadBarEl.classList.add('indeterminate');
+            loadFillEl.style.width = '';
+            loadTextEl.textContent = 'Загрузка аудио: ' + fmtLoadBytes(received);
+          }
+          loadBox.classList.add('visible');
+          placeLoadProgress();
+        }
+
+        function finishLoadProgress() {
+          loadProgressEls();
+          if (!loadBox) { return; }
+          if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
+          loadBarEl.classList.remove('indeterminate');
+          loadFillEl.style.width = '100%';
+          loadTextEl.textContent = 'Загрузка аудио: 100%';
+          loadBox.classList.add('visible');
+          placeLoadProgress();
+          // 100% остаётся на мгновение видимым, затем скрывается
+          hideProgressTimer = setTimeout(function() { hideLoadProgress(); }, 600);
+        }
+
+        function hideLoadProgress() {
+          loadProgressEls();
+          if (!loadBox) { return; }
+          if (hideProgressTimer) { clearTimeout(hideProgressTimer); hideProgressTimer = null; }
+          loadBox.classList.remove('visible');
+          loadBarEl.classList.remove('indeterminate');
+          loadFillEl.style.width = '0%';
+          loadTextEl.textContent = '';
+        }
+
+        // ---- Скорость воспроизведения ×1/×1.5/×2 ----
+        // Глобальный выбор: применяется немедленно (штатный playbackRate),
+        // сохраняется при Pause/Resume (свойство элемента не сбрасывается
+        // паузой) и при переключении диалога (применяется к каждому новому
+        // или переиспользуемому Audio-элементу — см. startLoad/switchToCached).
+        var playbackRate = 1;
+
+        function setPlaybackRate(rate) {
+          playbackRate = rate;
+          if (audio) {
+            try { audio.playbackRate = rate; } catch (e) {}
+          }
+        }
+
+        function getPlaybackRate() {
+          return playbackRate;
+        }
+
+        // «Скачать аудио»: отдаёт уже загруженный Blob (object URL из кэша) —
+        // без повторного запроса к S3 и без влияния на воспроизведение.
+        // Имя файла: audio_<dialog_id>.wav (dialog_id = дата-магазин-начало-конец).
+        function downloadAudio(dialogId) {
+          var entry = (dialogId && audioCache[dialogId]) ? audioCache[dialogId] : null;
+          if (!entry || !entry.url) {
+            showStatus('Скачивание недоступно: аудио ещё не загружено');
+            return false;
+          }
+          var name = 'audio_' + String(dialogId)
+            .replace(/[:\\/]+/g, '-')
+            .replace(/[^0-9A-Za-zА-Яа-яёЁ_-]+/g, '_') + '.wav';
+          var link = document.createElement('a');
+          link.href = entry.url;
+          link.download = name;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          return true;
+        }
+
+        // Единая обработка отклонения play(): NotAllowedError (блокировка
+        // автозапуска браузером) НЕ является ошибкой — плеер переходит в READY.
+        function handlePlayRejection(err) {
+          var name = (err && err.name) ? err.name : '';
+          if (name === 'AbortError') {
+            // play() отменён (например, вызвали pause()) — не ошибка
+            return;
+          }
+          if (name === 'NotAllowedError') {
+            currentState = 'ready';
+            isLoading = false;
+            showStatus('Аудио загружено. Нажмите Play для воспроизведения.');
+            return;
+          }
+          currentState = 'error';
+          showError('Ошибка воспроизведения: ' + ((err && err.message) ? err.message : String(err)));
+        }
+
+        function tryPlay(el) {
+          var p;
+          try {
+            p = el.play();
+          } catch (e) {
+            handlePlayRejection(e);
+            return;
+          }
+          if (p && typeof p.catch === 'function') {
+            p.catch(handlePlayRejection);
+          }
+        }
+
+        function evictCacheEntry(dialogId) {
+          var entry = audioCache[dialogId];
+          if (!entry) {
+            return;
+          }
+          try { if (entry.audio) { entry.audio.pause(); } } catch (e) {}
+          try { if (entry.url) { window.URL.revokeObjectURL(entry.url); } } catch (e) {}
+          delete audioCache[dialogId];
+          var idx = cacheOrder.indexOf(dialogId);
+          if (idx !== -1) {
+            cacheOrder.splice(idx, 1);
+          }
+        }
+
+        function moveCacheEntry(dialogId) {
+          var idx = cacheOrder.indexOf(dialogId);
+          if (idx !== -1) {
+            cacheOrder.splice(idx, 1);
+            cacheOrder.push(dialogId);
+          }
+          while (cacheOrder.length > MAX_CACHE_ENTRIES) {
+            var evictId = null;
+            for (var i = 0; i < cacheOrder.length; i++) {
+              if (cacheOrder[i] !== currentDialogId) {
+                evictId = cacheOrder[i];
+                break;
+              }
+            }
+            if (!evictId) {
+              break;
+            }
+            evictCacheEntry(evictId);
+          }
+        }
+
+        function attachPlaybackHandlers(el, dialogId) {
+          // Назначаются на конкретный элемент (свойства on* перезаписываются,
+          // повторной регистрации слушателей нет)
+          el.onplaying = function() {
+            if (audio === el) {
+              currentState = 'playing';
+              showStatus('');
+              console.log('[AUDIO] Воспроизведение началось');
+            }
+          };
+          el.onpause = function() {
+            if (audio === el && currentState === 'playing') {
+              currentState = 'paused';
+            }
+          };
+          el.onended = function() {
+            if (audio === el) {
+              el.currentTime = 0;
+              currentState = 'idle';
+              showStatus('Воспроизведение остановлено');
+            }
+          };
+          el.onerror = function() {
+            if (audio !== el) { return; }
+            var msg = el.error ? el.error.message : 'неизвестная ошибка';
+            console.error('[AUDIO] Ошибка медиа/декодирования: ' + msg);
+            if (retryCount < MAX_RETRIES && currentDialogId === dialogId) {
+              retryCount++;
+              currentState = 'loading';
+              showStatus('Повторная попытка загрузки (' + retryCount + '/' + MAX_RETRIES + ')...');
+              setTimeout(function() {
+                if (currentDialogId !== dialogId || !audioDataForCurrent) { return; }
+                startLoad(dialogId, audioDataForCurrent);
+              }, RETRY_DELAY);
+            } else {
+              currentState = 'error';
+              showStatus('Ошибка воспроизведения аудио: ' + msg);
+              showError('Ошибка воспроизведения аудио: ' + msg);
+              if (currentDialogId === dialogId) {
+                evictCacheEntry(dialogId);
+                if (audio === el) { audio = null; }
+              }
+            }
+          };
+        }
+
+        function finishLoadIdle(token, message) {
+          if (token !== requestToken) { return; }
+          isLoading = false;
+          currentState = 'idle';
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus('');
+          showError(message);
+        }
+
+        function finishLoadError(token, message) {
+          if (token !== requestToken) { return; }
+          isLoading = false;
+          currentState = 'error';
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus(message);
+          showError(message);
+          // Сбрасываем сломанный/кэшированный элемент, следующее Play — новая загрузка
+          if (currentDialogId) {
+            evictCacheEntry(currentDialogId);
+          }
+          if (audio) {
+            audio = null;
+          }
+        }
+
+        function startLoad(dialogId, audioData) {
+          if (audio) {
+            try { audio.pause(); } catch (e) {}
+          }
+          if (abortController) { try { abortController.abort(); } catch (e) {} }
+          abortController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+
+          currentDialogId = dialogId;
+          audioDataForCurrent = audioData;
+          isLoading = true;
+          currentState = 'loading';
+          retryCount = 0;
+          var token = ++requestToken;
+          showStatus('Аудио загружается...');
+          // Прогрессбар виден сразу после начала запроса
+          showLoadProgress(0, 0);
+          console.log('[AUDIO] Начинаю загрузку аудио (POST JSON)');
+
+          // Колбэк прогресса: только для СВОЕГО токена (старые запросы не
+          // трогают UI). Троттлинг 100 мс — без перерисовки на каждый chunk.
+          var lastTick = 0;
+          var onProgress = function(received, total, done) {
+            if (token !== requestToken) { return; }
+            if (done) {
+              finishLoadProgress();
+              return;
+            }
+            var now = Date.now();
+            if (now - lastTick < 100) { return; }
+            lastTick = now;
+            showLoadProgress(received, total);
+          };
+
+          // JSON body: большие списки session IDs передаются в теле запроса,
+          // никогда в URL (GET с длинным query string ломал фильтрацию)
+          var payload = { date_str: audioData.date };
+          // OAWD: точные границы фразы (start/end) передаём ВСЕГДА —
+          // backend обрезает аудио ровно по ним (без VAD-окон до/после);
+          // в оригинале их в payload не было (аудио = полные VAD-окна)
+          payload.start_time = audioData.start || '';
+          payload.end_time = audioData.end || '';
+          if (audioData.sessionIds && audioData.sessionIds.trim() !== '') {
+            payload.session_ids = audioData.sessionIds.split(',');
+            console.log('[AUDIO] POST JSON с session_ids:', payload.session_ids.length, 'сессий, trim:', payload.start_time, '->', payload.end_time);
+          } else {
+            payload.store = audioData.store;
+            payload.start_time = audioData.start;
+            payload.end_time = audioData.end;
+            console.log('[AUDIO] POST JSON с store/time:', payload.store, payload.start_time, payload.end_time);
+          }
+
+          fetch('/api/audio/download-by-dialog', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: abortController ? abortController.signal : undefined
+          })
+          .then(function(response) {
+            if (!response.ok) {
+              if (response.status === 404) {
+                return response.text().then(function(errorText) {
+                  if (token !== requestToken) { return null; }
+                  var detail = errorText;
+                  try {
+                    var errorData = JSON.parse(errorText);
+                    detail = errorData.detail || errorText;
+                  } catch (e) {
+                    console.error('[AUDIO] Ошибка парсинга ответа 404:', e);
+                  }
+                  // 404-ветка сама завершает состояние и возвращает null —
+                  // blob-обработчик её пропускает (нет «пустого ответа» поверх)
+                  if (detail && detail.indexOf('No audio sessions found') !== -1) {
+                    console.log('[AUDIO] Аудиофайлы не найдены:', detail);
+                    finishLoadIdle(token, 'За выбранный период аудиозаписи отсутствуют');
+                  } else {
+                    finishLoadError(token, 'Ошибка загрузки аудио: ' + detail);
+                  }
+                  return null;
+                });
+              }
+              throw new Error('Download failed: ' + response.status);
+            }
+            // Тело читаем потоком: реальный прогресс по полученным байтам
+            return streamResponseToBlob(response, onProgress);
+          })
+          .then(function(blob) {
+            if (!blob) { return; } // 404-ветка уже завершила состояние
+            if (token !== requestToken) {
+              // Устаревший ответ: пользователь уже переключился на другой диалог
+              return;
+            }
+            console.log('[AUDIO] Blob size:', blob.size);
+            // Повтор после ошибки: освобождаем старый элемент того же диалога
+            if (audioCache[dialogId]) {
+              evictCacheEntry(dialogId);
+            }
+            var audioUrl = window.URL.createObjectURL(blob);
+            var el = new Audio(audioUrl);
+            // Кэш заполняется ДО play(): если браузер заблокирует автозапуск,
+            // следующее нажатие пойдёт по кэшу и запустит звук в жесте
+            audioCache[dialogId] = { audio: el, url: audioUrl, duration: 0 };
+            moveCacheEntry(dialogId);
+            audio = el;
+            attachPlaybackHandlers(el, dialogId);
+            // Скорость не сбрасывается при (пере)создании Audio-элемента
+            try { el.playbackRate = playbackRate; } catch (e) {}
+            currentState = 'ready';
+            isLoading = false;
+            // Единственный вызов play() на загрузку: браузер сам откладывает
+            // старт до готовности данных (без дублей из onloadedmetadata/oncanplay)
+            tryPlay(el);
+          })
+          .catch(function(err) {
+            if (token !== requestToken) { return; }
+            if (err && err.name === 'AbortError') { return; }
+            console.error('[AUDIO] Ошибка загрузки: ' + ((err && err.message) ? err.message : err));
+            finishLoadError(token, 'Ошибка загрузки аудио: ' + ((err && err.message) ? err.message : String(err)));
+          });
+        }
+
+        function switchToCached(dialogId) {
+          if (abortController) { try { abortController.abort(); } catch (e) {} abortController = null; }
+          requestToken++;
+          if (audio) {
+            try { audio.pause(); } catch (e) {}
+          }
+          audio = audioCache[dialogId].audio;
+          // Глобальная скорость сохраняется при переключении диалога
+          try { audio.playbackRate = playbackRate; } catch (e) {}
+          currentDialogId = dialogId;
+          audioDataForCurrent = null;
+          moveCacheEntry(dialogId);
+          isLoading = false;
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus('');
+          tryPlay(audio);
+        }
+
+        function play(dialogId, audioData) {
+          // Если уже грузится этот диалог, не дублируем
+          if (isLoading && currentDialogId === dialogId) {
+            return;
+          }
+
+          // У этого диалога уже есть элемент: toggle play/pause прямо в жесте
+          if (currentDialogId === dialogId && audio &&
+              (currentState === 'playing' || currentState === 'paused' || currentState === 'ready')) {
+            if (currentState === 'playing') {
+              pause();
+            } else {
+              tryPlay(audio);
+            }
+            return;
+          }
+
+          // Попадание в кэш: синхронный play() в контексте жеста (работает в Safari/WebKit)
+          if (audioCache[dialogId] && audioCache[dialogId].audio) {
+            switchToCached(dialogId);
+            return;
+          }
+
+          // Холодный старт: загрузка Blob и создание элемента
+          startLoad(dialogId, audioData);
+        }
+      
+      function pause() {
+        if (audio && currentState === 'playing') {
+          audio.pause();
+          currentState = 'paused';
+          showStatus('Воспроизведение приостановлено');
+        }
+      }
+
+        function resume() {
+          if (audio && currentState === 'paused') {
+            tryPlay(audio);
+          }
+        }
+
+        // Полная остановка: отменяем in-flight запрос и останавливаем текущий
+        // элемент. Вызывается при перерисовке таблицы (смена даты/магазина) —
+        // фикс «призрачного» воспроизведения предыдущего контроллера.
+        function stop() {
+          requestToken++;
+          if (abortController) { try { abortController.abort(); } catch (e) {} abortController = null; }
+          if (audio) {
+            try { audio.pause(); } catch (e) {}
+          }
+          isLoading = false;
+          currentState = 'idle';
+          retryCount = 0;
+          hideLoadProgress();
+          showStatus('');
+        }
+
+        // Удаляем диалог из кэша (например, после удаления ручного диалога)
+        function removeCached(dialogId) {
+          evictCacheEntry(dialogId);
+          if (currentDialogId === dialogId) {
+            audio = null;
+            currentDialogId = null;
+            currentState = 'idle';
+            isLoading = false;
+            hideLoadProgress();
+            showStatus('');
+          }
+        }
+      function isCurrentDialog(dialogId) {
+        return currentDialogId === dialogId;
+      }
+      
+      function getCurrentDialogId() {
+        return currentDialogId;
+      }
+      
+       return {
+         getState: getState,
+         isPlaying: isPlaying,
+         isLoading: isLoadingState,
+         play: play,
+         pause: pause,
+         resume: resume,
+         stop: stop,
+         removeCached: removeCached,
+         isCurrentDialog: isCurrentDialog,
+         getCurrentDialogId: getCurrentDialogId,
+         getDuration: getDuration,
+         getCurrentTime: getCurrentTime,
+         setCurrentTime: setCurrentTime,
+         setPlaybackRate: setPlaybackRate,
+         getPlaybackRate: getPlaybackRate,
+         downloadAudio: downloadAudio
+       };
+      })();
+
+    // Глобальная ссылка: нужна для остановки аудио при перерисовке таблицы
+    // и при удалении ручного диалога (deleteManualDialog)
+    window.AudioController = AudioController;
+    
+    // Add event listeners for play/pause buttons and progress sliders
+    function setupAudioControls() {
+      var controls = tableContainer.querySelectorAll('.audio-controls');
+      for (var c = 0; c < controls.length; c++) {
+        (function(control) {
+          var playPauseBtn = control.querySelector('.btn-playpause');
+          var progressSlider = control.querySelector('.progress-slider');
+          var progressTime = control.querySelector('.progress-time');
+          var progressDuration = control.querySelector('.progress-duration');
+          var dialogId = control.dataset.dialogId;
+          var date = control.dataset.date;
+           var store = control.dataset.store;
+           var start = control.dataset.start;
+           var end = control.dataset.end;
+           var sessionIds = control.dataset.sessionIds || control.getAttribute('data-session-ids') || '';
+          
+          // Play/Pause button
+          if (playPauseBtn) {
+            playPauseBtn.addEventListener('click', function(e) {
+              e.preventDefault();
+              
+              // OAWD: раскрываем панель диаризованного текста
+              // непосредственно под этим диалогом (единственное
+              // дополнительное поведение относительно оригинала).
+              // В самом начале жеста: работает и для холодного старта,
+              // и для переключения с кэша, и для повторного Play.
+              if (window.OAWD) {
+                OAWD.onPlay(dialogId, control);
+              }
+              // If already loading this dialog, do nothing
+              if (AudioController.isLoading() && AudioController.isCurrentDialog(dialogId)) {
+                return;
+              }
+              
+               var audioData = {
+                 date: date,
+                 sessionIds: sessionIds,
+                 store: store,
+                 start: start,
+                 end: end
+               };
+               
+               AudioController.play(dialogId, audioData);
+            });
+          }
+          
+          // Progress slider
+          if (progressSlider) {
+            progressSlider.addEventListener('input', function(e) {
+              var duration = AudioController.getDuration();
+              if (duration > 0) {
+                var newTime = (progressSlider.value / 100) * duration;
+                AudioController.setCurrentTime(newTime);
+              }
+            });
+          }
+           
+          // Скорость ×1/×1.5/×2: глобальный выбор, применяется немедленно
+          var speedBtns = control.querySelectorAll('.speed-btn');
+          for (var s = 0; s < speedBtns.length; s++) {
+            (function(btn) {
+              btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                var rate = parseFloat(btn.dataset.rate);
+                if (!(rate > 0)) { return; }
+                AudioController.setPlaybackRate(rate);
+                // Немедленная подсветка (poll подхватит в течение 200 мс)
+                var allSpeedBtns = tableContainer.querySelectorAll('.speed-btn');
+                for (var k = 0; k < allSpeedBtns.length; k++) {
+                  if (parseFloat(allSpeedBtns[k].dataset.rate) === rate) {
+                    allSpeedBtns[k].classList.add('active');
+                  } else {
+                    allSpeedBtns[k].classList.remove('active');
+                  }
+                }
+              });
+            })(speedBtns[s]);
+          }
+           
+          // «Скачать»: уже загруженный Blob, без повторного запроса
+          var downloadBtn = control.querySelector('.btn-download');
+          if (downloadBtn) {
+            downloadBtn.addEventListener('click', function(e) {
+              e.preventDefault();
+              AudioController.downloadAudio(dialogId);
+            });
+          }
+        })(controls[c]);
+      }
+    }
+    
+    // Format seconds to MM:SS or HH:MM:SS
+    function formatTime(seconds) {
+      if (isNaN(seconds) || isNaN(parseFloat(seconds))) {
+        return '00:00';
+      }
+      var hrs = Math.floor(seconds / 3600);
+      var mins = Math.floor((seconds % 3600) / 60);
+      var secs = Math.floor(seconds % 60);
+      
+      if (hrs > 0) {
+        return hrs + ':' + (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
+      }
+      return mins + ':' + (secs < 10 ? '0' + secs : secs);
+    }
+    
+    // Update button states and progress bars based on AudioController state
+    function updateAudioControls() {
+      var controls = tableContainer.querySelectorAll('.audio-controls');
+      var currentState = AudioController.getState();
+      var activeDialogId = AudioController.getCurrentDialogId();
+      var currentTime = AudioController.getCurrentTime();
+      var duration = AudioController.getDuration();
+      
+      for (var c = 0; c < controls.length; c++) {
+        var control = controls[c];
+        var dialogId = control.dataset.dialogId;
+        var playPauseBtn = control.querySelector('.btn-playpause');
+        var progressSlider = control.querySelector('.progress-slider');
+        var progressTime = control.querySelector('.progress-time');
+        var progressDuration = control.querySelector('.progress-duration');
+        var playerExtra = control.querySelector('.player-extra');
+        var downloadBtnEl = control.querySelector('.btn-download');
+        var speedBtnsEl = control.querySelectorAll('.speed-btn');
+        var globalRate = AudioController.getPlaybackRate();
+        for (var s = 0; s < speedBtnsEl.length; s++) {
+          if (parseFloat(speedBtnsEl[s].dataset.rate) === globalRate) {
+            speedBtnsEl[s].classList.add('active');
+          } else {
+            speedBtnsEl[s].classList.remove('active');
+          }
+        }
+        
+        if (dialogId === activeDialogId) {
+          // This is the active dialog
+          // Блок «скорость + скачать» виден только у активного диалога;
+          // скачать доступен, когда аудио уже загружено (есть Blob в кэше)
+          if (playerExtra) {
+            playerExtra.classList.add('visible');
+            if (downloadBtnEl) {
+              downloadBtnEl.disabled = !(currentState === 'playing' ||
+                currentState === 'paused' || currentState === 'ready');
+            }
+          }
+          if (currentState === 'loading') {
+            playPauseBtn.textContent = '⏳ Loading...';
+            playPauseBtn.disabled = true;
+            if (progressSlider) progressSlider.disabled = true;
+          } else if (currentState === 'playing' || currentState === 'paused' || currentState === 'ready') {
+            if (currentState === 'playing') {
+              playPauseBtn.textContent = '⏸ Pause';
+            } else {
+              playPauseBtn.textContent = '▶ Play';
+            }
+            playPauseBtn.disabled = false;
+            if (progressSlider) progressSlider.disabled = false;
+            
+            // Update progress bar
+            if (progressSlider && duration > 0) {
+              var progress = (currentTime / duration) * 100;
+              progressSlider.value = progress;
+            }
+            
+            // Update time display
+            if (progressTime) {
+              progressTime.textContent = formatTime(currentTime);
+            }
+            if (progressDuration) {
+              progressDuration.textContent = formatTime(duration);
+            }
+          } else if (currentState === 'error') {
+            playPauseBtn.textContent = '▶ Play';
+            playPauseBtn.disabled = false;
+            if (progressSlider) progressSlider.disabled = false;
+            if (progressTime) progressTime.textContent = '00:00';
+            if (progressDuration) progressDuration.textContent = '00:00';
+            if (progressSlider) progressSlider.value = 0;
+          } else {
+            // idle
+            playPauseBtn.textContent = '▶ Play';
+            playPauseBtn.disabled = false;
+            if (progressSlider) progressSlider.disabled = false;
+            if (progressTime) progressTime.textContent = '00:00';
+            if (progressDuration) progressDuration.textContent = '00:00';
+            if (progressSlider) progressSlider.value = 0;
+          }
+        } else {
+          // Not the active dialog - reset to default
+          playPauseBtn.textContent = '▶ Play';
+          playPauseBtn.disabled = false;
+          if (progressSlider) {
+            progressSlider.disabled = false;
+            progressSlider.value = 0;
+          }
+          if (progressTime) progressTime.textContent = '00:00';
+          if (progressDuration) progressDuration.textContent = '00:00';
+          if (playerExtra) {
+            playerExtra.classList.remove('visible');
+            if (downloadBtnEl) { downloadBtnEl.disabled = true; }
+          }
+        }
+      }
+    }
+    
+    // Setup controls and start updating states
+    setupAudioControls();
+    
+    // Poll to update button states and progress (more frequent for smoother progress bar)
+    if (window.audioControlsPoll) {
+      clearInterval(window.audioControlsPoll);
+    }
+    window.audioControlsPoll = setInterval(updateAudioControls, 200);
+  }
+
+  function getDialogTypeLabel(type) {
+    var labels = {
+      "help": "Помощь",
+      "service": "Сервис",
+      "complaint": "Рекламация",
+      "buy": "Покупка",
+      "other": "Другое",
+      "unknown": "Неизвестно"
+    };
+    return labels[type] || (type || "-");
+  }
+
+  var userComments = {};
+
+  function loadComments() {
+    fetch('/api/comments')
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        userComments = data || {};
+      })
+      .catch(function() {
+        userComments = {};
+      });
+  }
+
+  function saveCommentInput(input) {
+    var commentKey = input.dataset.commentKey;
+    var comment = input.value.trim();
+    
+    if (comment && commentKey) {
+      userComments[commentKey] = comment;
+      input.style.borderColor = '#10b981';
+      input.style.backgroundColor = '#ecfdf5';
+      fetch('/api/comments', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({key: commentKey, comment: comment})
+      }).then(function() {
+        setTimeout(function() {
+          input.style.borderColor = '#e0e7ff';
+          input.style.backgroundColor = '#fafbff';
+        }, 1500);
+      }).catch(function() {});
+    }
+  }
+
+  var modalOverlay = null;
+  var modalError = null;
+  var manualForm = null;
+
+  function initModal() {
+    modalOverlay = document.getElementById('modal-overlay');
+    modalError = document.getElementById('modal-error');
+    manualForm = document.getElementById('manual-dialog-form');
+    
+    document.getElementById('modal-cancel').addEventListener('click', closeModal);
+    modalOverlay.addEventListener('click', function(e) {
+      if (e.target === modalOverlay) {
+        closeModal();
+      }
+    });
+    
+    manualForm.addEventListener('submit', function(e) {
+      e.preventDefault();
+      saveManualDialog();
+    });
+  }
+
+  var editingDialogId = null;
+
+  function prepareModalForTimeSelection(dateStr, storeId, prevEnd, nextStart, startTime, endTime, isEdit) {
+    // Calculate slider boundaries based on neighbors
+    var defaultMin = timeToSeconds('08:00:00');
+    var defaultMax = timeToSeconds('20:00:00');
+    
+    if (prevEnd && nextStart) {
+      sliderMinSeconds = timeToSeconds(prevEnd);
+      sliderMaxSeconds = timeToSeconds(nextStart);
+    } else {
+      sliderMinSeconds = defaultMin;
+      sliderMaxSeconds = defaultMax;
+    }
+    
+    // Set initial values
+    if (startTime && endTime) {
+      // Edit mode: use existing values
+      document.getElementById('manual-start-time').value = startTime;
+      document.getElementById('manual-end-time').value = endTime;
+    } else {
+      // Add mode: use full available range
+      document.getElementById('manual-start-time').value = secondsToTime(sliderMinSeconds);
+      document.getElementById('manual-end-time').value = secondsToTime(sliderMaxSeconds);
+    }
+    
+    initSlider();
+    
+    var previewBtn = document.getElementById('modal-preview');
+    previewBtn.onclick = function() {
+      var startVal = document.getElementById('manual-start-time').value;
+      var endVal = document.getElementById('manual-end-time').value;
+      if (startVal && endVal) {
+        playAudioPreview(dateStr, storeId, startVal, endVal);
+      }
+    };
+  }
+
+  function openAddDialogModal(prevEnd, nextStart) {
+    if (!modalOverlay) {
+      initModal();
+    }
+    modalError.classList.remove('active');
+    modalError.textContent = '';
+    manualForm.reset();
+    editingDialogId = null;
+    document.querySelector('.modal h2').textContent = 'Добавить пропущенный диалог';
+    modalOverlay.classList.add('active');
+    
+    var dateStr = dateSelect.value;
+    var storeId = storeSelect.value;
+    
+    if (dateStr && storeId && storeId !== 'all') {
+      prepareModalForTimeSelection(dateStr, storeId, prevEnd, nextStart, null, null, false);
+    }
+  }
+
+  function editManualDialog(dialogId) {
+    if (!modalOverlay) {
+      initModal();
+    }
+    
+    // Find the dialog to edit and its neighbors
+    var dialogs = currentData ? currentData.dialogs : [];
+    var dialogToEdit = null;
+    var editIndex = -1;
+    for (var i = 0; i < dialogs.length; i++) {
+      if (dialogs[i].manual_id === dialogId) {
+        dialogToEdit = dialogs[i];
+        editIndex = i;
+        break;
+      }
+    }
+    
+    if (!dialogToEdit) {
+      showModalError('Диалог не найден');
+      return;
+    }
+    
+    // Calculate boundaries based on neighbors (excluding the dialog being edited)
+    var defaultMin = '08:00:00';
+    var defaultMax = '20:00:00';
+    
+    var prevEnd = defaultMin;
+    var nextStart = defaultMax;
+    
+    if (editIndex > 0) {
+      prevEnd = dialogs[editIndex - 1].end_time;
+    }
+    
+    if (editIndex < dialogs.length - 1) {
+      nextStart = dialogs[editIndex + 1].start_time;
+    }
+    
+    // Fill the form with existing values
+    modalError.classList.remove('active');
+    modalError.textContent = '';
+    
+    var sellerName = dialogToEdit.seller_id;
+    if (sellerName === '—' || !sellerName) {
+      sellerName = '';
+    } else if (sellerName.includes('_')) {
+      sellerName = sellerName.replace(/_/g, ' ');
+    }
+    document.getElementById('manual-seller').value = sellerName;
+    document.getElementById('manual-dialog-type').value = dialogToEdit.dialog_type;
+    document.getElementById('manual-result').value = dialogToEdit.result;
+    
+    // Set editing mode
+    editingDialogId = dialogId;
+    document.querySelector('.modal h2').textContent = 'Редактировать диалог';
+    
+    modalOverlay.classList.add('active');
+    
+    var dateStr = dialogToEdit.date || dateSelect.value;
+    var storeId = dialogToEdit.store_id || storeSelect.value;
+    
+    if (dateStr && storeId) {
+      prepareModalForTimeSelection(dateStr, storeId, prevEnd, nextStart, dialogToEdit.start_time, dialogToEdit.end_time, true);
+    }
+  }
+
+  function closeModal() {
+    if (modalOverlay) {
+      modalOverlay.classList.remove('active');
+      editingDialogId = null;
+      if (audioPreview) {
+        audioPreview.pause();
+        audioPreview.removeAttribute('src');
+        previewReady = false;
+        if (previewBlobUrl) {
+          try { URL.revokeObjectURL(previewBlobUrl); } catch (e) {}
+          previewBlobUrl = null;
+        }
+        document.getElementById('audio-preview-container').classList.remove('active');
+      }
+    }
+  }
+
+  function timeToSeconds(timeStr) {
+    var parts = timeStr.split(':');
+    if (parts.length < 2) return null;
+    var hours = parseInt(parts[0]) || 0;
+    var minutes = parseInt(parts[1]) || 0;
+    var seconds = parseInt(parts[2]) || 0;
+    return hours * 3600 + minutes * 60 + seconds;
+  }
+
+  function secondsToTime(secs) {
+    var hours = Math.floor(secs / 3600);
+    var minutes = Math.floor((secs % 3600) / 60);
+    var seconds = secs % 60;
+    return hours.toString().padStart(2, '0') + ':' + 
+           minutes.toString().padStart(2, '0') + ':' + 
+           seconds.toString().padStart(2, '0');
+  }
+
+  function initSlider() {
+    var track = document.getElementById('time-slider-track');
+    var range = document.getElementById('time-slider-range');
+    var startHandle = document.getElementById('time-slider-start');
+    var endHandle = document.getElementById('time-slider-end');
+    var minLabel = document.getElementById('slider-min-label');
+    var maxLabel = document.getElementById('slider-max-label');
+    
+    if (!track || !range || !startHandle || !endHandle) return;
+    
+    var startTimeInput = document.getElementById('manual-start-time');
+    var endTimeInput = document.getElementById('manual-end-time');
+    
+    function updateSliderFromInputs() {
+      var startSeconds = timeToSeconds(startTimeInput.value) || 0;
+      var endSeconds = timeToSeconds(endTimeInput.value) || sliderMaxSeconds;
+      
+      startSeconds = Math.max(sliderMinSeconds, Math.min(startSeconds, sliderMaxSeconds - 1));
+      endSeconds = Math.max(startSeconds + 1, Math.min(endSeconds, sliderMaxSeconds));
+      
+      var startPercent = ((startSeconds - sliderMinSeconds) / (sliderMaxSeconds - sliderMinSeconds)) * 100;
+      var endPercent = ((endSeconds - sliderMinSeconds) / (sliderMaxSeconds - sliderMinSeconds)) * 100;
+      
+      startHandle.style.left = (startPercent - 0.5) + '%';
+      endHandle.style.left = (endPercent - 0.5) + '%';
+      range.style.left = startPercent + '%';
+      range.style.width = (endPercent - startPercent) + '%';
+      
+      minLabel.textContent = secondsToTime(sliderMinSeconds);
+      maxLabel.textContent = secondsToTime(sliderMaxSeconds);
+    }
+    
+    function updateInputsFromSlider(startSeconds, endSeconds) {
+      startSeconds = Math.round(startSeconds);
+      endSeconds = Math.round(endSeconds);
+      
+      startTimeInput.value = secondsToTime(startSeconds);
+      endTimeInput.value = secondsToTime(endSeconds);
+      updateSliderFromInputs();
+    }
+    
+    function getSecondsFromX(e) {
+      var rect = track.getBoundingClientRect();
+      var x = e.clientX - rect.left;
+      var percent = Math.max(0, Math.min(100, (x / rect.width) * 100));
+      var seconds = sliderMinSeconds + (percent / 100) * (sliderMaxSeconds - sliderMinSeconds);
+      return Math.round(seconds);
+    }
+    
+    function handleMouseMove(e) {
+      if (!isDragging) return;
+      e.preventDefault();
+      
+      var seconds = getSecondsFromX(e);
+      var startTime = timeToSeconds(startTimeInput.value) || sliderMinSeconds;
+      var endTime = timeToSeconds(endTimeInput.value) || sliderMaxSeconds;
+      
+      if (isDragging === 'start') {
+        seconds = Math.max(sliderMinSeconds, Math.min(seconds, endTime - 1));
+        updateInputsFromSlider(seconds, endTime);
+      } else if (isDragging === 'end') {
+        seconds = Math.max(startTime + 1, Math.min(seconds, sliderMaxSeconds));
+        updateInputsFromSlider(startTime, seconds);
+      }
+    }
+    
+    function handleMouseUp() {
+      isDragging = null;
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    }
+    
+    startHandle.addEventListener('mousedown', function(e) {
+      isDragging = 'start';
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+      e.preventDefault();
+    });
+    
+    endHandle.addEventListener('mousedown', function(e) {
+      isDragging = 'end';
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+      e.preventDefault();
+    });
+    
+    startTimeInput.addEventListener('input', function() {
+      updateSliderFromInputs();
+    });
+    
+    endTimeInput.addEventListener('input', function() {
+      updateSliderFromInputs();
+    });
+    
+    updateSliderFromInputs();
+  }
+
+  function loadAudioBoundaries(dateStr, storeId, callback) {
+    fetch('/api/audio/boundaries?date=' + encodeURIComponent(dateStr) + '&store=' + encodeURIComponent(storeId))
+      .then(function(response) {
+        return response.json();
+      })
+      .then(function(data) {
+        callback(data);
+      })
+      .catch(function(err) {
+        console.error('Failed to load audio boundaries:', err);
+        callback(null);
+      });
+  }
+
+  function showPreviewHint(message) {
+    var modalError = document.getElementById('modal-error');
+    modalError.textContent = message;
+    modalError.classList.add('active', 'info-message');
+  }
+
+  function playAudioPreview(dateStr, storeId, startTime, endTime) {
+    var previewBtn = document.getElementById('modal-preview');
+    var previewContainer = document.getElementById('audio-preview-container');
+    var modalError = document.getElementById('modal-error');
+    
+    if (previewBtn.disabled) return;
+    
+    // Аудио уже загружено: запускать синхронно в контексте жеста.
+    // (Safari/WebKit запрещают play() из асинхронных callback)
+    if (previewReady && audioPreview && audioPreview.src) {
+      modalError.classList.remove('active', 'info-message', 'warning-message');
+      previewContainer.classList.add('active');
+      pvHideProgress(); // прогресс старой загрузки не должен остаться
+      audioPreview.play().catch(function(err) {
+        if (err && err.name === 'NotAllowedError') {
+          showPreviewHint('Аудио загружено. Нажмите «Прослушать», чтобы запустить воспроизведение.');
+        } else {
+          showModalError('Ошибка воспроизведения: ' + ((err && err.message) ? err.message : String(err)));
+        }
+      });
+      return;
+    }
+    
+    // Clear any previous error
+    modalError.classList.remove('active', 'info-message', 'warning-message');
+    modalError.textContent = '';
+    
+    // Clear previous preview (с освобождением старого object URL)
+    if (audioPreview) {
+      audioPreview.pause();
+      audioPreview.removeAttribute('src');
+      previewReady = false;
+      if (previewBlobUrl) {
+        try { URL.revokeObjectURL(previewBlobUrl); } catch (e) {}
+        previewBlobUrl = null;
+      }
+    }
+    previewContainer.classList.remove('active');
+    
+    previewBtn.disabled = true;
+    previewBtn.textContent = '⏳ Загружается...';
+    
+    // Parse time (HH:MM:SS) and build ISO format
+    var startParts = startTime.split(':');
+    var endParts = endTime.split(':');
+    
+    var startSeconds = startParts.length > 2 ? parseInt(startParts[2]) : 0;
+    var endSeconds = endParts.length > 2 ? parseInt(endParts[2]) : 0;
+    
+    // Build ISO format: YYYY-MM-DDTHH:MM:SS
+    var startISO = dateStr + 'T' + startTime + (startParts.length === 2 ? ':00' : '');
+    var endISO = dateStr + 'T' + endTime + (endParts.length === 2 ? ':00' : '');
+    
+    var url = '/audio/download?store=' + encodeURIComponent(storeId) + 
+              '&start_time=' + encodeURIComponent(startISO) + 
+              '&end_time=' + encodeURIComponent(endISO);
+    
+    // Прогрессбар предпросмотра: те же правила, что у основного плеера
+    // (реальные байты; без Content-Length — indeterminate, без имитации %)
+    var pvLoadBox = document.getElementById('preview-load');
+    var pvLoadBar = document.getElementById('preview-load-bar');
+    var pvLoadFill = document.getElementById('preview-load-fill');
+    var pvLoadText = document.getElementById('preview-load-text');
+    var pvHideTimer = null;
+    function pvShowProgress(received, total) {
+      if (pvLoadBox) { pvLoadBox.classList.add('visible'); }
+      if (!pvLoadBar || !pvLoadFill || !pvLoadText) { return; }
+      if (pvHideTimer) { clearTimeout(pvHideTimer); pvHideTimer = null; }
+      if (total > 0) {
+        var pct = Math.min(100, Math.floor(received * 100 / total));
+        pvLoadBar.classList.remove('indeterminate');
+        pvLoadFill.style.width = pct + '%';
+        pvLoadText.textContent = 'Загрузка аудио: ' + pct + '% — ' + fmtLoadBytes(received) + ' / ' + fmtLoadBytes(total);
+      } else {
+        pvLoadBar.classList.add('indeterminate');
+        pvLoadFill.style.width = '';
+        pvLoadText.textContent = 'Загрузка аудио: ' + fmtLoadBytes(received);
+      }
+    }
+    function pvHideProgress() {
+      if (pvHideTimer) { clearTimeout(pvHideTimer); pvHideTimer = null; }
+      if (pvLoadBox) { pvLoadBox.classList.remove('visible'); }
+      if (pvLoadBar) { pvLoadBar.classList.remove('indeterminate'); }
+      if (pvLoadFill) { pvLoadFill.style.width = '0%'; }
+      if (pvLoadText) { pvLoadText.textContent = ''; }
+    }
+    // Контейнер виден уже во время загрузки (прогресс + плеер)
+    previewContainer.classList.add('active');
+    pvShowProgress(0, 0);
+
+    fetch(url)
+      .then(function(response) {
+        if (response.status === 404) {
+          throw { status: 404, message: 'В выбранном интервале нет аудио для прослушивания' };
+        }
+        if (response.status === 422) {
+          throw { status: 422, message: 'Некорректный формат времени. Проверьте значения Start и End' };
+        }
+        if (!response.ok) {
+          throw { status: response.status, message: 'Не удалось загрузить аудио' };
+        }
+        // Тело читаем потоком — реальный прогресс загрузки
+        return streamResponseToBlob(response, pvShowProgress);
+      })
+      .then(function(blob) {
+        pvHideTimer = setTimeout(pvHideProgress, 600);
+        previewBlobUrl = URL.createObjectURL(blob);
+        audioPreview = document.getElementById('audio-preview');
+        audioPreview.src = previewBlobUrl;
+        // Отметка ДО play(): при блокировке автозапуска следующее нажатие
+        // пойдёт по синхронному пути выше
+        previewReady = true;
+        previewContainer.classList.add('active');
+        previewBtn.disabled = false;
+        previewBtn.textContent = '▶ Прослушать';
+        // Единственная попытка play() на загрузку; NotAllowedError — не ошибка,
+        // а штатная блокировка автозапуска (подсказка вместо alert)
+        audioPreview.play().catch(function(err) {
+          if (err && err.name === 'NotAllowedError') {
+            showPreviewHint('Аудио загружено. Нажмите «Прослушать», чтобы запустить воспроизведение.');
+          } else {
+            console.error('Playback error:', err);
+            showModalError('Ошибка воспроизведения: ' + ((err && err.message) ? err.message : String(err)));
+          }
+        });
+      })
+      .catch(function(err) {
+        console.error('Preview error:', err);
+        previewReady = false;
+        if (pvHideTimer) { clearTimeout(pvHideTimer); pvHideTimer = null; }
+        if (previewBlobUrl) {
+          try { URL.revokeObjectURL(previewBlobUrl); } catch (e) {}
+          previewBlobUrl = null;
+        }
+        previewContainer.classList.remove('active');
+        pvHideProgress();
+        previewBtn.disabled = false;
+        previewBtn.textContent = '▶ Прослушать';
+        
+        // Show appropriate error message
+        var errorMessage = err.message || 'Не удалось загрузить аудио';
+        
+        if (err.status === 404) {
+          // No audio available - show info message, not error
+          modalError.textContent = 'ℹ️ ' + errorMessage;
+          modalError.classList.add('active', 'info-message');
+        } else if (err.status === 422) {
+          // Validation error
+          modalError.textContent = '⚠️ ' + errorMessage;
+          modalError.classList.add('active', 'warning-message');
+        } else {
+          // Other errors
+          showModalError(errorMessage);
+        }
+      });
+  }
+
+  function saveManualDialog() {
+    var dateStr = dateSelect.value;
+    var storeId = storeSelect.value;
+    
+    if (!dateStr || !storeId || storeId === "all") {
+      showModalError('Выберите дату и магазин');
+      return;
+    }
+    
+    var startTimeInput = document.getElementById('manual-start-time').value;
+    var endTimeInput = document.getElementById('manual-end-time').value;
+    var sellerId = document.getElementById('manual-seller').value.trim();
+    var dialogType = document.getElementById('manual-dialog-type').value.trim();
+    var result = document.getElementById('manual-result').value.trim();
+    
+    if (!startTimeInput || !endTimeInput || !dialogType || !result) {
+      showModalError('Все поля обязательны');
+      return;
+    }
+    
+    // Parse time strings (HH:MM:SS or HH:MM)
+    var startParts = startTimeInput.split(':');
+    var endParts = endTimeInput.split(':');
+    
+    var startMinutes = parseInt(startParts[0]) * 60 + parseInt(startParts[1]) + (startParts[2] ? parseInt(startParts[2]) / 60 : 0);
+    var endMinutes = parseInt(endParts[0]) * 60 + parseInt(endParts[1]) + (endParts[2] ? parseInt(endParts[2]) / 60 : 0);
+    
+    if (startMinutes >= endMinutes) {
+      showModalError('Время начала должно быть раньше времени окончания');
+      return;
+    }
+    
+    var startTime = startTimeInput;
+    var endTime = endTimeInput;
+    
+    // Check if we're editing or creating
+    if (editingDialogId) {
+      // Update existing dialog
+      fetch('/api/manual-dialogs/' + encodeURIComponent(editingDialogId), {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          date: dateStr,
+          store_id: storeId,
+          start_time: startTime,
+          end_time: endTime,
+          seller_id: sellerId,
+          dialog_type: dialogType,
+          result: result
+        })
+      }).then(function(response) {
+        return response.json().then(function(data) {
+          return {response: response, data: data};
+        });
+      }).then(function(res) {
+        if (res.response.ok) {
+          closeModal();
+          loadReportData();
+        } else {
+          showModalError(res.data.detail || 'Ошибка при сохранении');
+        }
+      }).catch(function(err) {
+        showModalError('Ошибка: ' + err.message);
+      });
+    } else {
+      // Create new dialog
+      fetch('/api/manual-dialogs', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          date: dateStr,
+          store_id: storeId,
+          start_time: startTime,
+          end_time: endTime,
+          seller_id: sellerId,
+          dialog_type: dialogType,
+          result: result
+        })
+      }).then(function(response) {
+        return response.json().then(function(data) {
+          return {response: response, data: data};
+        });
+      }).then(function(res) {
+        if (res.response.ok) {
+          closeModal();
+          loadReportData();
+        } else {
+          showModalError(res.data.detail || 'Ошибка при сохранении');
+        }
+      }).catch(function(err) {
+        showModalError('Ошибка: ' + err.message);
+      });
+    }
+  }
+
+  function showModalError(message) {
+    modalError.textContent = message;
+    modalError.classList.add('active');
+  }
+
+  function deleteManualDialog(dialogId) {
+    if (!confirm('Удалить этот ручной диалог?')) {
+      return;
+    }
+    
+    // ВАЖНО: Останавливаем аудио перед удалением диалога
+    console.log('[AUDIO] Остановка аудио при удалении диалога ' + dialogId);
+    if (window.AudioController) {
+      // Отменяем pending запрос, останавливаем текущее аудио и
+      // освобождаем Blob URL кэшированного элемента этого диалога
+      window.AudioController.stop();
+      window.AudioController.removeCached(dialogId);
+      console.log('[AUDIO] Все аудио остановлены');
+    }
+    
+    fetch('/api/manual-dialogs/' + encodeURIComponent(dialogId), {
+      method: 'DELETE'
+    }).then(function(response) {
+      return response.json();
+    }).then(function(data) {
+      if (data.status === 'ok') {
+        loadReportData();
+      } else {
+        alert('Ошибка при удалении: ' + (data.detail || 'Неизвестная ошибка'));
+      }
+    }).catch(function(err) {
+      alert('Ошибка: ' + err.message);
+    });
+  }
+
+  function escapeHtml(text) {
+    var div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+   function loadStores() {
+    return fetch("/api/stores")
+      .then(function(response) {
+        if (!response.ok) {
+          throw new Error("Failed to load stores");
+        }
+        return response.json();
+      })
+      .then(function(data) {
+        storeSelect.innerHTML = '<option value="all">Все магазины</option>';
+        for (var i = 0; i < data.stores.length; i++) {
+          var option = document.createElement("option");
+          option.value = data.stores[i];
+          option.textContent = data.stores[i];
+          storeSelect.appendChild(option);
+        }
+      })
+      .catch(function(error) {
+        showError("Не удалось загрузить список магазинов: " + error.message);
+      });
+  }
+
+  function loadDates() {
+    return fetch("/api/reports/dates")
+      .then(function(response) {
+        if (!response.ok) {
+          throw new Error("Failed to load dates");
+        }
+        return response.json();
+      })
+      .then(function(data) {
+        dateSelect.innerHTML = "";
+        for (var i = 0; i < data.dates.length; i++) {
+          var option = document.createElement("option");
+          option.value = data.dates[i];
+          option.textContent = data.dates[i].split("-").reverse().join(".");
+          dateSelect.appendChild(option);
+        }
+      })
+      .catch(function(error) {
+        showError("Не удалось загрузить список дат: " + error.message);
+      });
+  }
+
+  async function loadReportData() {
+    var dateStr = dateSelect.value;
+    if (!dateStr) return;
+
+    hideError();
+    tableContainer.innerHTML = '<div class="loading"><div class="spinner"></div><div>Загрузка данных...</div></div>';
+
+    try {
+      var storeFilter = storeSelect.value === "all" ? undefined : storeSelect.value;
+
+      var url = "/api/reports/" + encodeURIComponent(dateStr) + "/data";
+      if (storeFilter) {
+        url += "?store_filter=" + encodeURIComponent(storeFilter);
+      }
+
+      var response = await fetch(url);
+      if (!response.ok) {
+        throw new Error("Failed to load report data");
+      }
+
+      var data = await response.json();
+      currentData = data;
+      renderTable(data.dialogs);
+    } catch (error) {
+      showError("Не удалось загрузить данные: " + error.message);
+    }
+  }
+
+  dateSelect.addEventListener("change", function () {
+    localStorage.setItem("audio_date", dateSelect.value);
+    loadReportData();
+  });
+
+  storeSelect.addEventListener("change", function () {
+    localStorage.setItem("audio_store", storeSelect.value);
+    loadReportData();
+  });
+
+  async function initPage() {
+    await loadStores();
+    await loadDates();
+    loadComments();
+    initModal();
+    
+    // Restore saved date and store after loading options
+    var savedDate = localStorage.getItem("audio_date");
+    var savedStore = localStorage.getItem("audio_store");
+    if (savedDate && dateSelect.querySelector("[value='" + savedDate + "']")) {
+      dateSelect.value = savedDate;
+    }
+    if (savedStore && storeSelect.querySelector("[value='" + savedStore + "']")) {
+      storeSelect.value = savedStore;
+    }
+    
+    // Load report data if date is selected
+    if (dateSelect.value) {
+      loadReportData();
+    }
+    
+    // Make deleteManualDialog globally accessible
+    window.deleteManualDialog = deleteManualDialog;
+    window.editManualDialog = editManualDialog;
+  }
+  
+
+  // ================================================================
+  // OAWD: диаризированный текст под активным диалогом.
+  // ЕДИНСТВЕННОЕ отличие интерфейса от оригинальной вкладки /audio.
+  //
+  // Механика: оригинальный window.AudioController (Blob-плеер, кэш,
+  // прогресс) + точные word timestamps из /api/diar. Шкала времени
+  // слов — та же stream-шкала, что и аудио (склейка VAD-окон диалога),
+  // поэтому audio.currentTime 1:1 соответствует времени слова (слова
+  // не смещены; перемотка и клик по слову — точные, как на стенде 8025).
+  // Спикеры: цвет на (сессия, speaker_id) — ранг по первому появлению
+  // ВНУТРИ диалога; speaker_id=0 — серое «S?». Панель раскрывается
+  // непосредственно под диалогом; не закрывается при Stop, не
+  // дублируется при повторном Play; при выборе другого диалога —
+  // заменяется (аудио предыдущего останавливается оригинальной
+  // логикой AudioController).
+  // ================================================================
+  var OAWD = (function () {
+    var panelEl = null;    // div.oad-panel
+    var panelFor = null;   // dialogId открытой панели
+    var bodyEl = null;     // div.oad-body (автопрокрутка)
+    var words = [];        // [{t, t1, spk, text, el, line}] по времени
+    var speakers = [];     // [{label, color, n_words}]
+    var lineEls = [];      // [{el, a, b}] — индексы слов строки [a, b)
+    var nowIdx = -1;
+    var rafId = 0;
+    var fetchToken = 0;
+    var errShown = false;
+    // OAWD: дорожки спикеров (кол-во = реально присутствующие) +
+    // границы фразы для wall-шкалы и подписи start/end/duration
+    var trackEls = [];      // [{track, segs:[{el,t0,t1}], playhead, spk}]
+    var phraseStartHms = '';
+    var phraseEndHms = '';
+    var phraseDurMs = 0;
+    var phraseStartWallSec = 0;
+
+    function fmtMs(ms) {
+      var s = Math.floor(ms / 1000);
+      var m = Math.floor(s / 60);
+      var mm = m < 10 ? '0' + m : String(m);
+      var ss = (s % 60) < 10 ? '0' + (s % 60) : String(s % 60);
+      return mm + ':' + ss;
+    }
+
+    function stopRaf() {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    }
+
+    // последняя строка, для которой word.t <= t (бинуарный поиск)
+    function findWordAt(t) {
+      var lo = 0, hi = words.length - 1, ans = -1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (words[mid].t <= t) { ans = mid; lo = mid + 1; }
+        else { hi = mid - 1; }
+      }
+      return ans;
+    }
+
+    function scrollToLine(ln) {
+      if (!bodyEl || !ln) { return; }
+      var r = ln.el.getBoundingClientRect();
+      var br = bodyEl.getBoundingClientRect();
+      if (r.top < br.top || r.bottom > br.bottom) {
+        bodyEl.scrollTop += (r.top - br.top) - (br.height / 2 - r.height / 2);
+      }
+    }
+
+    function mark(i) {
+      if (i < 0 || i >= words.length || i === nowIdx) { return; }
+      var prevLine = (nowIdx >= 0 && nowIdx < words.length)
+        ? lineEls[words[nowIdx].line] : null;
+      if (nowIdx >= 0 && nowIdx < words.length) {
+        words[nowIdx].el.classList.remove('now');
+      }
+      nowIdx = i;
+      words[i].el.classList.add('now');
+      var ln = lineEls[words[i].line];
+      if (prevLine && prevLine !== ln) { prevLine.el.classList.remove('active'); }
+      if (!ln.el.classList.contains('active')) {
+        ln.el.classList.add('active');
+        scrollToLine(ln);
+      }
+    }
+    function markAt(t) {
+      mark(findWordAt(t));
+    }
+
+    function startRaf() {
+      if (rafId) { return; }
+      function tick() {
+        rafId = requestAnimationFrame(tick);
+        if (!panelEl || panelFor == null) { return; }
+        var AC = window.AudioController;
+        if (!AC || AC.getCurrentDialogId() !== panelFor) { return; }
+        var st = AC.getState();
+        if (st === 'error') {
+          if (!errShown && panelEl) {
+            errShown = true;
+            panelEl.innerHTML =
+              '<div class="oad-err">Не удалось загрузить аудио диалога — ' +
+              'см. уведомление выше. Повторите Play.</div>';
+          }
+          return;
+        }
+        if (st !== 'playing' && st !== 'paused' && st !== 'ready') { return; }
+        var tMsNow = Math.round(AC.getCurrentTime() * 1000);
+        markAt(tMsNow);
+        updateTracks(tMsNow);  // OAWD: playhead + текущий сегмент дорожек
+      }
+      rafId = requestAnimationFrame(tick);
+    }
+
+    // клик по слову: точная перемотка (шкала слов = шкала аудио)
+    function seekTo(t) {
+      var AC = window.AudioController;
+      if (!AC) { return; }
+      try { AC.setCurrentTime(t / 1000); } catch (e) { return; }
+      markAt(t);
+      if (AC.getState() === 'paused') { try { AC.resume(); } catch (e) {} }
+    }
+
+    function makeChip(text, color) {
+      var chip = document.createElement('span');
+      chip.className = 'oad-chip';
+      if (color) {
+        var dot = document.createElement('span');
+        dot.className = 'oad-dot';
+        dot.style.background = color;
+        chip.appendChild(dot);
+      }
+      var lab = document.createElement('span');
+      lab.textContent = text;
+      chip.appendChild(lab);
+      return chip;
+    }
+
+    function hmsToSec(hms) {
+      var p = String(hms || '0:0:0').split(':');
+      return (parseInt(p[0] || '0', 10) * 3600) +
+             (parseInt(p[1] || '0', 10) * 60) +
+             (parseInt(p[2] || '0', 10));
+    }
+    function secToHms(sec) {
+      sec = Math.max(0, Math.floor(sec));
+      var h = Math.floor(sec / 3600),
+          m = Math.floor((sec % 3600) / 60),
+          s = sec % 60;
+      function z(x) { return (x < 10 ? '0' : '') + x; }
+      return z(h) + ':' + z(m) + ':' + s;
+    }
+
+    // OAWD: дорожки спикеров под блоком воспроизведения.
+    // Кол-во дорожек ДИНАМИЧЕСКОЕ = число спикеров, реально
+    // присутствующих в диалоге (2→2, 5→5, 1→1; фиксированного
+    // набора 8 нет; пустых дорожек нет). Сегменты — интервалы
+    // речей из word timestamps (те же, что в тексте панели);
+    // фон дорожки — тишина. Клик по дорожке/сегменту/шкале —
+    // перемотка. Красная линия — позиция аудио (rAF-синхрон).
+    // Логика и вид — как у дорожек стенда 8025 (dd_viewer).
+    function buildTracks(data) {
+      trackEls = [];
+      phraseDurMs = data.duration_ms || 0;
+      phraseStartWallSec = hmsToSec(phraseStartHms);
+      if (!phraseDurMs || !speakers.length) { return null; }
+      var box = document.createElement('div');
+      box.className = 'oad-tracks';
+      var note = document.createElement('div');
+      note.className = 'oad-trk-note';
+      var ntr = speakers.length;
+      note.textContent = 'Дорожки: ' + ntr +
+        (ntr === 1 ? ' (один спикер)' :
+         (ntr >= 2 && ntr <= 4 ? ' (дорожки)' : ' (дорожек)')) +
+        ' — только реально присутствующие · клик — перемотка';
+      box.appendChild(note);
+      // wall-шкала над дорожками (границы = start/end фразы)
+      var ruler = document.createElement('div');
+      ruler.className = 'oad-trk-ruler';
+      var steps = [5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000];
+      var step = steps[steps.length - 1];
+      for (var si = 0; si < steps.length; si++) {
+        if (phraseDurMs / steps[si] <= 12) { step = steps[si]; break; }
+      }
+      var ticks = [];
+      for (var t = 0; t < phraseDurMs; t += step) { ticks.push(t); }
+      if (ticks[ticks.length - 1] !== phraseDurMs) { ticks.push(phraseDurMs); }
+      for (var ti = 0; ti < ticks.length; ti++) {
+        var tv = ticks[ti];
+        var tk = document.createElement('div');
+        tk.className = 'oad-trk-tick' +
+          (ti === 0 ? ' oad-trk-tick-first' : '') +
+          (ti === ticks.length - 1 ? ' oad-trk-tick-end' : '');
+        tk.style.left = (tv / phraseDurMs * 100) + '%';
+        tk.textContent = secToHms(phraseStartWallSec + tv / 1000);
+        tk.title = 'клик — перемотка к ' +
+          secToHms(phraseStartWallSec + tv / 1000);
+        ruler.appendChild(tk);
+      }
+      (function (r) {
+        r.addEventListener('click', function (ev) {
+          var rect = r.getBoundingClientRect();
+          var frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+          seekTo(Math.round(frac * phraseDurMs));
+        });
+      })(ruler);
+      box.appendChild(ruler);
+      // сегменты: объединяем слова одного спикера (разрыв <= 250 мс)
+      var segBySpk = {};
+      for (var wi = 0; wi < words.length; wi++) {
+        var wd = words[wi];
+        var arr = (segBySpk[wd.spk] = segBySpk[wd.spk] || []);
+        var lastSeg = arr[arr.length - 1];
+        if (lastSeg && wd.t - lastSeg.t1 <= 250) {
+          lastSeg.t1 = Math.max(lastSeg.t1, wd.t1);
+        } else {
+          arr.push({ t0: wd.t, t1: wd.t1 });
+        }
+      }
+      for (var k = 0; k < speakers.length; k++) {
+        var sp = speakers[k];
+        var row = document.createElement('div');
+        row.className = 'oad-trk-row';
+        row.dataset.spk = k;
+        var lab = document.createElement('div');
+        lab.className = 'oad-trk-label';
+        lab.style.color = sp.color;
+        var dot = document.createElement('span');
+        dot.className = 'oad-dot';
+        dot.style.background = sp.color;
+        lab.appendChild(dot);
+        var labTxt = document.createElement('span');
+        labTxt.textContent = sp.label + ' (' + (sp.n_words || 0) + ')';
+        lab.appendChild(labTxt);
+        var track = document.createElement('div');
+        track.className = 'oad-trk-track';
+        track.title = sp.label + ': клик — перемотка в точку';
+        var segs = [];
+        var sarr = segBySpk[k] || [];
+        for (var j = 0; j < sarr.length; j++) {
+          var sg = sarr[j];
+          var el = document.createElement('div');
+          el.className = 'oad-trk-seg';
+          el.style.left = (sg.t0 / phraseDurMs * 100) + '%';
+          el.style.width = Math.max(0.05, (sg.t1 - sg.t0) / phraseDurMs * 100) + '%';
+          el.style.background = sp.color;
+          el.title = sp.label + ' · ' +
+            secToHms(phraseStartWallSec + sg.t0 / 1000) + '–' +
+            secToHms(phraseStartWallSec + sg.t1 / 1000);
+          track.appendChild(el);
+          segs.push({ el: el, t0: sg.t0, t1: sg.t1 });
+        }
+        var ph = document.createElement('div');
+        ph.className = 'oad-trk-playhead';
+        ph.style.left = '0%';
+        track.appendChild(ph);
+        (function (tr, durMs) {
+          tr.addEventListener('click', function (ev) {
+            var rect = tr.getBoundingClientRect();
+            var frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+            seekTo(Math.round(frac * durMs));
+          });
+        })(track, phraseDurMs);
+        row.appendChild(lab);
+        row.appendChild(track);
+        box.appendChild(row);
+        trackEls.push({ track: track, segs: segs, playhead: ph, spk: k });
+      }
+      return box;
+    }
+
+    // rAF: позиция playhead + подсветка текущего сегмента
+    function updateTracks(tMs) {
+      if (!trackEls.length || !phraseDurMs) { return; }
+      var frac = Math.max(0, Math.min(1, tMs / phraseDurMs));
+      var leftPct = (frac * 100) + '%';
+      var curSpk = (nowIdx >= 0 && nowIdx < words.length) ? words[nowIdx].spk : -1;
+      for (var k = 0; k < trackEls.length; k++) {
+        var te = trackEls[k];
+        te.playhead.style.left = leftPct;
+        var nowFound = -1;
+        if (te.spk === curSpk) {
+          for (var j = 0; j < te.segs.length; j++) {
+            if (tMs >= te.segs[j].t0 && tMs <= te.segs[j].t1) { nowFound = j; break; }
+          }
+        }
+        for (var j2 = 0; j2 < te.segs.length; j2++) {
+          var has = te.segs[j2].el.classList.contains('oad-trk-now');
+          if (j2 === nowFound && !has) { te.segs[j2].el.classList.add('oad-trk-now'); }
+          else if (j2 !== nowFound && has) { te.segs[j2].el.classList.remove('oad-trk-now'); }
+        }
+      }
+    }
+
+    function renderPanel(data) {
+      errShown = false;
+      var frag = document.createDocumentFragment();
+      var head = document.createElement('div');
+      head.className = 'oad-head';
+      var title = document.createElement('span');
+      title.className = 'oad-title';
+      title.textContent = 'Диаризированный текст';
+      head.appendChild(title);
+      head.appendChild(makeChip(
+        'слова: ' + (data.n_words || 0) +
+        ' · аудио: ' + fmtMs(data.duration_ms || 0), null));
+      // OAWD: время фразы (start–end, длительность) — реальные
+      // границы диалога, как в столбцах таблицы /audio
+      if (phraseStartHms || phraseEndHms) {
+        head.appendChild(makeChip(
+          (phraseStartHms || '—') + '–' + (phraseEndHms || '—') +
+          ' (' + fmtMs(data.duration_ms || 0) + ')', null));
+      }
+      speakers = data.speakers || [];
+      for (var s = 0; s < speakers.length; s++) {
+        head.appendChild(makeChip(
+          speakers[s].label + ' (' + speakers[s].n_words + ')',
+          speakers[s].color));
+      }
+      var closeBtn = document.createElement('button');
+      closeBtn.className = 'oad-close';
+      closeBtn.type = 'button';
+      closeBtn.textContent = '✕';
+      closeBtn.title = 'Скрыть текст';
+      closeBtn.addEventListener('click', function () { OAWD.close(); });
+      head.appendChild(closeBtn);
+      frag.appendChild(head);
+
+      var body = document.createElement('div');
+      body.className = 'oad-body';
+      bodyEl = body;
+      words = [];
+      lineEls = [];
+      var lines = data.lines || [];
+      var w = data.words || [];
+      for (var li = 0; li < lines.length; li++) {
+        var L = lines[li];
+        var spk = speakers[L.spk] || { label: '?', color: '#9ca3af' };
+        var lineDiv = document.createElement('div');
+        lineDiv.className = 'oad-line';
+        var spkEl = document.createElement('span');
+        spkEl.className = 'oad-spk';
+        spkEl.style.color = spk.color;
+        var sdot = document.createElement('span');
+        sdot.className = 'oad-dot';
+        sdot.style.background = spk.color;
+        spkEl.appendChild(sdot);
+        var slab = document.createElement('span');
+        slab.textContent = spk.label;
+        spkEl.appendChild(slab);
+        lineDiv.appendChild(spkEl);
+        var a = L.a, b = a + L.n;
+        for (var wi = a; wi < b; wi++) {
+          var wd = w[wi];
+          var we = document.createElement('span');
+          we.className = 'oad-w';
+          we.textContent = wd.text;
+          we.addEventListener('click',
+            (function (t) { return function () { seekTo(t); }; })(wd.t));
+          lineDiv.appendChild(we);
+          words.push({ t: wd.t, t1: wd.t1, spk: L.spk,
+                       text: wd.text, el: we, line: li });
+        }
+        lineEls.push({ el: lineDiv, a: a, b: b });
+        body.appendChild(lineDiv);
+      }
+      if (!words.length) {
+        var empty = document.createElement('div');
+        empty.className = 'oad-empty';
+        empty.textContent = 'Нет слов в этом интервале';
+        body.appendChild(empty);
+      }
+      // OAWD: дорожки спикеров — между шапкой и текстом панели
+      var tracksBox = buildTracks(data);
+      if (tracksBox) { frag.appendChild(tracksBox); }
+      frag.appendChild(body);
+      panelEl.innerHTML = '';
+      panelEl.appendChild(frag);
+      updateTracks(Math.round((window.AudioController
+        ? window.AudioController.getCurrentTime() : 0) * 1000));
+    }
+    function close() {
+      stopRaf();
+      fetchToken++;
+      if (panelEl && panelEl.parentNode) {
+        panelEl.parentNode.removeChild(panelEl);
+      }
+      panelEl = null; panelFor = null; bodyEl = null;
+      words = []; speakers = []; lineEls = [];
+      trackEls = []; phraseDurMs = 0;
+      phraseStartHms = ''; phraseEndHms = '';
+      nowIdx = -1; errShown = false;
+    }
+
+    // вызывается из оригинального обработчика Play (см. хук)
+    function onPlay(dialogId, control) {
+      if (panelFor === dialogId && panelEl && panelEl.parentNode) {
+        return;  // панель уже открыта для этого диалога — не дублируем
+      }
+      close();  // другой диалог — заменяем (аудио остановлено оригинальной логикой)
+      panelFor = dialogId;
+      var tableEl = control.closest ? control.closest('table') : null;
+      var host = tableEl ? tableEl.parentNode : null;
+      if (!host) { panelFor = null; return; }
+      panelEl = document.createElement('div');
+      panelEl.className = 'oad-panel';
+      panelEl.setAttribute('data-oad-panel', dialogId);
+      panelEl.innerHTML =
+        '<div class="oad-loading">Загрузка диаризованного текста…</div>';
+      host.insertBefore(panelEl, tableEl.nextSibling);
+      var sids = control.getAttribute('data-session-ids') || '';
+      // OAWD: start/end (границы фразы) передаём ВСЕГДА — слова приходят
+      // в шкале ОБРЕЗАННОГО аудио (1:1 с audio.currentTime)
+      var ds = control.getAttribute('data-start') || '';
+      var de = control.getAttribute('data-end') || '';
+      phraseStartHms = ds;   // OAWD: границы фразы для шкалы/подписи
+      phraseEndHms = de;
+      var url = sids
+        ? '/api/diar?session_ids=' + encodeURIComponent(sids) +
+          '&start=' + encodeURIComponent(ds) +
+          '&end=' + encodeURIComponent(de)
+        : '/api/diar?start=' + encodeURIComponent(ds) +
+          '&end=' + encodeURIComponent(de);
+      var token = ++fetchToken;
+      fetch(url).then(function (r) {
+        if (!r.ok) { throw new Error('HTTP ' + r.status); }
+        return r.json();
+      }).then(function (data) {
+        if (token !== fetchToken || panelFor !== dialogId) { return; }
+        renderPanel(data);
+        startRaf();
+        markAt(Math.round((window.AudioController
+          ? window.AudioController.getCurrentTime() : 0) * 1000));
+      }).catch(function (err) {
+        if (token !== fetchToken || !panelEl) { return; }
+        panelEl.innerHTML =
+          '<div class="oad-err">Не удалось загрузить диаризованный текст: ' +
+          escapeHtml(String((err && err.message) || err)) + '</div>';
+      });
+    }
+
+    return {
+      onPlay: onPlay,
+      close: close
+    };
+  })();
+
+  // Глобальная ссылка: хук Play в setupAudioControls и закрывающий хук
+  // в renderTable обращаются к window.OAWD
+  window.OAWD = OAWD;
+
+  initPage();
+})();
+</script>
+</body>
+</html>
