@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сравнение версий — два полных отчёта — OAWD — Audio Analytics</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<style>
+  :root {
+    --bg: #f3f5f9;
+    --card: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --accent: #2563eb;
+    --hl: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .topbar {
+    flex: 0 0 auto;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+  }
+  .topbar-inner {
+    max-width: 100%;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .topbar h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .topbar .subtitle {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .topbar a.back-link {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .topbar a.back-link:hover { text-decoration: underline; }
+  .hint {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
+    max-width: 720px;
+  }
+  .hint b { color: var(--text); font-weight: 600; }
+
+  .panels {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: 8px;
+    padding: 8px;
+  }
+  .panel {
+    flex: 1 1 50%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
+  }
+  .panel-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    background: #f9fafb;
+    border-bottom: 1px solid var(--border);
+    min-height: 34px;
+  }
+  .panel-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #374151;
+    white-space: nowrap;
+  }
+  .panel-ver {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 60%;
+  }
+  .panel-head .panel-note {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .panel iframe {
+    flex: 1 1 auto;
+    width: 100%;
+    border: 0;
+    min-height: 0;
+    background: var(--bg);
+  }
+  .panel-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 14px;
+    background: var(--card);
+  }
+  .panel-body {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  @media (max-width: 900px) {
+    .panels { flex-direction: column; overflow-y: auto; }
+    .panel { flex: 0 0 auto; height: 70vh; }
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="topbar-inner">
+      <a class="back-link" href="/">← На главную</a>
+      <h1>Сравнение версий — два полных отчёта</h1>
+      <span class="subtitle">Каждая панель — обычный полный отчёт (диалоги, классификация, транскрипты, аудио, комментарии) со своим селектором версии. Без пересчёта: выбор версии только подгружает уже готовые результаты.</span>
+    </div>
+    <p class="hint" style="margin:6px 0 0 2px;">
+      <b>Сопоставление:</b> выбор диалога в одной панели (нажатие Play) подсвечивает соответствующий
+      диалог в другой — по совпадению стабильных данных (внутренний ID диалога; резервно — точные
+      границы времени). Если соответствия нет или оно неоднозначно — подсветка НЕ ставится и ничего
+      не подставляется. Подсветка только помогает навигации: обе панели полностью независимы.
+      <b>Комментарии и ручные диалоги привязаны к версии панели:</b> в каждой панели видны/редактируются
+      только комментарии её текущей версии.
+    </p>
+  </div>
+
+  <div class="panels">
+    <div class="panel" id="panel-left">
+      <div class="panel-head">
+        <span class="panel-title">Левая панель</span>
+        <span class="panel-ver" id="ver-left">загрузка…</span>
+        <span class="panel-note">селектор версии — в шапке отчёта</span>
+      </div>
+      <div class="panel-body">
+        <iframe id="frame-left" title="Полный отчёт — левая версия"></iframe>
+      </div>
+    </div>
+    <div class="panel" id="panel-right">
+      <div class="panel-head">
+        <span class="panel-title">Правая панель</span>
+        <span class="panel-ver" id="ver-right">загрузка…</span>
+        <span class="panel-note">селектор версии — в шапке отчёта</span>
+      </div>
+      <div class="panel-body">
+        <iframe id="frame-right" title="Полный отчёт — правая версия"></iframe>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // Каждая панель = тот же отчёт (index.html в режиме ?embed=1),
+  // параметризованный версией. Логика отчёта НЕ дублируется: панели
+  // используют один и тот же компонент страницы.
+  var panels = {
+    left:  { side: "left",  iframe: null, ver: null, rows: null, label: null },
+    right: { side: "right", iframe: null, ver: null, rows: null, label: null }
+  };
+  var versions = [];
+  var MSG_SOURCE = "oawd-report-frame";
+
+  function otherSide(side) { return side === "left" ? "right" : "left"; }
+
+  function fetchRows(vid, cb) {
+    fetch("/api/versions/" + encodeURIComponent(vid) + "/rows")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (d && Array.isArray(d.dialogs)) { cb(d.dialogs); }
+      })
+      .catch(function () { /* rows не критичны для просмотра */ });
+  }
+
+  function versionById(vid) {
+    for (var i = 0; i < versions.length; i++) {
+      if (versions[i].id === vid) { return versions[i]; }
+    }
+    return null;
+  }
+
+  function updateLabel(side) {
+    var p = panels[side];
+    if (!p.label) { return; }
+    var v = versionById(p.ver);
+    p.label.textContent = v ? (v.label || v.id) : (p.ver || "—");
+    p.label.title = v
+      ? ((v.description || "") + (v.n_dialogs ? " (" + v.n_dialogs + " диалогов)" : ""))
+      : (p.ver || "");
+  }
+
+  // Сопоставление диалога исходной панели с диалогом другой панели
+  // по стабильным данным. Возвращает client_id соответствия или null
+  // (нет / неоднозначно — тогда ничего не подсвечивается и не
+  // подставляется; независимое просмотр не ограничивается).
+  function counterpartFor(side, clientId) {
+    if (!clientId) { return null; }
+    var src = panels[side];
+    var dst = panels[otherSide(side)];
+    if (!src.rows || !dst.rows) { return null; }
+
+    // 1) точное совпадение стабильного ID диалога
+    var cands = [];
+    for (var i = 0; i < dst.rows.length; i++) {
+      if (dst.rows[i].client_id === clientId) { cands.push(dst.rows[i]); }
+    }
+    if (cands.length !== 1) {
+      // 2) резерв: точные границы времени (start, end)
+      cands = [];
+      var sr = null;
+      for (var j = 0; j < src.rows.length; j++) {
+        if (src.rows[j].client_id === clientId) { sr = src.rows[j]; break; }
+      }
+      if (sr && sr.client_id !== "Manual") {
+        for (var k = 0; k < dst.rows.length; k++) {
+          if (dst.rows[k].client_id === "Manual") { continue; }
+          if (dst.rows[k].start_time === sr.start_time &&
+              dst.rows[k].end_time === sr.end_time) { cands.push(dst.rows[k]); }
+        }
+      }
+    }
+    if (cands.length !== 1) { return null; }
+    return cands[0].client_id;
+  }
+
+  function sideOfEvent(ev) {
+    for (var s in panels) {
+      var p = panels[s];
+      if (!p.iframe) { continue; }
+      try {
+        if (ev.source === p.iframe.contentWindow) { return s; }
+      } catch (e) { /* ignore */ }
+    }
+    return null;
+  }
+
+  function onMessage(ev) {
+    var d = ev.data;
+    if (!d || typeof d !== "object" || d.source !== MSG_SOURCE) { return; }
+    var side = sideOfEvent(ev);
+    if (!side) { return; }
+    var p = panels[side];
+
+    if (d.kind === "ready" || d.kind === "version-changed") {
+      if (d.version) { p.ver = d.version; }
+      updateLabel(side);
+      if (p.ver) { fetchRows(p.ver, function (rows) { p.rows = rows; }); }
+      return;
+    }
+
+    if (d.kind === "dialog-selected") {
+      if (d.version) { p.ver = d.version; }
+      updateLabel(side);
+      var other = panels[otherSide(side)];
+      if (!other.iframe) { return; }
+      var target = counterpartFor(side, d.dialogId);
+      if (!target) { return; } // нет/неоднозначно — без подсветки
+      try {
+        other.iframe.contentWindow.OAWD_API.selectDialog(target);
+      } catch (e) { /* панель ещё не готова — пропускаем */ }
+    }
+  }
+  window.addEventListener("message", onMessage);
+
+  function init() {
+    fetch("/api/versions")
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        versions = data.versions || [];
+        var leftVid = data.default || null;
+        if (!leftVid && versions.length) { leftVid = versions[0].id; }
+        // правая панель — самая свежая версия, отличная от левой (V4)
+        var rightVid = null;
+        for (var i = versions.length - 1; i >= 0; i--) {
+          if (versions[i].id !== leftVid) { rightVid = versions[i].id; break; }
+        }
+        if (!rightVid) { rightVid = leftVid; }
+
+        panels.left.iframe = document.getElementById("frame-left");
+        panels.right.iframe = document.getElementById("frame-right");
+        panels.left.label = document.getElementById("ver-left");
+        panels.right.label = document.getElementById("ver-right");
+        panels.left.ver = leftVid;
+        panels.right.ver = rightVid;
+        updateLabel("left");
+        updateLabel("right");
+        // загрузка панелей: тот же отчёт, параметризованный версией
+        panels.left.iframe.src = "/?embed=1&version=" + encodeURIComponent(leftVid);
+        panels.right.iframe.src = "/?embed=1&version=" + encodeURIComponent(rightVid);
+      })
+      .catch(function (err) {
+        document.getElementById("ver-left").textContent =
+          "Ошибка реестра версий: " + err.message;
+        document.getElementById("ver-right").textContent = "—";
+      });
+  }
+  init();
+})();
+</script>
+</body>
+</html>

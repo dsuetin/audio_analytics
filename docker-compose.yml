@@ -908,6 +908,123 @@ services:
   #  — один сервис с внутренними PG-очередями q_asr/q_nemotron, без Kafka;
   #  бэкап старого compose: backups/docker-compose.yml.bak_nofilter_*)
 
+  # live-diarization (2026-12-08): always-on (24/7) Kafka-driven Daily
+  #  Diarization. Контур: Kafka (audio_events, audio_chunk_saved — быстрый
+  #  путь «новый чанк в S3») -> VAD-сессия -> S3 (audio-sessions, read-only;
+  #  ПЕРИОДИЧЕСКАЯ S3-РЕВИЗИЯ = источник правды: восстановление пропущенных
+  #  Kafka-событий, авто-детект новых магазинов, обработка существующих
+  #  записей при старте) -> Parakeet Ultra (ASR_INTERVAL_SECONDS) +
+  #  Nemotron (DIARIZATION_INTERVAL_SECONDS, DIARIZATION_WORKERS паралл.
+  #  воркеров, изоляция per store+date, без смешивания магазинов в батч)
+  #  -> СОБСТВЕННАЯ БД live_dd (схема live; не daily_dd_nofilter, не
+  #  streaming_diarization/speech_db) -> Viewer-совместимые daily JSON
+  #  (./reports/diarization_daily/<store31>/<day>.json — тот же корень,
+  #  что и у Viewer 8025; НЕ запускать одновременно с daily-diarization
+  #  для тех же store+day).
+  #  Модели — существующий triton-audio-ai (HTTP binary), без нового
+  #  Triton/контейнеров/копий моделей.
+  live-diarization:
+    build:
+      context: ./live-diarization
+    image: audio_analytics-live-diarization:1.0
+    container_name: live-diarization
+    mem_limit: 4G
+    memswap_limit: 4G
+    networks:
+      - speech
+    depends_on:
+      - minio
+      - postgres
+      - redpanda
+      - triton-audio-ai
+    volumes:
+      # код — bind-маунт (правка/отладка без пересборки образа)
+      - ./live-diarization:/app
+      - live_dd_spool:/spool
+      - live_dd_metrics:/live_metrics
+      # daily JSON — persistent, Viewer-совместимый корень
+      # (DIARIZATION_REPORTS_DIR=/app/reports -> ./reports/diarization_daily)
+      - ./reports:/app/reports
+    environment:
+      # --- вкл. контуров (ТЗ) ---
+      ASR_WORKER_ENABLED: "1"
+      DIARIZATION_WORKER_ENABLED: "1"
+      KAFKA_CONSUMER_ENABLED: "1"
+      # --- интервалы (ТЗ, не хардкод) ---
+      ASR_INTERVAL_SECONDS: "60"            # ASR-минута Parakeet
+      DIARIZATION_INTERVAL_SECONDS: "3600"  # блок Nemotron (мс = *1000)
+      # --- параллелизм (ТЗ: каждый воркер — свой store/задача) ---
+      ASR_WORKERS: "1"
+      DIARIZATION_WORKERS: "4"
+      # --- S3-ревизия: источник правды (ТЗ) ---
+      S3_RECONCILE_INTERVAL_SECONDS: "300"  # периодическая ревизия
+      LIVE_RECONCILE_DAYS: "2"              # охват периодической ревизии
+      LIVE_STARTUP_RECONCILE_ALL: "1"       # при старте — ВСЕ дни S3
+      # --- Kafka (быстрый путь; собственная группа) ---
+      KAFKA_BOOTSTRAP_SERVERS: "redpanda:9092"
+      KAFKA_EVENTS_TOPIC: "audio_events"
+      KAFKA_GROUP_ID: "live-dd-v1"
+      KAFKA_AUTO_OFFSET_RESET: "latest"     # пропуски восстанавливает S3-ревизия
+      KAFKA_MAX_POLL_RECORDS: "50"
+      KAFKA_SESSION_TIMEOUT_MS: "30000"
+      KAFKA_HEARTBEAT_MS: "10000"
+      # --- S3 (read-only; source = audio-sessions) ---
+      LIVE_S3_ENDPOINT: "http://minio:9000"
+      LIVE_S3_BUCKET: "audio-sessions"
+      LIVE_S3_SRC_PREFIX: "audio"
+      LIVE_S3_KEY: "minioadmin"
+      LIVE_S3_SECRET: "minioadmin"
+      LIVE_S3_ART_ENABLED: "0"              # артефакт-бакет не нужен (JSON в ./reports)
+      # --- СОБСТВЕННАЯ PostgreSQL (изоляция от чужих БД) ---
+      LIVE_PG_HOST: "postgres"
+      LIVE_PG_PORT: "5432"
+      LIVE_PG_USER: "speech"
+      LIVE_PG_PASSWORD: "speech"
+      LIVE_PG_DATABASE: "live_dd"           # своя БД (создаётся сервисом сам)
+      LIVE_PG_SCHEMA: "live"
+      # --- Triton (существующий triton-audio-ai, HTTP binary) ---
+      LIVE_TRITON_HTTP: "http://triton-audio-ai:8000"
+      LIVE_PARAKEET_MODEL: "parakeet_ultra"
+      LIVE_NEMOTRON_MODEL: "nemotron_diarization"
+      LIVE_TRITON_TIMEOUT_SEC: "120"
+      LIVE_NEMOTRON_TIMEOUT_SEC: "300"
+      # --- retry/backoff очередей (ТЗ) ---
+      LIVE_MAX_RETRIES: "3"
+      LIVE_RETRY_BACKOFF_BASE_SEC: "5"
+      LIVE_RETRY_BACKOFF_CAP_SEC: "300"
+      # --- параметры очередей/опросов (ТЗ) ---
+      LIVE_WORKER_POLL_SEC: "5"
+      LIVE_MERGE_POLL_SEC: "10"
+      LIVE_FINALIZE_POLL_SEC: "30"
+      LIVE_DISCOVERY_POLL_SEC: "30"
+      LIVE_SPOOL_DOWNLOAD_WORKERS: "8"
+      # --- правила (зафиксированные, AGENTS.md) ---
+      LIVE_TIMEZONE: "Europe/Moscow"
+      LIVE_GAP_THRESHOLD_MS: "5000"
+      LIVE_DAY_IDLE_MS: "1800000"
+      LIVE_VAD_SESSION_MAX_MS: "30000"
+      LIVE_LATEST_CLOSE_MS: "120000"
+      LIVE_CORRUPT_GRACE_MS: "300000"
+      # --- пути/порт ---
+      LIVE_SPOOL_DIR: "/spool"
+      LIVE_METRICS_DIR: "/live_metrics"
+      DIARIZATION_REPORTS_DIR: "/app/reports"
+      LIVE_HEALTH_PORT: "8028"
+    ports:
+      - "8028:8028"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8028/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 180s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   audio_retention_logs:
@@ -916,4 +1033,8 @@ volumes:
   # daily JSON — bind-маунт ./reports (не named volume)
   dd_spool:
   dd_metrics:
+  # live-diarization (2026-12-08): spool (PCM-срезы VAD-сессий) + метрики;
+  # daily JSON — bind-маунт ./reports (persistent, тот же корень, что и у Viewer)
+  live_dd_spool:
+  live_dd_metrics:
   

@@ -275,6 +275,38 @@
 
 ## P1 (следующие — структура и стабильность качества)
 
+- [x] **Сервис `live-diarization` — always-on Kafka-driven Daily Diarization — DONE (2026-12-08: реализация + тесты + 24/7-запуск + отчёт).**
+     ТЗ: Kafka-детект новых записей → VAD-сессии из S3 → аудио из S3 →
+     Parakeet Ultra + Nemotron (существующий `triton-audio-ai`) → СОБСТВЕННАЯ
+     PostgreSQL → Viewer-совместимый JSON. Готово: (1) пакет `live_dd`
+     (19 модулей; copy-and-modify с проверенного `daily_diarization`,
+     логгеры `ld.*`); (2) Kafka `audio_events` группа `live-dd-v1`, manual
+     commit, дедуп PK `(topic,partition,kafka_offset)`; (3) S3-ревизия =
+     источник правды: полная инвентаризация при старте + периодическая
+     (`S3_RECONCILE_INTERVAL_SECONDS`, охват `LIVE_RECONCILE_DAYS`),
+     per-day try/except, восстановление без Kafka; (4) очереди q_asr/
+     q_nemotron: атомарный claim, store-balanced выбор (аудио разных
+     магазинов не смешивается), retry/backoff `base*2^(n-1)` с капом;
+     (5) БД `live_dd`/схема `live` — авто-создание, изоляция от
+     `streaming_diarization`/`speech_db`/`daily_dd_*` (проверено
+     статически + `pg_stat_activity`); (6) JSON — по структуре =
+     Viewer-референсу (интеграция #1: 496 сессий, exit 0; 0 слов =
+     цифровая тишина S3-аудио этого магазина, проверено амплитудой);
+     (7) юнит-тесты 23 passing; (8) compose-блок `live-diarization`
+     (health :8028, интервалы/воркеры/ретраи через env); (9) интеграция
+     #2 на магазине с реальным звуком (Калинина_299, 1275 сессий) —
+     ASR даёт слова; итог — 34 468 слов / 636 минут, 10 828 сегментов,
+     151 спикер (день финализирован, Viewer `GET /api/open` ok).
+     Баги исправлены (8 шт., все с регресс-тестами): `kafka_offset`,
+     порядок аргументов Kafka-потока + type-guard, `unknown ->> unknown`
+     (поля в Python), `LIVE_S3_ART_ENABLED=0`, лог мс/с, скоуп one-shot,
+     ASR clamp слова в конце ввода, planner out-of-order (livelock +
+     race: `prev_closed_before` + чистая `decide_seq` + race-safe
+     `_plan_block`). Завершено: 24/7-контейнер Up healthy (health :8028,
+     Kafka end-to-end, startup reconcile — полная инвентаризация S3,
+     catch-up в фоне), юнит-тесты 23 passing, финальный отчёт
+     `docs/diarization_service/LIVE_DIARIZATION_IMPLEMENTATION_REPORT.md`.
+     Production `daily-diarization` STOPPED, не тронут.
 - [x] **Viewer :8025 v5 — непрерывная транскрипция ВЕСЬ ДЕНЬ внизу + визуальная очистка таймлайна блока — DONE (2026-12-06).**
     Задача: (A) нижняя область — ОДНА непрерывная лента дня (от первого
     слова до последнего, без разбивки на блоки; виртуализация допустима:

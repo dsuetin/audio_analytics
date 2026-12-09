@@ -845,9 +845,71 @@
       font-weight: 700;
       font-variant-numeric: tabular-nums;
     }
+    /* OAWD: внутренний ID диалога в скобках рядом с порядковым номером
+       (только отображение; данные и алгоритм нумерации не меняются) */
+    .oad-vid {
+      color: #6b7280;
+      font-size: 12px;
+      font-weight: 600;
+      margin-left: 4px;
+      white-space: nowrap;
+    }
+    .oad-cur-ver {
+      display: inline-block;
+      margin-left: 10px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      color: #6b7280;
+      font-size: 12px;
+      font-weight: 600;
+    }
     .oad-report-link {
       display: inline-block;
       margin-top: 10px;
+    }
+    /* OAWD: селектор версии отчёта (переключение меняет отчёт,
+       read-only — без пересчёта) */
+    .oad-ver-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: 10px;
+      vertical-align: middle;
+    }
+    .oad-ver-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: #374151;
+      white-space: nowrap;
+    }
+    .oad-ver-select {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid #d1d5db;
+      background: #ffffff;
+      color: #1f2937;
+      font-size: 13px;
+      min-width: 320px;
+      max-width: 520px;
+    }
+    .oad-ver-select:focus {
+      outline: 2px solid #2563eb;
+      outline-offset: 1px;
+      border-color: #2563eb;
+    }
+    /* OAWD: режим встраивания в панели /compare — скрываем ссылку на
+       само сравнение (остальной интерфейс отчёта без изменений) */
+    body.embed-mode .oad-compare-link {
+      display: none !important;
+    }
+    /* OAWD compare: подсветка сопоставленного диалога в другой панели */
+    tr.oad-counterpart,
+    table.oad-counterpart {
+      outline: 3px solid #f59e0b;
+      outline-offset: -3px;
+      border-radius: 8px;
     }
 </style>
 </head>
@@ -860,8 +922,20 @@
       </div>
       <p class="subtitle">Выберите дату отчёта, магазин и клиента для просмотра доступных аудиозаписей.</p>
       <!-- OAWD: скачивание отчёта на главном адресе стенда (сохранено
-           при замене страницы на копию /audio) -->
-      <a href="/report.xlsx" class="nav-link oad-report-link" title="Скачать отчёт стенда (XLSX)">⬇ Скачать отчёт (XLSX)</a>
+           при замене страницы на копию /audio); href привязывается к
+           активной версии (JS) -->
+      <a id="report-xlsx-link" href="/report.xlsx" class="nav-link oad-report-link" title="Скачать отчёт стенда (XLSX) активной версии">⬇ Скачать отчёт (XLSX)</a>
+       <!-- OAWD compare: переход к двухпанельному сравнению версий
+            (выбор версии не запускает пересчёт; в /compare — два
+            полноценных отчёта с независимыми селекторами) -->
+       <a href="/compare" class="nav-link oad-report-link oad-compare-link" title="Двухпанельное сравнение: два полноценных отчёта разных версий (read-only)">⇄ Сравнить версии</a>
+       <!-- OAWD: селектор версии отчёта — переключение меняет
+            отображаемый отчёт (read-only, без пересчёта/переработки) -->
+       <label class="oad-ver-wrap" for="version-select"
+              title="Версия отчёта: переключение показывает полный отчёт выбранной версии (read-only, без пересчёта). Комментарии и ручные диалоги привязаны к версии.">
+         <span class="oad-ver-label">Версия отчёта:</span>
+         <select id="version-select" class="oad-ver-select"></select>
+       </label>
 
       <div class="filters">
         <div>
@@ -970,6 +1044,28 @@
   var audioPreview = null;
   var previewBlobUrl = null;  // текущий object URL предпросмотра
   var previewReady = false;   // аудио предпросмотра уже загружено (можно play в жесте)
+
+  // OAWD: версия отчёта. currentVersion — id активной версии (реестр
+  // /api/versions); по умолчанию — версия стенда (V3). Переключение
+  // меняет ТОЛЬКО отображаемый отчёт (read-only, без пересчёта); все
+  // данные (строки, комментарии, ручные диалоги, аудио, диаризация)
+  // запрашиваются для currentVersion.
+  var versionSelect = document.getElementById("version-select");
+  var currentVersion = null;
+  var versionsList = [];
+  // OAWD: режим встраивания (панели /compare) — ?embed=1: скрываем
+  // ссылку на сравнение и не трогаем localStorage (у двух панелей он
+  // общий)
+  var EMBED = (function () {
+    try {
+      return new URLSearchParams(location.search).get("embed") === "1";
+    } catch (e) { return false; }
+  })();
+  if (EMBED) {
+    // режим встраивания (панели /compare): CSS скрывает ссылку на
+    // сравнение; localStorage не используется (см. соответствующие места)
+    if (document.body) { document.body.classList.add("embed-mode"); }
+  }
 
   // Блок плеера в строке (виден только у активного диалога): скорости
   // ×1/×1.5/×2 и кнопка «Скачать» одной горизонтальной строкой, справа
@@ -1102,35 +1198,39 @@
     }
 
     var html = '<div style="display:flex;flex-direction:column;gap:4px;">';
+    // OAWD (2026-12-08, задача D04/D15): строки с итоговой классификацией
+    // «Другое» (dialog_type === "other") НЕ отображаются в основном списке.
+    // ПОРЯДКОВЫЕ НОМЕРА остальных строк (i+1) и их client_id НЕ меняются
+    // (без перенумерации); данные/версии/комментарии скрытых строк не
+    // затрагиваются — это фильтр отображения, а не изменение данных.
+    var lastVisibleEnd = "08:00:00";
 
      for (var i = 0; i < dialogs.length; i++) {
        var d = dialogs[i];
        var isManual = d.is_manual === true;
-       
-       if (storeId) {
-         if (i === 0) {
-           // Add button before first dialog
-           var nextStart = d.start_time;
-           html += '<button class="add-dialog-btn" data-prev-end="08:00:00" data-next-start="' + nextStart + '">+ Добавить диалог</button>';
-         } else {
-           // Add button between dialogs
-           var prevDialog = dialogs[i - 1];
-           var prevEnd = prevDialog.end_time;
-           var nextStart = d.start_time;
-           html += '<button class="add-dialog-btn" data-prev-end="' + prevEnd + '" data-next-start="' + nextStart + '">+ Добавить диалог</button>';
-         }
+       var hideOther = !isManual && d.dialog_type === "other";
+
+       if (storeId && !hideOther) {
+         // Add button before this (visible) row: разрыв начинается с конца
+         // предыдущей ОТОБРАЖАЕМОЙ строки (или с 08:00:00)
+         html += '<button class="add-dialog-btn" data-prev-end="' + lastVisibleEnd + '" data-next-start="' + d.start_time + '">+ Добавить диалог</button>';
        }
-      
+       if (hideOther) { continue; }
+       lastVisibleEnd = d.end_time;
+
       var dialogType = isManual ? d.dialog_type : getDialogTypeLabel(d.dialog_type);
        var saleResult = isManual ? d.result : (d.is_sale ? "Покупка" : "Нет покупки");
        var reasoning = d.model_reasoning || "Нет объяснения";
        var reasoningEscaped = escapeHtml(reasoning);
        var recognitionText = d.recognition_text || "Нет текста";
        var recognitionTextEscaped = escapeHtml(recognitionText);
-       // Для ручных диалогов используем manual_id, для обычных — client_id
-       var commentKey = isManual && d.manual_id 
-         ? dateStr + '_' + d.store_id + '_manual_' + d.manual_id
-         : dateStr + '_' + d.store_id + '_' + d.client_id;
+       // Для ручных диалогов используем manual_id, для обычных — client_id.
+       // OAWD: ключ комментария СТРОГО включает версию отчёта:
+       // {date}_{store}_{version}_{client} — комментарии разных версий
+       // не пересекаются и не переносятся автоматически.
+       var commentKey = isManual && d.manual_id
+         ? dateStr + '_' + d.store_id + '_' + currentVersion + '_manual_' + d.manual_id
+         : dateStr + '_' + d.store_id + '_' + currentVersion + '_' + d.client_id;
        var existingComment = userComments[commentKey] || '';
        var existingCommentEscaped = escapeHtml(existingComment);
        
@@ -1152,14 +1252,14 @@
           '<tr data-comment-key="' + commentKey + '" data-client="Manual">' +
             '<td>' + escapeHtml(d.store_id) + '</td>' +
             '<td>' + sellerName + '</td>' +
-            '<td class="oad-num-cell" title="Manual"><span class="oad-num">' + (i + 1) + '</span>&nbsp;Manual <span class="manual-badge">Ручной</span></td>' +
+            '<td class="oad-num-cell" title="Manual"><span class="oad-num">' + (i + 1) + '</span><span class="oad-vid">(Manual)</span>&nbsp;Manual <span class="manual-badge">Ручной</span></td>' +
             '<td>' + d.start_time + '</td>' +
             '<td>' + d.end_time + '</td>' +
             '<td class="tooltip-cell" data-tooltip="' + recognitionTextEscaped + '">' + formatDuration(0) + '</td>' +
             '<td class="tooltip-cell" data-tooltip="' + reasoningEscaped + '">' + escapeHtml(dialogType) + '</td>' +
             '<td>' + escapeHtml(saleResult) + '</td>' +
             '<td style="width: 300px;">' +
-              '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" />' +
+              '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" data-comment-version="' + escapeHtml(currentVersion || '') + '" />' +
             '</td>' +
              '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-store="' + escapeHtml(d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
             '<td><div class="action-buttons">' +
@@ -1185,14 +1285,14 @@
             '<tr data-comment-key="' + commentKey + '" data-client="' + d.client_id + '">' +
               '<td>' + escapeHtml(d.store_id) + '</td>' +
               '<td>' + sellerName + '</td>' +
-              '<td class="oad-num-cell" title="client_id: ' + escapeHtml(d.client_id) + '"><span class="oad-num">' + (i + 1) + '</span></td>' +
+              '<td class="oad-num-cell" title="client_id: ' + escapeHtml(d.client_id) + '"><span class="oad-num">' + (i + 1) + '</span><span class="oad-vid">(' + escapeHtml(String(d.client_id).toUpperCase()) + ')</span></td>' +
               '<td>' + d.start_time + '</td>' +
               '<td>' + d.end_time + '</td>' +
               '<td class="tooltip-cell" data-tooltip="' + recognitionTextEscaped + '">' + formatDuration(d.duration_sec) + '</td>' +
               '<td class="tooltip-cell" data-tooltip="' + reasoningEscaped + '">' + dialogType + '</td>' +
               '<td>' + saleResult + '</td>' +
               '<td style="width: 300px;">' +
-                '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" />' +
+                '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" data-comment-version="' + escapeHtml(currentVersion || '') + '" />' +
               '</td>' +
                 '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
             '</tr>' +
@@ -1201,9 +1301,9 @@
     }
     
     if (storeId) {
-      var lastDialog = dialogs[dialogs.length - 1];
-      var lastEnd = lastDialog ? lastDialog.end_time : '08:00:00';
-      html += '<button class="add-dialog-btn" data-prev-end="' + lastEnd + '" data-next-start="20:00:00">+ Добавить диалог</button>';
+      // lastVisibleEnd — конец последней ОТОБРАЖАЕМОЙ строки (08:00:00,
+      // если все строки скрыты фильтром «Другое»)
+      html += '<button class="add-dialog-btn" data-prev-end="' + lastVisibleEnd + '" data-next-start="20:00:00">+ Добавить диалог</button>';
     }
     
     html += '</div>';
@@ -1211,8 +1311,11 @@
     
     var inputs = tableContainer.querySelectorAll('.comment-input');
     for (var j = 0; j < inputs.length; j++) {
+      // OAWD: сохранение — по blur / Enter. Слушателя change НЕТ: fill
+      // (и ввод) сами вызывают change, и дубль blur+change шлёт два
+      // одинаковых POST. Устаревший blur после смены версии игнорируется
+      // в saveCommentInput (сверка data-comment-version).
       inputs[j].addEventListener('blur', function(e) { saveCommentInput(e.target); });
-      inputs[j].addEventListener('change', function(e) { saveCommentInput(e.target); });
       inputs[j].addEventListener('keydown', function(e) {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -1602,6 +1705,8 @@
           // в оригинале их в payload не было (аудио = полные VAD-окна)
           payload.start_time = audioData.start || '';
           payload.end_time = audioData.end || '';
+          // OAWD: версия отчёта (контекст версии, read-only, без пересчёта)
+          payload.version = currentVersion;
           if (audioData.sessionIds && audioData.sessionIds.trim() !== '') {
             payload.session_ids = audioData.sessionIds.split(',');
             console.log('[AUDIO] POST JSON с session_ids:', payload.session_ids.length, 'сессий, trim:', payload.start_time, '->', payload.end_time);
@@ -1830,6 +1935,15 @@
               if (window.OAWD) {
                 OAWD.onPlay(dialogId, control);
               }
+              // OAWD_API: событие «выбран диалог» (для сопоставления
+              // панелей /compare — подсветка соответствующего диалога
+              // в другой панели; аудио там не запускается)
+              if (window.OAWD_API) {
+                var _trSel = control.closest
+                  ? control.closest('tr[data-client]') : null;
+                OAWD_API.emitDialogSelected(
+                  _trSel ? _trSel.getAttribute('data-client') : null);
+              }
               // If already loading this dialog, do nothing
               if (AudioController.isLoading() && AudioController.isCurrentDialog(dialogId)) {
                 return;
@@ -2029,8 +2143,13 @@
 
   var userComments = {};
 
+  // OAWD: комментарии СТРОГО текущей версии: запрашиваем только
+  // ?version=currentVersion; ключ {date}_{store}_{version}_{client}.
+  // Переключение версии загружает только комментарии новой версии;
+  // комментарии других версий не отображаются и не переносятся.
   function loadComments() {
-    fetch('/api/comments')
+    userComments = {};  // сразу: старые (чужой версии) не показываем
+    return fetch('/api/comments?version=' + encodeURIComponent(currentVersion))
       .then(function(r) { return r.json(); })
       .then(function(data) {
         userComments = data || {};
@@ -2042,23 +2161,46 @@
 
   function saveCommentInput(input) {
     var commentKey = input.dataset.commentKey;
+    if (!commentKey) { return; }
+    // OAWD: защита от устаревшего blur. При смене версии таблица
+    // перерисовывается, и браузер шлёт blur на ОТРОВАННОЕ поле
+    // (его data-comment-key — ключ прежней версии). Сохранять чужое
+    // значение в текущую версию нельзя — игнорируем.
+    if (input.dataset.commentVersion &&
+        input.dataset.commentVersion !== currentVersion) { return; }
     var comment = input.value.trim();
-    
-    if (comment && commentKey) {
-      userComments[commentKey] = comment;
-      input.style.borderColor = '#10b981';
-      input.style.backgroundColor = '#ecfdf5';
-      fetch('/api/comments', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({key: commentKey, comment: comment})
-      }).then(function() {
-        setTimeout(function() {
-          input.style.borderColor = '#e0e7ff';
-          input.style.backgroundColor = '#fafbff';
-        }, 1500);
-      }).catch(function() {});
+    // Без изменений (дубль blur / Enter+blur) — не шлём пустой POST
+    if (comment && userComments[commentKey] === comment) { return; }
+    // Очистка поля = удаление комментария ТОЛЬКО текущей версии
+    if (!comment) {
+      if (userComments[commentKey]) {
+        delete userComments[commentKey];
+        fetch('/api/comments', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({key: commentKey, comment: '',
+                                version: currentVersion})
+        }).then(function() {}).catch(function() {});
+      }
+      input.style.borderColor = '#e0e7ff';
+      input.style.backgroundColor = '#fafbff';
+      return;
     }
+    userComments[commentKey] = comment;
+    input.style.borderColor = '#10b981';
+    input.style.backgroundColor = '#ecfdf5';
+    // версия обязательна: backend изменяет только эту версию
+    fetch('/api/comments', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({key: commentKey, comment: comment,
+                            version: currentVersion})
+    }).then(function() {
+      setTimeout(function() {
+        input.style.borderColor = '#e0e7ff';
+        input.style.backgroundColor = '#fafbff';
+      }, 1500);
+    }).catch(function() {});
   }
 
   var modalOverlay = null;
@@ -2338,7 +2480,9 @@
   }
 
   function loadAudioBoundaries(dateStr, storeId, callback) {
-    fetch('/api/audio/boundaries?date=' + encodeURIComponent(dateStr) + '&store=' + encodeURIComponent(storeId))
+    fetch('/api/audio/boundaries?date=' + encodeURIComponent(dateStr) +
+          '&store=' + encodeURIComponent(storeId) +
+          '&version=' + encodeURIComponent(currentVersion))
       .then(function(response) {
         return response.json();
       })
@@ -2410,9 +2554,10 @@
     var startISO = dateStr + 'T' + startTime + (startParts.length === 2 ? ':00' : '');
     var endISO = dateStr + 'T' + endTime + (endParts.length === 2 ? ':00' : '');
     
-    var url = '/audio/download?store=' + encodeURIComponent(storeId) + 
-              '&start_time=' + encodeURIComponent(startISO) + 
-              '&end_time=' + encodeURIComponent(endISO);
+    var url = '/audio/download?store=' + encodeURIComponent(storeId) +
+              '&start_time=' + encodeURIComponent(startISO) +
+              '&end_time=' + encodeURIComponent(endISO) +
+              '&version=' + encodeURIComponent(currentVersion);
     
     // Прогрессбар предпросмотра: те же правила, что у основного плеера
     // (реальные байты; без Content-Length — indeterminate, без имитации %)
@@ -2562,7 +2707,8 @@
           end_time: endTime,
           seller_id: sellerId,
           dialog_type: dialogType,
-          result: result
+          result: result,
+          version: currentVersion
         })
       }).then(function(response) {
         return response.json().then(function(data) {
@@ -2571,7 +2717,7 @@
       }).then(function(res) {
         if (res.response.ok) {
           closeModal();
-          loadReportData();
+          loadComments().then(function () { loadReportData(); });
         } else {
           showModalError(res.data.detail || 'Ошибка при сохранении');
         }
@@ -2590,7 +2736,8 @@
           end_time: endTime,
           seller_id: sellerId,
           dialog_type: dialogType,
-          result: result
+          result: result,
+          version: currentVersion
         })
       }).then(function(response) {
         return response.json().then(function(data) {
@@ -2599,7 +2746,7 @@
       }).then(function(res) {
         if (res.response.ok) {
           closeModal();
-          loadReportData();
+          loadComments().then(function () { loadReportData(); });
         } else {
           showModalError(res.data.detail || 'Ошибка при сохранении');
         }
@@ -2629,7 +2776,9 @@
       console.log('[AUDIO] Все аудио остановлены');
     }
     
-    fetch('/api/manual-dialogs/' + encodeURIComponent(dialogId), {
+    // OAWD: версия обязательна — удаляется только из текущей версии
+    fetch('/api/manual-dialogs/' + encodeURIComponent(dialogId) +
+          '?version=' + encodeURIComponent(currentVersion), {
       method: 'DELETE'
     }).then(function(response) {
       return response.json();
@@ -2699,6 +2848,7 @@
     if (!dateStr) return;
 
     hideError();
+    clearCounterpartHighlight();
     tableContainer.innerHTML = '<div class="loading"><div class="spinner"></div><div>Загрузка данных...</div></div>';
 
     try {
@@ -2708,6 +2858,9 @@
       if (storeFilter) {
         url += "?store_filter=" + encodeURIComponent(storeFilter);
       }
+      // OAWD: данные СТРОГО активной версии (read-only, без пересчёта)
+      url += (url.indexOf("?") === -1 ? "?" : "&") +
+        "version=" + encodeURIComponent(currentVersion);
 
       var response = await fetch(url);
       if (!response.ok) {
@@ -2717,42 +2870,213 @@
       var data = await response.json();
       currentData = data;
       renderTable(data.dialogs);
+      // OAWD_API: страница готова (первая полная загрузка отчёта)
+      if (!_pageReady) {
+        _pageReady = true;
+        var readyCbs = _readyCbs.splice(0);
+        for (var ri = 0; ri < readyCbs.length; ri++) {
+          try { readyCbs[ri](); } catch (e) {}
+        }
+        notifyEmbed('ready', {version: currentVersion});
+      }
     } catch (error) {
       showError("Не удалось загрузить данные: " + error.message);
     }
   }
 
   dateSelect.addEventListener("change", function () {
-    localStorage.setItem("audio_date", dateSelect.value);
-    loadReportData();
+    if (!EMBED) { localStorage.setItem("audio_date", dateSelect.value); }
+    loadComments().then(function () { loadReportData(); });
   });
 
   storeSelect.addEventListener("change", function () {
-    localStorage.setItem("audio_store", storeSelect.value);
-    loadReportData();
+    if (!EMBED) { localStorage.setItem("audio_store", storeSelect.value); }
+    loadComments().then(function () { loadReportData(); });
   });
 
+  // ================================================================
+  // OAWD: версия отчёта — реестр, селектор, переключение.
+  // Переключение = загрузка данных ВЫБРАННОЙ версии (read-only, без
+  // пересчёта/переработки); по умолчанию — версия стенда (V3),
+  // автосмены на другую версию нет. Комментарии и ручные диалоги
+  // привязаны к версии (ключ {date}_{store}_{version}_{client}).
+  // ================================================================
+  var _pageReady = false;
+  var _readyCbs = [];
+  var _dialogSelCbs = [];
+  var _hlTimer = null;
+
+  function updateReportXlsxLink() {
+    var a = document.getElementById("report-xlsx-link");
+    if (a) {
+      a.href = currentVersion
+        ? "/report.xlsx?version=" + encodeURIComponent(currentVersion)
+        : "/report.xlsx";
+    }
+  }
+
+  function notifyEmbed(kind, extra) {
+    // сообщение встраивающей странице (панели /compare)
+    if (!EMBED || !window.parent || window.parent === window) { return; }
+    try {
+      var msg = { source: 'oawd-report-frame', kind: kind };
+      if (extra) {
+        for (var k in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, k)) { msg[k] = extra[k]; }
+        }
+      }
+      window.parent.postMessage(msg, '*');
+    } catch (e) {}
+  }
+
+  function clearCounterpartHighlight() {
+    if (_hlTimer) { clearTimeout(_hlTimer); _hlTimer = null; }
+    if (!tableContainer) { return; }
+    var hl = tableContainer.querySelectorAll('.oad-counterpart');
+    for (var i = 0; i < hl.length; i++) { hl[i].classList.remove('oad-counterpart'); }
+  }
+
+  async function loadVersions() {
+    try {
+      var response = await fetch("/api/versions");
+      if (!response.ok) { throw new Error("Failed to load versions"); }
+      var data = await response.json();
+      versionsList = data.versions || [];
+      var target = data.default;
+      if (EMBED) {
+        // панель /compare задаёт стартовую версию явно: ?version=
+        try {
+          var qv = new URLSearchParams(location.search).get("version");
+          if (qv) { target = qv; }
+        } catch (e) {}
+      }
+      var known = false;
+      for (var i = 0; i < versionsList.length; i++) {
+        if (versionsList[i].id === target) { known = true; break; }
+      }
+      if (!known) {
+        target = versionsList.length ? versionsList[0].id : null;
+      }
+      if (versionSelect) {
+        versionSelect.innerHTML = "";
+        for (var j = 0; j < versionsList.length; j++) {
+          var v = versionsList[j];
+          var opt = document.createElement("option");
+          opt.value = v.id;
+          opt.textContent = v.label || v.id;
+          opt.title = (v.label || v.id) +
+            (v.description ? " — " + v.description : "") +
+            (v.n_dialogs ? " (" + v.n_dialogs + " диалогов)" : "");
+          versionSelect.appendChild(opt);
+        }
+        if (target) { versionSelect.value = target; }
+      }
+      currentVersion = target;
+      updateReportXlsxLink();
+    } catch (e) {
+      showError("Не удалось загрузить реестр версий: " + e.message);
+    }
+  }
+
+  function setVersion(vid) {
+    if (!vid || vid === currentVersion) { return; }
+    var known = false;
+    for (var i = 0; i < versionsList.length; i++) {
+      if (versionsList[i].id === vid) { known = true; break; }
+    }
+    if (!known) {
+      showError("Версия не найдена: " + vid);
+      return;
+    }
+    currentVersion = vid;
+    if (versionSelect) { versionSelect.value = vid; }
+    updateReportXlsxLink();
+    // комментарии ТОЛЬКО новой версии, затем отчёт новой версии
+    loadComments().then(function () { loadReportData(); });
+    notifyEmbed('version-changed', {version: currentVersion});
+  }
+
+  if (versionSelect) {
+    versionSelect.addEventListener("change", function () {
+      setVersion(versionSelect.value);
+    });
+  }
+
+  // ================================================================
+  // OAWD_API — интерфейс для встраивающей страницы (панели /compare):
+  //   getVersion()          -> id текущей версии
+  //   setVersion(vid)       — переключение (как через селектор)
+  //   selectDialog(client)  — подсветить строку диалога (без аудио)
+  //   emitDialogSelected()  — событие выбора (внутренний вызов)
+  //   onDialogSelected(cb)  -> отписка; выбор диалога (нажатие Play)
+  //   onReady(cb)           — после первой полной загрузки отчёта
+  // ================================================================
+  window.OAWD_API = {
+    getVersion: function () { return currentVersion; },
+    setVersion: function (vid) { setVersion(vid); },
+    selectDialog: function (clientId) {
+      if (!tableContainer || !clientId) { return false; }
+      clearCounterpartHighlight();
+      var rows = tableContainer.querySelectorAll(
+        'tr[data-client="' + clientId + '"]');
+      if (!rows.length) { return false; }
+      var el = rows[0];
+      var box = el.closest ? el.closest('table') : null;
+      el.classList.add('oad-counterpart');
+      if (box) { box.classList.add('oad-counterpart'); }
+      try { el.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+      catch (e) { el.scrollIntoView(); }
+      _hlTimer = setTimeout(clearCounterpartHighlight, 6000);
+      return true;
+    },
+    emitDialogSelected: function (clientId) {
+      for (var i = 0; i < _dialogSelCbs.length; i++) {
+        try { _dialogSelCbs[i](clientId); } catch (e) {}
+      }
+      notifyEmbed('dialog-selected',
+                  {version: currentVersion, dialogId: clientId || null});
+    },
+    onDialogSelected: function (cb) {
+      _dialogSelCbs.push(cb);
+      return function () {
+        _dialogSelCbs = _dialogSelCbs.filter(function (f) { return f !== cb; });
+      };
+    },
+    onReady: function (cb) {
+      if (_pageReady) { try { cb(); } catch (e) {} return; }
+      _readyCbs.push(cb);
+    }
+  };
+
   async function initPage() {
+    // OAWD: версия СНАЧАЛА — все последующие запросы (отчёт, комментарии,
+    // ручные диалоги, аудио) — строго для текущей версии (read-only)
+    await loadVersions();
     await loadStores();
     await loadDates();
-    loadComments();
     initModal();
-    
-    // Restore saved date and store after loading options
-    var savedDate = localStorage.getItem("audio_date");
-    var savedStore = localStorage.getItem("audio_store");
-    if (savedDate && dateSelect.querySelector("[value='" + savedDate + "']")) {
-      dateSelect.value = savedDate;
+
+    // Restore saved date and store (в embed-режиме — НЕТ: панели
+    // /compare не должны делить localStorage друг с другом)
+    if (!EMBED) {
+      var savedDate = localStorage.getItem("audio_date");
+      var savedStore = localStorage.getItem("audio_store");
+      if (savedDate && dateSelect.querySelector("[value='" + savedDate + "']")) {
+        dateSelect.value = savedDate;
+      }
+      if (savedStore && storeSelect.querySelector("[value='" + savedStore + "']")) {
+        storeSelect.value = savedStore;
+      }
     }
-    if (savedStore && storeSelect.querySelector("[value='" + savedStore + "']")) {
-      storeSelect.value = savedStore;
-    }
-    
-    // Load report data if date is selected
+
+    // Load report data if date is selected (комментарии — только
+    // текущей версии, и до отчёта, чтобы строки сразу с их текстами)
     if (dateSelect.value) {
-      loadReportData();
+      loadComments().then(function () { loadReportData(); });
+    } else {
+      loadComments();
     }
-    
+
     // Make deleteManualDialog globally accessible
     window.deleteManualDialog = deleteManualDialog;
     window.editManualDialog = editManualDialog;
@@ -3174,12 +3498,16 @@
       var de = control.getAttribute('data-end') || '';
       phraseStartHms = ds;   // OAWD: границы фразы для шкалы/подписи
       phraseEndHms = de;
+      // OAWD: версия отчёта (read-only; сейчас daily-источник общий
+      // для всех версий, но запрос ведётся строго в контексте версии)
       var url = sids
         ? '/api/diar?session_ids=' + encodeURIComponent(sids) +
           '&start=' + encodeURIComponent(ds) +
-          '&end=' + encodeURIComponent(de)
+          '&end=' + encodeURIComponent(de) +
+          '&version=' + encodeURIComponent(currentVersion)
         : '/api/diar?start=' + encodeURIComponent(ds) +
-          '&end=' + encodeURIComponent(de);
+          '&end=' + encodeURIComponent(de) +
+          '&version=' + encodeURIComponent(currentVersion);
       var token = ++fetchToken;
       fetch(url).then(function (r) {
         if (!r.ok) { throw new Error('HTTP ' + r.status); }

@@ -44,8 +44,21 @@ API — тот же контракт, что у оригинальной стр�
   POST /api/audio/download-by-dialog  — WAV диалога (session_ids | store+time)
   GET  /audio/download                — WAV по времени (предпросмотр модалки)
   GET  /api/diar                      — слова+спикеры+строки для панели
-  GET/POST /api/comments              — комментарии (изолированный state-файл)
-  GET/POST/PUT/DELETE /api/manual-dialogs — ручные диалоги (изолированно)
+  GET  /api/comments?version=<v>      — комментарии СТРОГО версии <v>
+                                         (ключ {date}_{store}_{ver}_{client});
+                                         без version — все версии (debug)
+  GET  /api/comments?scope=legacy     — legacy-комментарии (без версии;
+                                         не показываются ни в одной версии)
+  POST /api/comments                  — {key, comment, version}: создать/
+                                         редактировать; ПУСТОЙ comment =
+                                         удалить. Меняется только версия
+                                         из version.
+  DELETE /api/comments?key=..&version= — удалить (только версия version)
+  GET  /api/manual-dialogs?version=<v> — ручные диалоги ТОЛЬКО версии <v>
+  POST /api/manual-dialogs              — {…все поля…, version}: создать
+  PUT    /api/manual-dialogs/<id>       — отредактировать (version обязателен;
+  DELETE /api/manual-dialogs/<id>?version= — удалить; изменяется только
+         своя версия — чужие версии не трогаются
   GET  /health, /api/day, /api/dialog/<id>, /api/stream_audio
                                        — legacy (debug/верификация)
 
@@ -94,6 +107,13 @@ DEFAULT_RESULT = str(
     REPO_ROOT / "offline_analysis_with_diarization" / "output"
     / "2026-12-06_minvody_moskovskaya_prompt_v3" / "result.json")
 
+# Каталог версий результатов (сканируется read-only; версии НЕ переименовываются
+# и не перезаписываются — реестр строится только по фактическим артефактам)
+OUTPUT_DIR = REPO_ROOT / "offline_analysis_with_diarization" / "output"
+# Снапшоты промптов по тегам (prompt_versions/<tag>/prompts.py)
+PROMPT_VERSIONS_DIR = (REPO_ROOT / "offline_analysis_with_diarization"
+                       / "prompt_versions")
+
 # Изолированный state стенда (НЕ production-каталоги Stats Service)
 STATE_DIR = VIEWER_DIR / "state"
 COMMENTS_FILE = STATE_DIR / "oad_comments.json"
@@ -124,6 +144,8 @@ class DayContext:
     def __init__(self, result_path: Path, daily_path: Path):
         self.result_path = result_path
         self.daily_path = daily_path
+        # id версии = имя каталога в OUTPUT_DIR (ключ реестра/кеша)
+        self.vid = result_path.parent.name
 
         with open(result_path, "r", encoding="utf-8") as f:
             self.result = json.load(f)
@@ -564,8 +586,8 @@ class DayContext:
                 "model_reasoning": d.get("class_reason") or d.get("reason") or "",
                 "recognition_text": p["text"],
             })
-        # ручные диалоги (изолированный state стенда) — как в оригинале
-        for md in self.load_manual_dialogs():
+        # ручные диалоги СТРОГО текущей версии (state стенда, v2)
+        for md in manual_dialogs_for_version(self.vid):
             if md.get("date") != self.date:
                 continue
             if (store_filter and store_filter != "all"
@@ -715,15 +737,9 @@ class DayContext:
             return None
         return ddv.build_stream_window(self.daily_path, r[0], r[1])
 
-    # ---------- state: комментарии и ручные диалоги (изолированно) ----------
-    def load_manual_dialogs(self) -> list[dict]:
-        if MANUAL_DIALOGS_FILE.exists():
-            try:
-                with open(MANUAL_DIALOGS_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, OSError):
-                return []
-        return []
+    # ---------- state: комментарии и ручные диалоги ----------------------
+    # СТРОГО по версиям отчёта: модульные функции в разделе
+    # "state СТРОГО по версиям" (после класса). Класс-методы удалены.
 
     def _save_json(self, path: Path, obj) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -732,45 +748,634 @@ class DayContext:
             json.dump(obj, f, ensure_ascii=False, indent=2)
         tmp.replace(path)
 
-    def load_comments(self) -> dict:
-        if COMMENTS_FILE.exists():
-            try:
-                with open(COMMENTS_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, OSError):
-                return {}
-        return {}
 
-    def save_comment(self, key: str, comment: str) -> None:
-        with self._state_lock:
-            comments = self.load_comments()
-            comments[key] = comment
-            self._save_json(COMMENTS_FILE, comments)
 
-    def upsert_manual_dialog(self, dialog_id: str | None,
-                            data: dict) -> dict:
-        with self._state_lock:
-            dialogs = self.load_manual_dialogs()
-            if dialog_id is None:
-                nd = dict(data)
-                nd["id"] = str(uuid.uuid4())
-                nd["is_manual"] = True
-                nd["created_at"] = datetime.now().isoformat()
-                dialogs.append(nd)
-                self._save_json(MANUAL_DIALOGS_FILE, dialogs)
-                return nd
-            for d in dialogs:
-                if d.get("id") == dialog_id:
-                    d.update({k: v for k, v in data.items()})
-                    self._save_json(MANUAL_DIALOGS_FILE, dialogs)
-                    return d
-            raise KeyError(dialog_id)
 
-    def delete_manual_dialog(self, dialog_id: str) -> None:
-        with self._state_lock:
-            dialogs = self.load_manual_dialogs()
-            dialogs = [d for d in dialogs if d.get("id") != dialog_id]
-            self._save_json(MANUAL_DIALOGS_FILE, dialogs)
+# ---------------------------------------------------------------------------
+# state СТРОГО по версиям (изолированные state-файлы)
+# ---------------------------------------------------------------------------
+def _save_json(path: Path, obj) -> None:
+    """Атомарная запись JSON (tmp + rename)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+    tmp.replace(path)
+
+
+# ---------- ручные диалоги: привязка к версии отчёта ---------------------
+# Формат v2:
+#   {
+#     "format": "v2",
+#     "items":   [{"id", "version": <vid>, "date", "store_id", ...}, ...],
+#     "migration": {...}
+#   }
+# Каждый ручной диалог принадлежит ОДНОЙ версии (поле "version" ставится
+# при создании; редактирование/удаление возможно только в своей версии).
+# Старый формат (плоский список, без версии) — элементы остаются в
+# "items" БЕЗ version: они НЕ отображаются ни в одной версии (legacy),
+# пока версия не назначена явно (миграция).
+_manual_lock = threading.Lock()
+
+
+def _load_manual_store() -> dict:
+    empty = {"format": "v2", "items": [], "migration": {}}
+    if not MANUAL_DIALOGS_FILE.exists():
+        return empty
+    try:
+        with open(MANUAL_DIALOGS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return empty
+    if isinstance(data, dict) and data.get("format") == "v2":
+        items = [dict(d) for d in (data.get("items") or [])
+                 if isinstance(d, dict)]
+        return {"format": "v2", "items": items,
+                "migration": data.get("migration") or {}}
+    if isinstance(data, list):
+        items = [dict(d) for d in data if isinstance(d, dict)]
+        return {
+            "format": "v2",
+            "items": items,
+            "migration": {"note": "старый формат (список без версии): "
+                                  "элементы без version — legacy, "
+                                  "не отображаются ни в одной версии"},
+        }
+    return empty
+
+
+def _save_manual_store(store: dict) -> None:
+    _save_json(MANUAL_DIALOGS_FILE, store)
+
+
+def manual_dialogs_for_version(vid: str) -> list[dict]:
+    """Ручные диалоги ТОЛЬКО версии vid."""
+    return [d for d in _load_manual_store()["items"]
+            if d.get("version") == vid]
+
+
+def upsert_manual_dialog(vid: str, dialog_id: str | None,
+                         data: dict) -> dict:
+    """Создать (dialog_id=None) / отредактировать ручной диалог версии
+    vid. При создании ставится version=vid. Редактировать/менять можно
+    ТОЛЬКО диалог, принадлежащий версии vid (чужие версии не трогаются)."""
+    with _manual_lock:
+        store = _load_manual_store()
+        if dialog_id is None:
+            nd = dict(data)
+            nd["id"] = str(uuid.uuid4())
+            nd["is_manual"] = True
+            nd["version"] = vid
+            nd["created_at"] = datetime.now().isoformat()
+            store["items"].append(nd)
+            _save_manual_store(store)
+            return nd
+        for d in store["items"]:
+            if d.get("id") == dialog_id:
+                if d.get("version") != vid:
+                    raise KeyError(
+                        f"ручной диалог {dialog_id} принадлежит версии "
+                        f"{d.get('version')}, а не {vid} — чужая версия "
+                        f"не изменяется")
+                d.update({k: v for k, v in data.items()})
+                d["version"] = vid
+                _save_manual_store(store)
+                return d
+        raise KeyError(dialog_id)
+
+
+def delete_manual_dialog(vid: str, dialog_id: str) -> None:
+    """Удалить ручной диалог ТОЛЬКО если он принадлежит версии vid."""
+    with _manual_lock:
+        store = _load_manual_store()
+        before = len(store["items"])
+        store["items"] = [d for d in store["items"]
+                          if not (d.get("id") == dialog_id
+                                  and d.get("version") == vid)]
+        if len(store["items"]) != before:
+            _save_manual_store(store)
+
+
+# ---------------------------------------------------------------------------
+# Комментарии СТРОГО по версиям отчёта (изолированный state-файл)
+# ---------------------------------------------------------------------------
+# Формат v2:
+#   {
+#     "format": "v2",
+#     "by_version": {"<date>_<store>_<version>_<client>": "текст", ...},
+#     "legacy":     {"<старый ключ без версии>": "текст", ...},
+#     "migration":  {...}
+#   }
+# Ключ однозначно определяет: дату + магазин + версию отчёта + внутренний
+# ID диалога. Комментарии разных версий НЕ пересекаются и НИКОГДА не
+# переносятся автоматически. Legacy (без определяемой версии) не
+# показываются ни в одной версии — только через ?scope=legacy.
+_comments_lock = threading.Lock()
+
+
+def _load_comments_store() -> dict:
+    """State-файл комментариев в формате v2.
+
+    Старый плоский формат {key: text} (без версии) — НЕ интерпретируется
+    как комментарии какой-либо версии: все записи попадают в legacy."""
+    empty = {"format": "v2", "by_version": {}, "legacy": {}, "migration": {}}
+    if not COMMENTS_FILE.exists():
+        return empty
+    try:
+        with open(COMMENTS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    if data.get("format") == "v2":
+        return {
+            "format": "v2",
+            "by_version": {k: v for k, v in
+                           (data.get("by_version") or {}).items()
+                           if isinstance(k, str) and isinstance(v, str)},
+            "legacy": {k: v for k, v in
+                       (data.get("legacy") or {}).items()
+                       if isinstance(k, str) and isinstance(v, str)},
+            "migration": data.get("migration") or {},
+        }
+    # старый формат — без версии: legacy (не показывать в версиях)
+    return {
+        "format": "v2",
+        "by_version": {},
+        "legacy": {k: v for k, v in data.items()
+                   if isinstance(k, str) and isinstance(v, str)},
+        "migration": {"note": "старый формат (ключ без версии) — "
+                              "перенесено в legacy"},
+    }
+
+
+def _write_comments_store(store: dict) -> None:
+    _save_json(COMMENTS_FILE, store)
+
+
+def version_comment_prefix(ctx: "DayContext", vid: str) -> str:
+    """Префикс ключа комментариев версии: date_store_version_."""
+    return f"{ctx.date}_{ctx.store}_{vid}_"
+
+
+def comments_for_version(ctx: "DayContext", vid: str) -> dict:
+    """Комментарии ТОЛЬКО версии vid (flat {key: text})."""
+    prefix = version_comment_prefix(ctx, vid)
+    store = _load_comments_store()
+    return {k: v for k, v in store["by_version"].items()
+            if k.startswith(prefix)}
+
+
+def save_version_comment(ctx: "DayContext", vid: str, key: str,
+                         comment: str) -> str:
+    """Создать/отредактировать (пустой comment — удалить) комментарий
+    версии vid. Валидация: ключ обязан начинаться с префикса версии —
+    иначе запись в чужую/несуществующую версию невозможна."""
+    prefix = version_comment_prefix(ctx, vid)
+    if not isinstance(key, str) or not key.startswith(prefix):
+        raise ValueError(
+            f"ключ комментария не соответствует версии {vid}: "
+            f"ожидается префикс {prefix!r}")
+    client = key[len(prefix):]
+    if not client:
+        raise ValueError("в ключе комментария пустая часть client")
+    with _comments_lock:
+        store = _load_comments_store()
+        existed = key in store["by_version"]
+        if comment:
+            store["by_version"][key] = comment
+        else:
+            store["by_version"].pop(key, None)
+        _write_comments_store(store)
+        if comment:
+            return "saved"
+        return "deleted" if existed else "not_found"
+
+
+def delete_version_comment(ctx: "DayContext", vid: str, key: str) -> str:
+    with _comments_lock:
+        store = _load_comments_store()
+        existed = key in store["by_version"]
+        store["by_version"].pop(key, None)
+        _write_comments_store(store)
+    return "deleted" if existed else "not_found"
+
+
+def legacy_comments() -> dict:
+    """Legacy-комментарии (без определяемой версии). Не показываются
+    в версиях автоматически."""
+    return _load_comments_store()["legacy"]
+
+
+# ---------------------------------------------------------------------------
+# Реестр версий результатов (read-only скан OUTPUT_DIR)
+# ---------------------------------------------------------------------------
+def _version_entry(vid: str) -> dict | None:
+    """Метаданные одной версии по фактическим артефактам в OUTPUT_DIR/<vid>/.
+
+    Версия не выдаётся за существующую, если result.json отсутствует или
+    не читается. Промпт-метаданные — без выдумывания: если снапшота/манифеста
+    в каталоге run нет, фиксируется статус «none»/«tagged» с явной пометкой
+    неполноты (постоянное правило версионирования от 2026-12-08).
+    """
+    d = OUTPUT_DIR / vid
+    rp = d / "result.json"
+    if not rp.is_file():
+        return None
+    try:
+        res = json.loads(rp.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(res, dict):
+        return None
+    dialogs = res.get("dialogs") or []
+    meta = res.get("meta") or {}
+    params = meta.get("params") or {}
+    tag = params.get("prompt_version") or None
+    source_run = params.get("source_run") or None
+    mode = params.get("mode") or (
+        "reclassify-only" if source_run else "full-pipeline")
+
+    # --- промпт-метаданные (честные статусы) -----------------------------
+    prompt_sha = None
+    prompt_status = "none"
+    prompt_note = ("снапшота промпта в каталоге run нет (исторический run, "
+                   "до правила версионирования 2026-12-08); точный текст "
+                   "промпта не восстанавливается — неполнота метаданных "
+                   "зафиксирована, не выдумана")
+    ref_sha = None
+    mani_p = d / "prompt_manifest.json"
+    if mani_p.is_file():
+        try:
+            mani = json.loads(mani_p.read_text(encoding="utf-8"))
+            prompt_sha = mani.get("sha256") or None
+            prompt_status = "manifest"
+            prompt_note = str(mani.get("changes")
+                              or "manifest: prompt_manifest.json")
+        except (json.JSONDecodeError, OSError):
+            prompt_note += "; prompt_manifest.json не читается"
+    snap_p = d / "prompt_snapshot" / "prompts.py"
+    if snap_p.is_file():
+        sha = ddv.hashlib.sha256(snap_p.read_bytes()).hexdigest()
+        prompt_sha = sha
+        prompt_status = "snapshot" if prompt_status == "none" else prompt_status
+        prompt_note = "снапшот промпта в каталоге run (prompt_snapshot/)"
+    if tag:
+        ref_p = PROMPT_VERSIONS_DIR / tag / "prompts.py"
+        if ref_p.is_file():
+            ref_sha = ddv.hashlib.sha256(ref_p.read_bytes()).hexdigest()
+            if prompt_status == "none":
+                prompt_status = "tagged"
+                prompt_note = (
+                    f"тег «{tag}»; референсный снапшот "
+                    f"prompt_versions/{tag}/prompts.py (sha {ref_sha[:10]}…) "
+                    "существует, но его тождество файлу, использовавшемуся "
+                    "в run, НЕ проверено (снапшота в каталоге run нет)")
+        else:
+            prompt_status = "tagged"
+            prompt_note = (f"тег «{tag}», но снапшота "
+                           f"prompt_versions/{tag}/prompts.py нет — "
+                           "неполнота метаданных")
+
+    try:
+        result_sha = ddv.hashlib.sha256(rp.read_bytes()).hexdigest()
+    except OSError:
+        result_sha = None
+    xlsx_p = rp.with_name("result.xlsx")
+    return {
+        "id": vid,
+        "date": meta.get("date") or "",
+        "store": meta.get("store") or "",
+        "store31": meta.get("store31") or "",
+        "generated_at": meta.get("generated_at") or "",
+        "mode": mode,
+        "source_run": source_run,
+        "prompt_tag": tag,
+        "prompt_version": tag,
+        "prompt_sha256": prompt_sha,
+        "prompt_ref_sha256": ref_sha,
+        "prompt_status": prompt_status,
+        "prompt_note": prompt_note,
+        "result_sha256": result_sha,
+        "result_xlsx": xlsx_p.is_file(),
+        "source_file": meta.get("source_file") or "",
+        "source_json_sha256": meta.get("sha256") or None,
+        "n_dialogs": len(dialogs),
+        "n_sales": sum(1 for x in dialogs if x.get("is_sale")),
+        "llm_model": meta.get("llm_model") or "",
+        "params": params,
+    }
+
+
+def list_versions() -> list[dict]:
+    """Все версии из OUTPUT_DIR (только с валидным result.json), V1..Vn —
+    в порядке generated_at. Подписи и описания выводятся из метаданных."""
+    raw = []
+    if OUTPUT_DIR.is_dir():
+        for p in sorted(OUTPUT_DIR.iterdir()):
+            if not p.is_dir():
+                continue
+            e = _version_entry(p.name)
+            if e is not None:
+                raw.append(e)
+    raw.sort(key=lambda e: (e["date"], e["generated_at"], e["id"]))
+    out = []
+    for i, e in enumerate(raw, start=1):
+        e = dict(e)
+        e["vnum"] = f"V{i}"
+        if e["mode"] == "splice+reclassify":
+            short = (f"сплит D08 (splice сегментации) · "
+                     f"промпт {e['prompt_tag'] or '—'}")
+            e["label"] = (f"{e['vnum']} · {short} "
+                          f"(база: {e['source_run']})")
+        elif e["mode"] == "reclassify-only":
+            short = f"переклассификация · промпт {e['prompt_tag'] or '—'}"
+            e["label"] = (f"{e['vnum']} · {short} "
+                          f"(сегменты: {e['source_run']})")
+        else:
+            short = "полный пайплайн (сегментация+resplit+merge+rescan)"
+            e["label"] = f"{e['vnum']} · {short}"
+        e["description"] = e.get("prompt_note")
+        out.append(e)
+    return out
+
+
+_CTX_CACHE: dict[str, DayContext] = {}
+_CTX_LOCK = threading.Lock()
+
+
+def get_context(vid: str) -> DayContext:
+    """DayContext версии (кеш; строится лениво, read-only). KeyError —
+    неизвестная/несуществующая версия."""
+    with _CTX_LOCK:
+        ctx = _CTX_CACHE.get(vid)
+        if ctx is not None:
+            return ctx
+    entry = _version_entry(vid)
+    if entry is None:
+        raise KeyError(vid)
+    rp = OUTPUT_DIR / vid / "result.json"
+    daily_rel = entry["source_file"]
+    if not daily_rel:
+        raise KeyError(f"{vid}: meta.source_file отсутствует")
+    daily_path = (REPO_ROOT / daily_rel).resolve()
+    ctx = DayContext(rp, daily_path)
+    with _CTX_LOCK:
+        _CTX_CACHE[vid] = ctx
+    return ctx
+
+
+def default_vid() -> str:
+    """id текущей (по умолчанию) версии — каталог DEFAULT_RESULT."""
+    return Path(DEFAULT_RESULT).parent.name
+
+
+# ---------------------------------------------------------------------------
+# Сопоставление диалогов двух версий (read-only, без пересчёта)
+# ---------------------------------------------------------------------------
+def _dialog_view(ctx: DayContext, d: dict, seq: int) -> dict:
+    """Компактная карта диалога одной версии для /api/compare.
+
+    порядковый номер (seq) = позиция в отсортированном по времени списке
+    (как на стенде); внутренний ID — d["id"] (d04, d08, …) — отдельным
+    полем, нигде не заменяет seq.
+    """
+    p = ctx.dialogs.get(d.get("id") or "") or {}
+    return {
+        "client_id": d.get("id"),
+        "seq": seq,
+        "start": d.get("start_at"),
+        "end": d.get("end_at"),
+        "start_ms": d.get("start_ms"),
+        "end_ms": d.get("end_ms"),
+        # длительность — из result.json (duration_s); p-карта стенда
+        # её не хранит
+        "duration_sec": d.get("duration_s"),
+        "role": d.get("role"),
+        "mission": d.get("mission"),
+        "dialog_type": d.get("dialog_type"),
+        "is_sale": bool(d.get("is_sale")),
+        "loss_reason": d.get("loss_reason"),
+        "class_confidence": d.get("class_confidence"),
+        "class_reason": d.get("class_reason") or d.get("reason") or "",
+        "speakers": d.get("speakers") or {},
+        "utterance_range": d.get("utterance_range"),
+        "session_ids": p.get("vad_sids") or d.get("sessions") or [],
+        "source": d.get("source"),
+        "text_len": d.get("text_len"),
+    }
+
+
+def _range_of(d: dict):
+    """Интеграл диалога для сопоставления: (метод, t0, t1).
+
+    Приоритет: 1) индексы реплик (utterance_range) — стабильны, пока
+    ASR/диаризация (исходный daily-JSON) не менялась; 2) wall-время
+    (start_ms/end_ms) — работает и после пересегментации; 3) None.
+    """
+    ur = d.get("utterance_range")
+    if isinstance(ur, (list, tuple)) and len(ur) == 2 and \
+            all(isinstance(x, (int, float)) for x in ur):
+        return ("utterance", float(ur[0]), float(ur[1]))
+    if isinstance(d.get("start_ms"), (int, float)) and \
+            isinstance(d.get("end_ms"), (int, float)):
+        return ("wall", float(d["start_ms"]), float(d["end_ms"]))
+    return None
+
+
+def _ranges_intersect(ri, rj) -> bool:
+    if ri is None or rj is None:
+        return False
+    # разные шкалы (utterance vs wall) — не пересекаем: считаем
+    # несопоставимым, а не совпавшим (не подменяем отсутствующие)
+    if ri[0] != rj[0]:
+        return False
+    return ri[1] <= rj[2] and rj[1] <= ri[2]
+
+
+def _overlap_ratio(ri, rj) -> float:
+    """|∩| / |∪| по шкале ri (0..1)."""
+    if ri is None or rj is None or ri[0] != rj[0]:
+        return 0.0
+    i0, i1 = max(ri[1], rj[1]), min(ri[2], rj[2])
+    inter = max(0.0, i1 - i0)
+    uni0, uni1 = min(ri[1], rj[1]), max(ri[2], rj[2])
+    union = max(uni1 - uni0, 1e-9)
+    return inter / union
+
+
+def compare_versions(vid_a: str, vid_b: str) -> dict:
+    """Сопоставление диалогов версий A и B.
+
+    Приоритет признаков: стабильный идентификатор (индексы реплик) →
+    временные границы → (совместимо с обоими: пересечение интервалов).
+    Связные компоненты двудольного графа пересечений:
+    paired (1:1), split (1→N), merged (N→1), resegmented (N→M),
+    only_a / only_b. Ровно такой же порядок группировки — по времени.
+    """
+    ctx_a, ctx_b = get_context(vid_a), get_context(vid_b)
+    da = ctx_a.result.get("dialogs") or []
+    db = ctx_b.result.get("dialogs") or []
+
+    # порядковые номера — как на стенде: отсортировано по start_time
+    order_a = {d["id"]: i for i, d in enumerate(
+        sorted(da, key=lambda x: (x.get("start_at") or "")), start=1)}
+    order_b = {d["id"]: i for i, d in enumerate(
+        sorted(db, key=lambda x: (x.get("start_at") or "")), start=1)}
+    ra = {d["id"]: _range_of(d) for d in da}
+    rb = {d["id"]: _range_of(d) for d in db}
+
+    # двустороннее смежное (A↔B) — иначе BFS не соберёт компоненту
+    # merged (N A → 1 B) и один B-диалог попадёт в две группы
+    adj = {d["id"]: set() for d in da}
+    for d in db:
+        adj.setdefault(d["id"], set())
+    for da_ in da:
+        for db_ in db:
+            if _ranges_intersect(ra[da_["id"]], rb[db_["id"]]):
+                adj[da_["id"]].add(db_["id"])
+                adj[db_["id"]].add(da_["id"])
+
+    seen: set[str] = set()
+    groups: list[dict] = []
+    for da_ in sorted(da, key=lambda x: (x.get("start_at") or "")):
+        aid = da_["id"]
+        if aid in seen:
+            continue
+        comp = set()
+        stack = [aid]
+        while stack:
+            x = stack.pop()
+            if x in comp:
+                continue
+            comp.add(x)
+            for y in adj.get(x, ()):  # type: ignore[arg-type]
+                if y not in comp:
+                    stack.append(y)
+        seen |= comp
+        members_a = [d for d in da if d["id"] in comp]
+        members_b = [d for d in db if d["id"] in comp]
+        na, nb = len(members_a), len(members_b)
+        if nb == 0:
+            gtype = "only_a"
+        elif na == 1 and nb == 1:
+            gtype = "paired"
+        elif na == 1 and nb > 1:
+            gtype = "split"
+        elif na > 1 and nb == 1:
+            gtype = "merged"
+        else:
+            gtype = "resegmented"
+        grp: dict = {
+            "type": gtype,
+            "a": [_dialog_view(ctx_a, d, order_a[d["id"]]) for d in members_a],
+            "b": [_dialog_view(ctx_b, d, order_b[d["id"]]) for d in members_b],
+        }
+        if gtype == "paired":
+            va = grp["a"][0]
+            vb = grp["b"][0]
+            ra_, rb_ = ra[aid], rb[members_b[0]["id"]]
+            grp["match"] = {
+                "method": ra_[0] if ra_ else "none",
+                "overlap": round(_overlap_ratio(ra_, rb_), 4),
+                "identical_range": bool(ra_ and rb_ and
+                                        ra_[1:] == rb_[1:]),
+            }
+            grp["changes"] = _paired_changes(va, vb)
+        elif gtype in ("split", "merged", "resegmented"):
+            # покрытие: доля объёма «исходной» стороны (одной стороны,
+            # которая одна), покрытая частями другой стороны
+            if na == 1:
+                rsrc, dst_ids, dst_map = (ra[members_a[0]["id"]],
+                                          [d["id"] for d in members_b], rb)
+            else:
+                rsrc, dst_ids, dst_map = (rb[members_b[0]["id"]],
+                                          [d["id"] for d in members_a], ra)
+            cov = 0.0
+            if rsrc:
+                c0, c1 = rsrc[1], rsrc[2]
+                span = 0.0
+                for did in dst_ids:
+                    rd = dst_map[did]
+                    if rd is not None and rd[0] == rsrc[0]:
+                        span += max(0.0, min(rd[2], c1) -
+                                    max(rd[1], c0))
+                cov = span / max(c1 - c0, 1e-9)
+            notes = {
+                "split": f"один диалог A разделён на {nb} в B",
+                "merged": (f"{na} диалогов A объединены в один B"),
+                "resegmented": f"пересегментировано: {na} в A ↔ {nb} в B",
+            }
+            grp["match"] = {
+                "method": (rsrc[0] if rsrc else "none"),
+                "coverage": round(cov, 4),
+                "note": notes[gtype],
+            }
+        else:  # only_a
+            grp["match"] = None
+        groups.append(grp)
+
+    # несопоставленные диалоги B
+    matched_b = {d for g in groups for d in
+                 (x["client_id"] for x in g["b"])}
+    for d in sorted(db, key=lambda x: (x.get("start_at") or "")):
+        if d["id"] not in matched_b:
+            groups.append({
+                "type": "only_b",
+                "a": [],
+                "b": [_dialog_view(ctx_b, d, order_b[d["id"]])],
+            })
+    groups.sort(key=lambda g: min(
+        [x["start_ms"] for x in (g["a"] or g["b"]) if x.get("start_ms")],
+        default=0))
+
+    stats = {t: sum(1 for g in groups if g["type"] == t)
+             for t in ("paired", "split", "merged", "resegmented",
+                       "only_a", "only_b")}
+    return {
+        "a": _version_brief(vid_a, da),
+        "b": _version_brief(vid_b, db),
+        "groups": groups,
+        "stats": stats,
+        "same_source": bool(ctx_a.daily_sha == ctx_b.daily_sha),
+    }
+
+
+def _version_brief(vid: str, dialogs: list) -> dict:
+    e = _version_entry(vid) or {}
+    return {
+        "version": vid,
+        "vnum": e.get("vnum"),
+        "label": e.get("label"),
+        "date": e.get("date"),
+        "store": e.get("store"),
+        "prompt_tag": e.get("prompt_tag"),
+        "prompt_sha256": e.get("prompt_sha256"),
+        "prompt_status": e.get("prompt_status"),
+        "result_sha256": e.get("result_sha256"),
+        "n_dialogs": len(dialogs),
+    }
+
+
+def _paired_changes(va: dict, vb: dict) -> dict:
+    """Поле за полем: что изменилось у сопоставленной пары (1:1)."""
+    fields = ("start", "end", "duration_sec", "role", "mission",
+              "dialog_type", "is_sale", "class_confidence",
+              "class_reason", "loss_reason", "source",
+              "utterance_range")
+    out = {}
+    for f in fields:
+        a, b = va.get(f), vb.get(f)
+        out[f] = {"a": a, "b": b, "changed": a != b}
+    sa, sb = va.get("speakers") or {}, vb.get("speakers") or {}
+    keys = sorted(set(sa) | set(sb))
+    spk = {k: {"a": sa.get(k), "b": sb.get(k),
+               "changed": (round(sa.get(k) or 0, 4) !=
+                           round(sb.get(k) or 0, 4))} for k in keys}
+    out["speakers"] = {"changed": any(v["changed"] for v in spk.values()),
+                       "by_speaker": spk}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -847,6 +1452,19 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         qs = {k: v[0] for k, v in parse_qs(u.query).items()}
         ctx: DayContext = srv.ctx  # type: ignore[attr-defined]
+        # OAWD compare: необязательный ?version=<id версии> — контекст
+        # указанной версии (read-only, из кеша, без пересчёта/перезапуска
+        # обработки). Без параметра — версия по умолчанию (srv.ctx).
+        vq = qs.get("version")
+        if vq:
+            try:
+                ctx = get_context(vq)
+            except KeyError:
+                self._detail(404, f"Версия не найдена: {vq}")
+                return
+            except StartupError as e:
+                self._detail(500, f"Версия {vq} не загрузилась: {e}")
+                return
 
         # --- страница / статика -----------------------------------------
         if u.path in ("/", "/audio"):
@@ -873,9 +1491,79 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True,
                              "service": "offline_analysis_with_diarization.viewer"})
             return
+        # --- OAWD compare: страница сравнения версий -----------------------
+        if u.path == "/compare":
+            cp = VIEWER_DIR / "static" / "compare.html"
+            if cp.is_file():
+                self._send(200, cp.read_bytes(), "text/html; charset=utf-8")
+            else:
+                self._send(404, b"")
+            return
+        # --- OAWD compare: реестр версий (read-only, без пересчёта) --------
+        if u.path == "/api/versions":
+            versions = list_versions()
+            self._json(200, {"versions": versions,
+                             "default": default_vid(),
+                             "output_dir": str(OUTPUT_DIR)})
+            return
+        if u.path.startswith("/api/versions/"):
+            rest = u.path[len("/api/versions/"):]
+            if rest.endswith("/day"):
+                vid = rest[:-len("/day")]
+            elif rest.endswith("/rows"):
+                vid = rest[:-len("/rows")]
+            else:
+                self._json(404, {"ok": False, "error": "not found"})
+                return
+            try:
+                vctx = get_context(vid)
+            except KeyError:
+                self._detail(404, f"Версия не найдена: {vid}")
+                return
+            except StartupError as e:
+                self._detail(500, f"Версия {vid} не загрузилась: {e}")
+                return
+            if rest.endswith("/day"):
+                payload = vctx.day_payload()
+                payload["version"] = vid
+                self._json(200, payload)
+            else:
+                store_filter = qs.get("store_filter") or qs.get("store")
+                dialogs = vctx.report_dialogs(store_filter)
+                self._json(200, {
+                    "date": vctx.date,
+                    "dialogs": dialogs,
+                    "stores": [vctx.store],
+                    "clients": sorted({d["client_id"] for d in dialogs}),
+                    "version": vid,
+                })
+            return
+        # --- OAWD compare: сопоставление двух версий (read-only) ----------
+        if u.path == "/api/compare":
+            va, vb = qs.get("a"), qs.get("b")
+            if not va or not vb:
+                self._json(400, {"ok": False,
+                                 "error": "нужны ?a=<версия>&b=<версия>"})
+                return
+            try:
+                data = compare_versions(va, vb)
+            except KeyError:
+                self._detail(404, f"Версия не найдена: {va or vb}")
+                return
+            except StartupError as e:
+                self._detail(500, f"Версия не загрузилась: {e}")
+                return
+            self._json(200, data)
+            return
         # OAWD: скачивание отчёта на главном адресе стенда (не удалено и
-        # не скрыто заменой страницы на копию /audio)
+        # не скрыто заменой страницы на копию /audio); ?version= — версия
         if u.path in ("/report.xlsx", "/api/report"):
+            vid = qs.get("version")
+            try:
+                ctx = get_context(vid) if vid else srv.ctx
+            except KeyError:
+                self._detail(404, f"Версия не найдена: {vid}")
+                return
             p = ctx.report_xlsx
             if not p.is_file():
                 self._detail(404, "Отчёт XLSX не найден рядом с result.json")
@@ -992,10 +1680,23 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, payload)
             return
         if u.path == "/api/comments":
-            self._json(200, ctx.load_comments())
+            # комментарии СТРОГО по версии: ?version=<v> — только версия v;
+            # ?scope=legacy — legacy (без версии, не показывается в версиях);
+            # без параметров — объединение всех версий (debug/верификация)
+            if qs.get("scope") == "legacy":
+                self._json(200, legacy_comments())
+                return
+            # ?version=<v> — ctx уже контекст версии v (разрешён выше);
+            # без version — объединение всех версий (debug/верификация)
+            vq = qs.get("version")
+            if vq:
+                self._json(200, comments_for_version(ctx, vq))
+                return
+            self._json(200, _load_comments_store()["by_version"])
             return
         if u.path == "/api/manual-dialogs":
-            dialogs = ctx.load_manual_dialogs()
+            # ручные диалоги СТРОГО версии ctx (разрешена через ?version=)
+            dialogs = manual_dialogs_for_version(ctx.vid)
             if qs.get("date"):
                 dialogs = [d for d in dialogs if d.get("date") == qs["date"]]
             if qs.get("store"):
@@ -1065,7 +1766,28 @@ class Handler(BaseHTTPRequestHandler):
         ctx: DayContext = srv.ctx  # type: ignore[attr-defined]
         self._norm_path()
         u = urlsplit(self.path)
+        qs = {k: v[0] for k, v in parse_qs(u.query).items()}
         body = self._body_json()
+
+        # OAWD compare: POST /api/audio/download-by-dialog — необязательное
+        # "version" (в JSON-теле или ?version=): контекст версии, из которого
+        # строится аудио (read-only). Без него — версия по умолчанию.
+        if (self.command == "POST"
+                and u.path == "/api/audio/download-by-dialog"):
+            vq = None
+            if isinstance(body, dict):
+                vq = body.get("version")
+            if not vq:
+                vq = parse_qs(u.query).get("version", [None])[0]
+            if vq:
+                try:
+                    ctx = get_context(str(vq))
+                except KeyError:
+                    self._detail(404, f"Версия не найдена: {vq}")
+                    return
+                except StartupError as e:
+                    self._detail(500, f"Версия {vq} не загрузилась: {e}")
+                    return
 
         if self.command == "POST" and u.path == "/api/audio/download-by-dialog":
             if body is None:
@@ -1119,62 +1841,125 @@ class Handler(BaseHTTPRequestHandler):
                         **self._audio_integrity_headers(wav, expected_sec)})
             return
 
-        if self.command == "POST" and u.path == "/api/comments":
-            if not body or not body.get("key") or not body.get("comment"):
-                self._detail(400, "Missing key or comment")
+        # Комментарии СТРОГО по версиям: версия обязательна, изменяется
+        # только версия из version; пустой comment = удаление. Ключ
+        # валидируется префиксом версии (date_store_version_client) —
+        # запись в чужую версию невозможна.
+        if (self.command in ("POST", "DELETE")
+                and u.path == "/api/comments"):
+            ckey = None
+            cver = None
+            ccomment = None
+            if self.command == "POST":
+                if not isinstance(body, dict):
+                    self._detail(422, "ожидается JSON-тело")
+                    return
+                if not body.get("key"):
+                    self._detail(400, "Missing key")
+                    return
+                if "comment" not in body:
+                    self._detail(400, "Missing comment")
+                    return
+                ckey = str(body["key"])
+                cver = body.get("version")
+                ccomment = str(body.get("comment"))
+            else:  # DELETE: ?key=..&version=..
+                ckey = qs.get("key")
+                cver = qs.get("version")
+            if not cver:
+                self._detail(400, "Missing version")
                 return
-            ctx.save_comment(str(body["key"]), str(body["comment"]))
-            self._json(200, {"status": "ok"})
+            try:
+                vctx = get_context(str(cver))
+            except KeyError:
+                self._detail(404, f"Версия не найдена: {cver}")
+                return
+            except StartupError as e:
+                self._detail(500, f"Версия {cver} не загрузилась: {e}")
+                return
+            try:
+                if self.command == "POST":
+                    status = save_version_comment(vctx, str(cver), ckey,
+                                                  ccomment)
+                else:
+                    if not ckey:
+                        self._detail(400, "Missing key")
+                        return
+                    status = delete_version_comment(vctx, str(cver), ckey)
+            except ValueError as e:
+                self._detail(400, str(e))
+                return
+            self._json(200, {"status": status, "version": str(cver),
+                             "key": ckey})
             return
 
-        if self.command == "POST" and u.path == "/api/manual-dialogs":
-            if not body:
-                self._detail(422, "ожидается JSON-тело")
+        # Ручные диалоги — СТРОГО по версиям: версия обязательна
+        # (?version= или body.version); создаётся/меняется только диалог
+        # указанной версии.
+        if (self.command in ("POST", "PUT")
+                and (u.path == "/api/manual-dialogs"
+                     or u.path.startswith("/api/manual-dialogs/"))):
+            mvid = qs.get("version") or (
+                body.get("version") if isinstance(body, dict) else None)
+            if not mvid:
+                self._detail(400, "Missing version — ручные диалоги "
+                                  "строго привязаны к версии отчёта")
                 return
-            for field in ("date", "store_id", "start_time", "end_time",
-                          "dialog_type", "result"):
-                if not body.get(field):
+            try:
+                mctx = get_context(str(mvid))
+            except KeyError:
+                self._detail(404, f"Версия не найдена: {mvid}")
+                return
+            except StartupError as e:
+                self._detail(500, f"Версия {mvid} не загрузилась: {e}")
+                return
+            if self.command == "POST":
+                if not body:
+                    self._detail(422, "ожидается JSON-тело")
+                    return
+                for field in ("date", "store_id", "start_time",
+                              "end_time", "dialog_type", "result"):
+                    if not body.get(field):
+                        self._detail(400,
+                                     f"Обязательное поле отсутствует: {field}")
+                        return
+                if body.get("date") != mctx.date:
+                    self._detail(404,
+                                 f"No report found for date {body.get('date')}")
+                    return
+                start = _normalize_hms(body["start_time"])
+                end = _normalize_hms(body["end_time"])
+                if start is None or end is None:
+                    self._detail(400, "Неверный формат времени. "
+                                      "Используйте HH:MM или HH:MM:SS")
+                    return
+                if start >= end:
                     self._detail(400,
-                                 f"Обязательное поле отсутствует: {field}")
+                                 "Время начала должно быть раньше времени окончания")
                     return
-            if body.get("date") != ctx.date:
-                self._detail(404,
-                             f"No report found for date {body.get('date')}")
+                for d in manual_dialogs_for_version(mctx.vid):
+                    if d.get("date") != body["date"] or \
+                            d.get("store_id") != body["store_id"]:
+                        continue
+                    if _ranges_overlap(start, end,
+                                       d.get("start_time"),
+                                       d.get("end_time")):
+                        self._detail(400, "Интервал пересекается с "
+                                          f"существующей сессией: "
+                                          f"{d['start_time']} — {d['end_time']}")
+                        return
+                nd = upsert_manual_dialog(mctx.vid, None, {
+                    "date": mctx.date,
+                    "store_id": body["store_id"],
+                    "start_time": start,
+                    "end_time": end,
+                    "dialog_type": body["dialog_type"],
+                    "result": body["result"],
+                    "seller_id": (body.get("seller_id") or "").strip() or "—",
+                })
+                self._json(200, {"status": "ok", "dialog": nd})
                 return
-            start = _normalize_hms(body["start_time"])
-            end = _normalize_hms(body["end_time"])
-            if start is None or end is None:
-                self._detail(400, "Неверный формат времени. "
-                                  "Используйте HH:MM или HH:MM:SS")
-                return
-            if start >= end:
-                self._detail(400,
-                             "Время начала должно быть раньше времени окончания")
-                return
-            for d in ctx.load_manual_dialogs():
-                if d.get("date") != body["date"] or \
-                        d.get("store_id") != body["store_id"]:
-                    continue
-                if _ranges_overlap(start, end,
-                                   d.get("start_time"),
-                                   d.get("end_time")):
-                    self._detail(400, "Интервал пересекается с "
-                                      f"существующей сессией: "
-                                      f"{d['start_time']} — {d['end_time']}")
-                    return
-            nd = ctx.upsert_manual_dialog(None, {
-                "date": ctx.date,
-                "store_id": body["store_id"],
-                "start_time": start,
-                "end_time": end,
-                "dialog_type": body["dialog_type"],
-                "result": body["result"],
-                "seller_id": (body.get("seller_id") or "").strip() or "—",
-            })
-            self._json(200, {"status": "ok", "dialog": nd})
-            return
-
-        if self.command == "PUT" and u.path.startswith("/api/manual-dialogs/"):
+            # PUT
             dialog_id = u.path.rsplit("/", 1)[-1]
             if not body:
                 self._detail(422, "ожидается JSON-тело")
@@ -1195,7 +1980,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._detail(400,
                              "Время начала должно быть раньше времени окончания")
                 return
-            for d in ctx.load_manual_dialogs():
+            for d in manual_dialogs_for_version(mctx.vid):
                 if d.get("id") == dialog_id:
                     continue
                 if d.get("date") != body.get("date") or \
@@ -1208,7 +1993,7 @@ class Handler(BaseHTTPRequestHandler):
                                       f"{d['start_time']} — {d['end_time']}")
                     return
             try:
-                upd = ctx.upsert_manual_dialog(dialog_id, {
+                upd = upsert_manual_dialog(mctx.vid, dialog_id, {
                     "date": body["date"],
                     "store_id": body["store_id"],
                     "start_time": start,
@@ -1217,15 +2002,23 @@ class Handler(BaseHTTPRequestHandler):
                     "result": body["result"],
                     "seller_id": (body.get("seller_id") or "").strip() or "—",
                 })
-            except KeyError:
-                self._detail(404, "Manual dialog not found")
+            except KeyError as e:
+                self._detail(404, str(e))
                 return
             self._json(200, {"status": "ok", "dialog": upd})
             return
 
         if self.command == "DELETE" and u.path.startswith("/api/manual-dialogs/"):
             dialog_id = u.path.rsplit("/", 1)[-1]
-            ctx.delete_manual_dialog(dialog_id)
+            mvid = qs.get("version")
+            if not mvid:
+                self._detail(400, "Missing version — ручные диалоги "
+                                  "строго привязаны к версии отчёта")
+                return
+            if _version_entry(str(mvid)) is None:
+                self._detail(404, f"Версия не найдена: {mvid}")
+                return
+            delete_manual_dialog(str(mvid), dialog_id)
             self._json(200, {"status": "ok"})
             return
 
