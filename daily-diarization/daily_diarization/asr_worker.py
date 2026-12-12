@@ -32,7 +32,8 @@ import numpy as np
 
 from .config import Config
 from .db import DB
-from .planner import frag_local2wall, one_shot_scope, _minute_identity
+from .planner import (FragBoundaryError, frag_local2wall, one_shot_scope,
+                      _minute_identity)
 from .spool import slice_session, verify
 from .triton_client import ParakeetClient
 from .wavutil import pcm_to_wav_bytes, SR
@@ -74,15 +75,22 @@ def _minute_pcm(cfg: Config, store: str, day: str, frag: dict,
 
 
 def _words_out(frag: dict, res: dict, dur_ms: int) -> List[dict]:
-    """Слова Parakeet -> abs wall ms (piecewise), как в run_nofilter."""
+    """Слова Parakeet -> abs wall ms (piecewise), как в run_nofilter.
+
+    Граничная семантика (фикс 2026-12-11, см. planner.frag_local2wall):
+    start — строгий (начало слова на правом крае = следующий фрагмент);
+    end — допускает точный правый край (слово, заканчивающееся ровно
+    в конце 60-s минуты, мапится в wall-конец фрагмента, НЕ теряется
+    и НЕ режется).
+    """
     bounds = [k * NATIVE_CHUNK_MS
               for k in range(1, int(dur_ms) // NATIVE_CHUNK_MS + 1)]
     out = []
     for i, w in enumerate(res["words"] or []):
         ls = float(w.get("start_s", 0.0)) * 1000.0
         le = float(w.get("end_s", 0.0)) * 1000.0
-        a0 = frag_local2wall(frag, ls)
-        a1 = frag_local2wall(frag, le)
+        a0 = frag_local2wall(frag, ls, edge="start")
+        a1 = frag_local2wall(frag, le, edge="end")
         sid0 = ""
         for e in frag["sessions"]:
             if e["off_ms"] <= ls < e["off_ms"] + e["dur_ms"]:
@@ -183,15 +191,24 @@ def process_one(db: DB, cfg: Config, client: ParakeetClient) -> bool:
         # давал `SET status=pending` (без кавычек) -> `column "pending"
         # does not exist` -> обработчик ошибки падал сам, и заявленная
         # строка оставалась 'active' ВЕЧНО (инцидент 12-04: m86, 10 ч).
+        # 2026-12-11: детерминированная ошибка timestamp-маппинга
+        # (FragBoundaryError) НЕ ретраится: повторный запрос модели не
+        # изменит её ответ (инцидент bench4s: m57/m19 — 4 пустых
+        # ретрая + 120 мин merge-столла). Сразу 'failed' + диагностика;
+        # one-shot детектит dead-end и выходит с exit 4 (main.py).
+        non_retry = isinstance(e, FragBoundaryError)
+        err = str(e)[:500]
+        if non_retry:
+            err = f"(non-retryable) {err}"
         db.tx(f"""UPDATE {db.s}.q_asr
                        SET status=%s, error=%s, claimed_at=NULL
                      WHERE item_id=%s""",
-              ("failed" if n > cfg.max_retries else "pending",
-               str(e)[:500], iid))
+              ("failed" if (non_retry or n > cfg.max_retries)
+               else "pending", err, iid))
         db.event("asr_error", store, day, minute=mn, attempt=n,
-                 error=str(e)[:500])
-        log.warning("asr %s %s м%d: %s (attempt %d)", store[:24], day, mn,
-                    e, n)
+                 error=err, non_retry=non_retry)
+        log.warning("asr %s %s м%d: %s (attempt %d%s)", store[:24], day,
+                    mn, e, n, ", non-retryable" if non_retry else "")
         return True
 
 

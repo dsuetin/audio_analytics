@@ -132,6 +132,37 @@ def finalize_store_day(db: DB, cfg: Config, s3, store: str, day: str,
     return True
 
 
+FINALIZE_BLOCK_LOG_SEC = 3600  # троттлинг diagnostics (см. ниже)
+
+
+def _note_finalize_blocked_failed(db: DB, store: str, day: str) -> None:
+    """2026-12-11: 24/7-видимость dead-end'а, который НЕ лечится сам:
+    failed-минуты/блоки вечно блокируют readiness (инцидент bench4s —
+    one-shot молча ждал 360 мин; в 24/7 молча поллился бы вечно).
+    Событие + error-лог, троттлинг 1/час на store-day (kv)."""
+    key = f"fin_block_logged:{store}:{day}"
+    last = db.kv_get(key)
+    if isinstance(last, dict) and \
+            time.time() - float(last.get("t", 0)) < FINALIZE_BLOCK_LOG_SEC:
+        return
+    frow = db.fetch_one(
+        f"""SELECT (SELECT count(*) FROM {db.s}.q_asr
+                    WHERE store_id=%s AND day=%s AND status='failed') AS af,
+                   (SELECT count(*) FROM {db.s}.q_nemotron
+                    WHERE store_id=%s AND day=%s AND status='failed') AS nf
+        """, (store, day, store, day))
+    if int(frow["af"]) + int(frow["nf"]) > 0:
+        db.kv_set(key, {"t": time.time()})
+        db.event("finalize_blocked_failed", store, day,
+                 n_asr_failed=int(frow["af"]),
+                 n_nem_failed=int(frow["nf"]))
+        log.error("finalize %s %s: ЗАБЛОКИРОВАНА failed-минутами "
+                  "(asr=%d nem=%d) — день не финализируется, пока они "
+                  "не исправлены и сброшены в pending; диагностика: "
+                  "q_asr/q_nemotron WHERE status='failed'",
+                  store[:24], day, int(frow["af"]), int(frow["nf"]))
+
+
 def finalize_poll(db: DB, cfg: Config, s3) -> List[Tuple[str, str]]:
     out = []
     for r in db.fetch(
@@ -142,6 +173,8 @@ def finalize_poll(db: DB, cfg: Config, s3) -> List[Tuple[str, str]]:
         try:
             if finalize_store_day(db, cfg, s3, r["store_id"], r["day"]):
                 out.append((r["store_id"], r["day"]))
+            else:
+                _note_finalize_blocked_failed(db, r["store_id"], r["day"])
         except Exception as e:  # noqa: BLE001
             log.warning("finalize %s %s: %s", r["store_id"][:24],
                         r["day"], e)

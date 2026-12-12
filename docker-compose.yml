@@ -659,6 +659,8 @@ services:
 
     depends_on:
       - minio
+      # spool sync (2026-12-11): read-only гейт состояния задач live_dd
+      - postgres
 
     volumes:
       - ./audio_retention:/app
@@ -666,6 +668,10 @@ services:
       - audio_retention_locks:/var/lib/audio_retention
       - ./reports/retention:/var/retention/reports
       - /mnt/data:/mnt/data:ro
+      # spool sync (2026-12-11): live_dd_spool — удаление локальных копий
+      # ТОЛЬКО после подтверждённого удаления S3 (тот же том, что у
+      # live-diarization; его остановка на маунт не влияет)
+      - live_dd_spool:/spool
 
     environment:
       S3_ENDPOINT_URL: http://minio:9000
@@ -683,6 +689,21 @@ services:
       STATE_FILE: /var/lib/audio_retention/retention_state.json
       REPORT_DIR: /var/retention/reports
       MOUNT_FOR_DISK: /mnt/data
+      # --- spool sync (2026-12-11): локальные копии live_dd_spool удаляются
+      # ТОЛЬКО после подтверждённого удаления S3 (см. audio_retention/
+      # spool_sync.py, docs/live_diarization_retention_spool_sync.md).
+      # auto = вкл., только если /spool/nofilter смонтирован (образ без
+      # тома/БД работает ровно как раньше). Маркеры стёртости:
+      # $REPORT_DIR/erased/<day8>/<sid> (host: reports/retention/erased) —
+      # их читает spool_gc live-diarization. ---
+      SPOOL_SYNC_ENABLED: ${SPOOL_SYNC_ENABLED:-auto}
+      LIVE_SPOOL_DIR: "/spool"
+      LIVE_PG_HOST: "postgres"
+      LIVE_PG_PORT: "5432"
+      LIVE_PG_USER: "speech"
+      LIVE_PG_PASSWORD: "speech"
+      LIVE_PG_DATABASE: "live_dd"
+      LIVE_PG_SCHEMA: "live"
 
     restart: unless-stopped
 
@@ -763,8 +784,6 @@ services:
     command:
       - tritonserver
       - --model-control-mode=explicit
-      - --load-model=se_agcnet
-      - --load-model=mossformer2_se_48k
       - --load-model=parakeet_ultra
       - --load-model=nemotron_diarization
       - --model-repository=/opt/model_repository
@@ -805,67 +824,14 @@ services:
         max-size: "50m"
         max-file: "5"
     # live+ready + ВСЕ 4 модели READY (загрузка ~2-4 мин; запас 480 s)
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS --max-time 5 http://127.0.0.1:8000/v2/health/live >/dev/null && curl -fsS --max-time 5 http://127.0.0.1:8000/v2/health/ready >/dev/null && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/se_agcnet/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/mossformer2_se_48k/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/parakeet_ultra/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/nemotron_diarization/ready | grep -q '^200$'"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 480s
+    # healthcheck:
+    #   test: ["CMD-SHELL", "curl -fsS --max-time 5 http://127.0.0.1:8000/v2/health/live >/dev/null && curl -fsS --max-time 5 http://127.0.0.1:8000/v2/health/ready >/dev/null && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/se_agcnet/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/mossformer2_se_48k/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/parakeet_ultra/ready | grep -q '^200$' && curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/nemotron_diarization/ready | grep -q '^200$'"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 5
+    #   start_period: 480s
 
-  # =====================================================================
-  # customer-interaction-classifier — микросервис (API-прокси) модели
-  # customer_interaction_classifier (2026-12-03, Этап 4).
-  # Только CPU: один HTTP-запрос к triton-audio-ai (JSON /versions/1/infer);
-  # ни своего GPU/Triton/Model Repository/весов. API: POST /classify,
-  # GET /health, GET /model/ready (контракт — customer_interaction/README.md).
-  # Модель НАМЕРЕННО не в штатном списке загрузки (см. triton-audio-ai.command):
-  # пока не загружена, сервис отвечает 503 model_not_ready (один запрос,
-  # без ретраев и повисаний). На момент закрытия Этапа 4 контейнер НЕ
-  # запускался и образ НЕ собирался.
-  # =====================================================================
-  customer-interaction-classifier:
-    build:
-      context: ./customer_interaction
-    image: audio_analytics-customer_interaction:1.0
-    container_name: customer-interaction-classifier
-    mem_limit: 1G
-    memswap_limit: 1G
-    networks:
-      - speech
-    depends_on:
-      - triton-audio-ai
-    volumes:
-      # код — bind-маунт (правка/отладка без пересборки образа)
-      - ./customer_interaction:/app
-    environment:
-      CICT_TRITON_URL: ${CICT_TRITON_URL:-http://triton-audio-ai:8000}
-      CICT_MODEL_NAME: ${CICT_MODEL_NAME:-customer_interaction_classifier}
-      CICT_TRITON_TIMEOUT_SEC: ${CICT_TRITON_TIMEOUT_SEC:-120}
-      CICT_READY_TIMEOUT_SEC: ${CICT_READY_TIMEOUT_SEC:-5}
-      CICT_HEALTH_PORT: "8027"
-      CICT_LOG_LEVEL: ${CICT_LOG_LEVEL:-INFO}
-    ports:
-      - "18203:8027"   # HTTP API (хост 18203 — семейство портов Triton 182xx)
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8027/health"]
-      interval: 30s
-      timeout: 10s
-      start_period: 30s
-      retries: 3
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "5"
-    restart: unless-stopped
 
-  # Оркестратор 24/7: ingest (S3 catch-up + Kafka live) -> окна 60 c ->
-  # SE-AGCNet -> MossFormer2 -> enhanced S3 -> Kafka (PG outbox, только после
-  # подтверждённой S3-записи). Автопереход на следующий день в 00:00 MSK.
-  # daily-diarization (2026-12-05): ОДИН сервис, вариант original_no_filter.
-  # Один процесс: discovery (все магазины) -> planner -> спул -> q_asr +
-  # q_nemotron (PG-очереди) -> merge -> finalize -> daily JSON. Без Kafka.
-  # Порт 8027 (8024 занят стендом exp_ctrl_stand).
   daily-diarization:
     build:
       context: ./daily-diarization
@@ -908,21 +874,30 @@ services:
   #  — один сервис с внутренними PG-очередями q_asr/q_nemotron, без Kafka;
   #  бэкап старого compose: backups/docker-compose.yml.bak_nofilter_*)
 
-  # live-diarization (2026-12-08): always-on (24/7) Kafka-driven Daily
-  #  Diarization. Контур: Kafka (audio_events, audio_chunk_saved — быстрый
-  #  путь «новый чанк в S3») -> VAD-сессия -> S3 (audio-sessions, read-only;
-  #  ПЕРИОДИЧЕСКАЯ S3-РЕВИЗИЯ = источник правды: восстановление пропущенных
-  #  Kafka-событий, авто-детект новых магазинов, обработка существующих
-  #  записей при старте) -> Parakeet Ultra (ASR_INTERVAL_SECONDS) +
-  #  Nemotron (DIARIZATION_INTERVAL_SECONDS, DIARIZATION_WORKERS паралл.
-  #  воркеров, изоляция per store+date, без смешивания магазинов в батч)
+  # live-diarization (2026-12-08; 2026-12-12 — архитектура 4 инстансов):
+  #  always-on (24/7) Kafka-driven Daily Diarization. Контур: Kafka
+  #  (audio_events, audio_chunk_saved — быстрый путь «новый чанк в S3») ->
+  #  VAD-сессия -> S3 (audio-sessions, read-only; ПЕРИОДИЧЕСКАЯ S3-РЕВИЗИЯ
+  #  = источник правды: восстановление пропущенных Kafka-событий,
+  #  авто-детект новых магазинов, обработка существующих записей при
+  #  старте) -> Parakeet Ultra (ASR_INTERVAL_SECONDS; инстанс P,
+  #  LIVE_PARAKEET_HTTP) + Nemotron (DIARIZATION_INTERVAL_SECONDS;
+  #  2026-12-12: ОДИН накопительный поток на ВСЕ магазины —
+  #  DIARIZATION_WORKERS УБРАН; 4 инстанса GPU1 1+3: P+N+N+N,
+  #  sequence_batching — sequence-batching headers ОБЯЗАТЕЛЬНЫ (Triton 2.75
+  #  без них: 400 «must specify a non-zero or non-empty correlation ID»);
+  #  блок пиннится к одному инстансу, сессия не мигрирует в полёте)
   #  -> СОБСТВЕННАЯ БД live_dd (схема live; не daily_dd_nofilter, не
   #  streaming_diarization/speech_db) -> Viewer-совместимые daily JSON
   #  (./reports/diarization_daily/<store31>/<day>.json — тот же корень,
   #  что и у Viewer 8025; НЕ запускать одновременно с daily-diarization
   #  для тех же store+day).
-  #  Модели — существующий triton-audio-ai (HTTP binary), без нового
-  #  Triton/контейнеров/копий моделей.
+  #  Инференс — 4 независимых Triton на GPU1 (собственный compose-проект
+  #  nemotron3: benchmark/nemotron_3replicas_2026-12-11/
+  #  docker-compose.nemotron3.yml; порты 18203/18206/18209/18212; из
+  #  контейнера — через gateway сети speech 172.18.0.1, как LLM
+  #  172.18.0.1:11434). Старый triton-audio-ai (18200–18202) — Exited,
+  #  НЕ используется (depends_on на него снят 2026-12-12).
   live-diarization:
     build:
       context: ./live-diarization
@@ -936,7 +911,9 @@ services:
       - minio
       - postgres
       - redpanda
-      - triton-audio-ai
+      # 2026-12-12: triton-audio-ai (Exited) — НЕ зависит; инференс —
+      # 4 инстанса nemotron3 (другой compose-проект, доступен через
+      # 172.18.0.1:18203/18206/18209/18212).
     volumes:
       # код — bind-маунт (правка/отладка без пересборки образа)
       - ./live-diarization:/app
@@ -953,13 +930,18 @@ services:
       # --- интервалы (ТЗ, не хардкод) ---
       ASR_INTERVAL_SECONDS: "60"            # ASR-минута Parakeet
       DIARIZATION_INTERVAL_SECONDS: "3600"  # блок Nemotron (мс = *1000)
-      # --- параллелизм (ТЗ: каждый воркер — свой store/задача) ---
+      # --- параллелизм ---
       ASR_WORKERS: "1"
-      DIARIZATION_WORKERS: "4"
+      # 2026-12-12: DIARIZATION_WORKERS УБРАН — один накопительный поток
+      # Nemotron на ВСЕ магазины (блоки по мере закрытия).
       # --- S3-ревизия: источник правды (ТЗ) ---
       S3_RECONCILE_INTERVAL_SECONDS: "300"  # периодическая ревизия
       LIVE_RECONCILE_DAYS: "2"              # охват периодической ревизии
       LIVE_STARTUP_RECONCILE_ALL: "1"       # при старте — ВСЕ дни S3
+      # (задача 2026-12-09) второй приоритет после live-дня (claim) и
+      # нижняя грань ревизии/планирования: 03–07.12 не ставят новые
+      # задачи и не конкурируют за ASR/Nemotron, пока есть очередь 08/09.12
+      LIVE_PRIORITY_DAY: "2026-12-08"
       # --- Kafka (быстрый путь; собственная группа) ---
       KAFKA_BOOTSTRAP_SERVERS: "redpanda:9092"
       KAFKA_EVENTS_TOPIC: "audio_events"
@@ -982,10 +964,29 @@ services:
       LIVE_PG_PASSWORD: "speech"
       LIVE_PG_DATABASE: "live_dd"           # своя БД (создаётся сервисом сам)
       LIVE_PG_SCHEMA: "live"
-      # --- Triton (существующий triton-audio-ai, HTTP binary) ---
-      LIVE_TRITON_HTTP: "http://triton-audio-ai:8000"
+      # --- Triton: 4 инстанса GPU1 (2026-12-12, HTTP binary) ---
+      # Проект nemotron3 (benchmark/nemotron_3replicas_2026-12-11/
+      # docker-compose.nemotron3.yml): P=18203 (nemotron+parakeet),
+      # N=18206/18209/18212 (только nemotron). Из контейнера — gateway
+      # сети speech 172.18.0.1 (как LLM 172.18.0.1:11434). Альтернатива —
+      # docker network connect speech nemotron-triton-1..4 и имена
+      # контейнеров (env-варианты, поведение кода не меняется).
+      LIVE_PARAKEET_HTTP: "http://172.18.0.1:18203"
+      LIVE_NEMOTRON_ENDPOINTS: "http://172.18.0.1:18203,http://172.18.0.1:18206,http://172.18.0.1:18209,http://172.18.0.1:18212"
+      # sequence-batching headers (sequence_id/sequence_start/sequence_end)
+      # — ОБЯЗАТЕЛЬНЫ для sequence_batching-конфига nemotron_diarization
+      # (Triton 2.75 без них: 400 «must specify a non-zero or non-empty
+      # correlation ID»); 0 — только для моделей без sequence_batching.
+      LIVE_NEMOTRON_SEQUENCE_PARAMS: "1"
       LIVE_PARAKEET_MODEL: "parakeet_ultra"
       LIVE_NEMOTRON_MODEL: "nemotron_diarization"
+      # Nemotron: блок диаризации = 60 мин (DIARIZATION_INTERVAL_SECONDS
+      # => block_cap_ms = 3 600 000). Ниже — параметры ПРОТОКОЛА модели
+      # (окно одного стриминг-запроса внутри блока; stateful-сессия per
+      # блок, 60 запросов/блок, is_last на границе; внутренний чанк —
+      # сторона Triton). НЕ длительность блока.
+      LIVE_NEMOTRON_REQUEST_SEC: "60.0"
+      LIVE_NEMOTRON_CHUNK_SEC: "2.0"
       LIVE_TRITON_TIMEOUT_SEC: "120"
       LIVE_NEMOTRON_TIMEOUT_SEC: "300"
       # --- retry/backoff очередей (ТЗ) ---
@@ -1017,6 +1018,52 @@ services:
       interval: 30s
       timeout: 10s
       start_period: 180s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    restart: unless-stopped
+
+  # speaker-similarity (2026-12-12): Speaker Similarity (WavLM-Large +
+  #  ECAPA-TDNN, 256-d embedding) — CPU-only сервис. Модель и веса —
+  #  В ПРОЕКТЕ (./models/speaker_similarity/), bind-mount /opt/models —
+  #  «по-честному», без копий в образе; эталоны — ./speaker-similarity/refs
+  #  (контрольные фрагменты авторизации). GPU0/GPU1 НЕ трогаем (torch
+  #  CPU-сборка, CUDA_VISIBLE_DEVICES=""). API: /health /references /embed
+  #  /identify (WAV 16 kHz mono PCM16; пороги STAGE7 0.65/0.45/0.10).
+  #  НЕ входит в live-контур (не в depends_on у live-diarization) —
+  #  самостоятельный сервис; интеграция в конвейер — отдельная задача.
+  speaker-similarity:
+    build:
+      context: ./speaker-similarity
+    image: audio_analytics-speaker-similarity:1.0
+    container_name: speaker-similarity
+    mem_limit: 8G
+    memswap_limit: 8G
+    networks:
+      - speech
+    volumes:
+      # код — bind-маунт (правка/отладка без пересборки образа)
+      - ./speaker-similarity:/app
+      # модель и веса — из проекта (read-only)
+      - ./models/speaker_similarity:/opt/models/speaker_similarity:ro
+    environment:
+      SS_MODEL_ROOT: "/opt/models"
+      SS_REFS_DIR: "/app/refs"
+      SS_CPU_THREADS: "4"
+      SS_HEALTH_PORT: "8033"
+      # GPU-запрет (дублируется ENV в Dockerfile и кодом до import torch)
+      CUDA_VISIBLE_DEVICES: ""
+      NVIDIA_VISIBLE_DEVICES: ""
+    ports:
+      - "8033:8033"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8033/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 240s   # загрузка 2.5 GB весов на CPU
       retries: 3
     logging:
       driver: json-file

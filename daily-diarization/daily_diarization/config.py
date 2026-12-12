@@ -109,6 +109,11 @@ class Config:
     triton_timeout_sec: float
     nemotron_timeout_sec: float
     max_retries: int
+    # DD_NEMOTRON_SEQUENCE (2026-12-10): sequence-параметры
+    # (sequence_id/start/end) в запросах Nemotron — ТОЛЬКО для моделей с
+    # sequence_batching (nemotron_hist, 4 инстанса, historical-benchmark).
+    # По умолчанию выкл — запрос как раньше (nemotron_diarization).
+    nemotron_sequence: bool
 
     # --- циклы/тайминги ---
     discovery_poll_sec: float         # опрос S3 (все магазины текущего дня)
@@ -185,6 +190,8 @@ def from_env() -> Config:
         triton_timeout_sec=_f("DD_TRITON_TIMEOUT_SEC", 120.0),
         nemotron_timeout_sec=_f("DD_NEMOTRON_TIMEOUT_SEC", 300.0),
         max_retries=_i("DD_MAX_RETRIES", 3),
+        nemotron_sequence=os.environ.get(
+            "DD_NEMOTRON_SEQUENCE", "").strip() in ("1", "true", "yes"),
         discovery_poll_sec=_f("DD_DISCOVERY_POLL_SEC", 30.0),
         worker_poll_sec=_f("DD_WORKER_POLL_SEC", 5.0),
         merge_poll_sec=_f("DD_MERGE_POLL_SEC", 10.0),

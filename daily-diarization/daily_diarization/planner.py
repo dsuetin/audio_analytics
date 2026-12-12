@@ -149,13 +149,75 @@ def wall_of_stream(pieces: List[dict], t_ms: float) -> int:
     return int(best["wall_ms"] + (t - best["stream_ms"]))
 
 
-def frag_local2wall(frag: dict, t_local_ms: float) -> int:
-    """t в пределах фрагмента (ms) -> wall ms (piecewise по сессиям)."""
+# --- Граничная семантика local->wall (фикс 2026-12-11; инцидент:
+# bench4s 2026-12-09 — Новокубанск s3m57, Ставрополь s2m19) ---
+# Parakeet возвращает end_s как float (секунды); int(round(x*1000))
+# поглощает fp-погрешность ±0.5 ms. FRAG_RIGHT_EDGE_EPS_MS — ДОПОЛНИТЕЛЬНАЯ
+# явно задокументированная допуски правого края (целые ms, ПОСЛЕ
+# округления): конец слова не более чем на EPS ms за границей фрагмента
+# трактуется как «ровно на границе» и мапится в точный wall-конец
+# фрагмента. Дальше EPS — диагностическая ошибка, НЕ тихий clamp.
+# Универсального clamp всех timestamp НЕТ: interior-обработка
+# [0, frag_end) — byte-identically как в старой версии.
+FRAG_RIGHT_EDGE_EPS_MS = 1
+
+
+class FragBoundaryError(ValueError):
+    """Детерминированная ошибка local->wall: timestamp вне фрагмента.
+
+    НЕ РЕТРАЯБИЛЬНА: повторный запрос модели не изменит её ответ;
+    минута сразу переводится в 'failed' с диагностикой (asr_worker).
+    """
+
+
+def _frag_end_ms(frag: dict) -> int:
+    """Правый край фрагмента в local ms (конец последней сессии;
+    инвариант планировщика — сессии покрывают [0, end) ровно)."""
+    return max(int(e["off_ms"]) + int(e["dur_ms"])
+               for e in frag["sessions"])
+
+
+def frag_local2wall(frag: dict, t_local_ms: float,
+                    edge: str = "start") -> int:
+    """t в пределах фрагмента (ms) -> wall ms (piecewise по сессиям).
+
+    edge='start' (строгая, значение по умолчанию — старая семантика):
+      0 <= t < frag_end. t ровно на правом крае или за ним — начало
+      слова уже принадлежит следующему фрагменту (или вне фрагмента
+      вообще) — молча принимать нельзя: FragBoundaryError.
+    edge='end':
+      t == frag_end (и t <= frag_end + FRAG_RIGHT_EDGE_EPS_MS —
+      задокументированная fp-допуск) — точный правый край: мапится
+      в wall-конец фрагмента (wall_start+dur последней сессии).
+      t > frag_end + EPS — FragBoundaryError (существенно вне
+      фрагмента — диагностика, не clamp).
+    """
     t = int(round(t_local_ms))
     for e in frag["sessions"]:
         if e["off_ms"] <= t < e["off_ms"] + e["dur_ms"]:
             return int(e["wall_start_ms"] + (t - e["off_ms"]))
-    raise ValueError(f"t_local={t} вне сессий фрагмента {frag['no']}")
+    end = _frag_end_ms(frag)
+    if t < 0:
+        raise FragBoundaryError(
+            f"t_local={t} < 0 — вне фрагмента {frag['no']} "
+            f"(покрыт 0..{end} ms)")
+    if edge == "end" and t <= end + FRAG_RIGHT_EDGE_EPS_MS:
+        last = max(frag["sessions"], key=lambda e: int(e["off_ms"]))
+        if t > end:
+            log.warning("frag_local2wall: фрагмент %s: t_local=%s > "
+                        "end=%s в пределах допуска %d ms — мапплю в "
+                        "wall-конец фрагмента",
+                        frag["no"], t, end, FRAG_RIGHT_EDGE_EPS_MS)
+        return int(last["wall_start_ms"] + int(last["dur_ms"]))
+    if edge == "end":
+        raise FragBoundaryError(
+            f"t_local={t} > правого края фрагмента {frag['no']} "
+            f"(покрыт 0..{end} ms, допуск {FRAG_RIGHT_EDGE_EPS_MS} ms) — "
+            f"timestamp существенно вне фрагмента")
+    raise FragBoundaryError(
+        f"t_local={t} на/за правым краем фрагмента {frag['no']} "
+        f"(покрыт 0..{end} ms; edge='start') — начало слова вне "
+        f"фрагмента (принадлежит следующему фрагменту)")
 
 
 # ---------------------------------------------------------------------------

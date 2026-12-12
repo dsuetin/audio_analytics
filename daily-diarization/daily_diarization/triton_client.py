@@ -16,6 +16,7 @@ EXP_PIPELINE_REPORT_2026-12-01.md).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -38,12 +39,18 @@ class ModelOutputError(ModelError):
 
 
 def _post_binary(base_url: str, model: str, inputs: list, outputs: list,
-                 raw: bytes, timeout: float):
+                 raw: bytes, timeout: float,
+                 params: Optional[dict] = None):
     body = {
         "model_name": model,
         "inputs": inputs,
         "outputs": outputs,
     }
+    # request-level parameters (sequence_id/sequence_start/sequence_end для
+    # sequence-batching моделей; для моделей без sequence_batching сервером
+    # должны игнорироваться — проверено T0-контрольным запросом 2026-12-10).
+    if params:
+        body["parameters"] = params
     hjson = json.dumps(body).encode()
     # binary_data: сырые байты следуют сразу после JSON (протокол Triton HTTP)
     payload = hjson + raw
@@ -286,15 +293,44 @@ class NemotronClient:
     Протокол — точная копия daily_diarization/nemotron.py. Сессия модели:
     is_first создаёт/сбрасывает, is_last закрывает; segments — КУМУЛЯТИВНО;
     гэпы до max_gap_sec zero-pad'ятся (timeline == wall).
+
+    2026-12-10 (historical-контур, nemotron_hist 4×KIND_CPU):
+    sequence-параметры ОПЦИОНАЛЬНЫ (sequence_params=True, по умолчанию
+    False — поведение исходного клиента БЕЗ ИЗМЕНЕНИЙ). При включении
+    каждый запрос несёт sequence_id/sequence_start/sequence_end
+    (request-level parameters) — sequence batching привязывает ВСЕ запросы
+    одной nem-сессии к одному инстансу; без этого при count>1 состояние
+    self.sessions (per-инстанс) теряется между запросами блока
+    («session not found», блоки падают). sequence_id — детерминированный
+    63-bit от session_id (sha256): повторный claim того же блока получает
+    тот же id (батчер корректно сбрасывает sequence на новом
+    sequence_start). SEMANTICS не меняются: sequence_start == is_first,
+    sequence_end == is_last.
+    Опция нужна ТОЛЬКО для моделей с sequence_batching (nemotron_hist).
+    Для моделей без sequence_batching (nemotron_diarization) параметры
+    НЕ отправляются — сервер может отклонить неизвестные request
+    parameters. (Live-контур live-diarization НЕТРОНУТ — у него свой
+    клиент.)
     """
 
     def __init__(self, base_url: str, model: str, timeout: float,
-                 retries: int):
+                 retries: int, sequence_params: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
         self.retries = max(1, retries)
+        self.sequence_params = bool(sequence_params)
         self.s = requests.Session()
+
+    @staticmethod
+    def _sequence_id(session_id: str) -> str:
+        """Детерминированный 63-bit id (первая половина sha256).
+
+        63 bit (знаковый бит 0): Triton требует не-отрицательный sequence
+        id; строковое представление — безопасный JSON/HTTP формат."""
+        return str(int(
+            hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16], 16)
+            & 0x7FFFFFFFFFFFFFFF)
 
     def live(self) -> bool:
         try:
@@ -324,6 +360,19 @@ class NemotronClient:
         Возвращает {segments, stream_state, wall_s, n}."""
         pcm_arr = np.ascontiguousarray(pcm, dtype=np.int16)
         raw = pcm_arr.tobytes()
+        # sequence batching: пиннинг запросов блока на один инстанс
+        # (count=4 на nemotron_hist). sequence_start/sequence_end =
+        # is_first/is_last — семантика модели не меняется.
+        # Только при sequence_params=True; иначе — исходный запрос
+        # без request parameters (поведение как до 2026-12-10).
+        if self.sequence_params:
+            seq_params = {
+                "sequence_id": self._sequence_id(session_id),
+                "sequence_start": bool(is_first),
+                "sequence_end": bool(is_last),
+            }
+        else:
+            seq_params = None
         inputs = [
             {"name": "pcm", "shape": [1, int(pcm_arr.size)],
              "datatype": "INT16",
@@ -348,7 +397,8 @@ class NemotronClient:
         for attempt in range(1, self.retries + 1):
             try:
                 res = _post_binary(self.base_url, self.model, inputs,
-                                   outputs, raw, self.timeout)
+                                   outputs, raw, self.timeout,
+                                   params=seq_params)
                 by = {o["name"]: o for o in res["outputs"]}
                 err = by["error"]["data"][0] \
                     if "error" in by and by["error"]["data"] else ""

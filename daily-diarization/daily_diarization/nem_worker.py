@@ -288,7 +288,8 @@ def _requeue_stale(db: DB, cfg: Config) -> None:
 
 def run_worker(db: DB, cfg: Config, stop) -> None:
     client = NemotronClient(cfg.triton_http, cfg.nemotron_model,
-                            cfg.nemotron_timeout_sec, 2)
+                            cfg.nemotron_timeout_sec, 2,
+                            sequence_params=cfg.nemotron_sequence)
     while not stop():
         try:
             if not (client.live() and client.ready()):

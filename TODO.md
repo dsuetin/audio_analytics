@@ -8,6 +8,60 @@
 
 ## P0 (критичные — качество клиентских миссий с покупкой)
 
+- [ ] **S3↔spool retention sync (2026-12-11): АКТИВАЦИЯ + РЕШЕНИЯ пользователя.**
+      Код готов и offline-тестирован (124/124: 69 retention + 55 live_dd),
+      отчёт `docs/live_diarization_retention_spool_sync.md`.
+      (a) Активировать retention-синк: `docker compose up -d --force-recreate
+      audio_retention_monitor` (образ пересобран: psycopg2-binary +
+      spool_sync.py; без команды — поведение «только S3», spool не трогается).
+      (b) Проверить следующий 03:00 MSK run: раздел «Spool sync» в
+      `reports/retention/retention_*.md`, события `SPOOL_SYNC_*`, маркеры
+      `reports/retention/erased/<day8>/<sid>`.
+      (c) Перезапуск `live-diarization` (`docker start live-diarization`) —
+      отдельно, по решению (см. §8 отчёта; учсть также требование
+      sequence-заголовков live-клиента для nemotron 4×GPU).
+      (d) Старые sole-copy в spool 413 G (~35 000 сессий, S3 стёрт
+      11-25…12-10, маркеров нет) — отдельное решение: верифицированная
+      миграция в холодное хранилище / селективный аудит / оставить.
+      Автоматическим путём НЕ удаляются (сценарий 9 ТЗ).
+      Откат: `git revert` 8 файлов (отчёт §2.2) или `SPOOL_SYNC_ENABLED=false`.
+
+- [ ] **live-diarization 12-09: авто-финализация живого дня + завершение восстановления истории.**
+      Сервис RUNNING (restart #6, ~15:52 UTC), live-day priority в claim, dupkeys=0.
+      (a) Ждём реальной остановки записи 12-09 (19:14 UTC ещё пишется, 25 226 сессий)
+      → штатный idle 30 мин → finalize_poll → JSON по ВСЕМ магазинам. **ETA 19:35 UTC
+      (пересчёт по замеру one-shot 151 с, 19:27 UTC)**: Nemotron = 31 с/запрос (live,
+      4 воркера) ≈ 465 запросов/ч; работа считается по аудио (1 запрос = 60 с; ср.
+      блок 27 мин — старый расчёт 480×60 запросов был 2× пессимистичен). 12-09: ASR
+      ~01:30 UTC 12-10 (7 400 pend), Nemotron 11 480 запросов → ~00:00–01:00 UTC
+      12-10 → **JSON 18 магазинов ~01:00–03:00 UTC 12-10**; 12-08: ASR ~10:00 UTC
+      12-10, Nemotron 11 033 запроса → **JSON 15 магазинов ~01:00–03:00 UTC 12-11**
+      (Московская 12-08 уже finalized — 3 мин аудио, магазин офлайн). Резерв: nem-gap
+      17:42–18:52 (70 мин без claim'ов) — следить за монотонным снижением nem_pend.
+      Никаких ручных триггеров.
+      (b) DONE 17:57 UTC: repair_tail_minutes.py — 20/20 NMIN-блоков (NMIN 20→0,
+      missing-sids 16→0, непрерывность/орфаны = 0, 20×`tail_repair`).
+      (c) Backfill 03–07.12 — с 18:52 UTC НЕ конкурируют (LIVE_PRIORITY_DAY):
+      новые задачи не ставятся (discovery floor = 12-08) и claim их не берёт
+      (tier 2 — только после дренажа 08/09.12): 12-03 (8 331 pend), 12-04
+      (11 363), 12-05 (11 201), 12-06 (12 132), 12-07 (15 pend; остальное не
+      планируется — вне задачи). 12-08 (10 891 pend) — tier 1, после live-дня.
+      (g) DONE 18:52 UTC (recreate `up -d`): триуровневый приоритет —
+      `LIVE_PRIORITY_DAY=2026-12-08` (config.py), claim asr_worker/nem_worker
+      (CASE tier 0/1/2), discovery.py `_priority_floor_day`, compose env;
+      42 теста passing; проверено: catch-up days=1 (только 12-08, new=0),
+      вся работа воркеров — 12-09, новых dupkeys = 0.
+      (d) DONE: 12-07 one-shot НЕ нужен — штатный catch-up покрывает все дни
+      (переоткрыто 17:55 UTC: S3 12-02…12-09 ВСЕ на месте).
+      (f) DONE 18:19 UTC (restart #8): spool-GC `live_dd/spool_gc.py` —
+      освобождает (store31, day) ТОЛЬКО finalized-дни, день < живой, все
+      магазины обрезки finalized, нет pending/active/failed; **S3-гард**:
+      11-30 (S3: 2 vs 2721 closed) и 12-01 (S3: 10 vs 23070) — retention
+      стёр S3, spool = единственная копия — GC их НЕ трогает
+      (спец-событие spool_gc_skip_s3). Тест 41 passing.
+      (e) Финальный отчёт: обнаруженные/обработанные магазины, JSONs, время
+      авто-детекта конца записи, время финиша последнего магазина, сессии, ошибки.
+
 - [x] **Новый Speaker Embedder (autometrics_tts) в Triton на GPU 1 — DONE (миграция завершена 2026-11-25).**
      Аудит (read-only) завершён: модель = **ECAPA-TDNN (256-dim) на WavLM-Large**
      (`autometrics_tts/models/speaker_similarity/`, 16k mono, `F.cosine_similarity`);
@@ -274,6 +328,43 @@
     Файлы: `diarization_worker/streaming_diarization_worker.py`, `tests/test_diarization_timestamps.py`, `tests/test_streaming_diarization_integration.py`
 
 ## P1 (следующие — структура и стабильность качества)
+
+- [ ] **live-diarization 4 инстанса + Speaker Similarity (2026-12-12): АКТИВАЦИЯ по решению.**
+      Кодовая база готова (CURRENT_STATUS, 2026-12-12): sequence-batching headers
+      обязательны (Triton 2.75 без них — 400), DIARIZATION_WORKERS убран
+      (один накопительный поток на ВСЕ магазины), NemotronPool 4×GPU1
+      (18203/18206/18209/18212, пиннинг per блок), Parakeet — инстанс P (18203);
+      Speaker Similarity — модель в `models/speaker_similarity/`, сервис
+      `speaker-similarity/` (CPU-only, порт 8033), 42/42 pytest, runtime-смоук
+      на CPU хоста PASS. НЕ запускалось: (a) `docker start live-diarization`
+      (сейчас Exited) — только по решению, после этого health обязан показать
+      `nemotron_stream=accumulator`, `nemotron_endpoints[4]`,
+      `nemotron_sequence_params=true`; следить за `nem_inferred` (endpoint) и
+      отсутствием 400 «correlation ID»; (b) speaker-similarity: собрать образ
+      (`docker compose build speaker-similarity`) и `up -d` — по решению;
+      (c) интеграция speaker-similarity в конвейер (авто-замена speaker_id в
+      daily JSON вместо CLI `scripts/identify_seller.py`) — отдельная задача.
+      Откат: бэкапы `*.bak-20261212`.
+
+- [ ] **Nemotron: Sequence Batching (4×GPU1) + 4-х-магазинный launcher — READY к ручному запуску бенчмарка (2026-12-10).**
+      Этапы 1–4 PASS в одобренном safe window (17:51–18:10Z): остановлен
+      единственный активный отправщик (`live-diarization`, 17:51:59Z; с
+      17:52:00Z — 0 nemotron-infer), `docker restart triton-audio-ai`
+      17:53:42Z (StartedAt 17:53:53.231Z, RestartCount=0), served-конфиг =
+      sequence_batching (`max_batch_size: 8`, без dynamic), 4 stub-PID на
+      GPU1 (2518867/2518870/2518875/2518877), smoke test PASS (12/12+8/8
+      HTTP 200, speedup 3.74×/3.88×, pmon — 4 инстанса параллельно,
+      failures=0). Этапы 5–6 DONE: `scripts/run_nemotron_four_store_benchmark.sh`
+      (+`scripts/bench4s_launcher.py`) — 2026-12-09, 4 магазина
+      (Ессентуки/Новокубанск/Пятигорск/Ставрополь, 1402/1393/1445/1371
+      сессий), 4 параллельные one-shot задачи (`--no-deps`, sequence-
+      заголовки), GPU-телеметрия, publish/verify на viewer 8025, RESUME-safe;
+      preflight PASS 12/12 (18:24:19Z). Остаток (за пользователем):
+      (a) запустить `scripts/run_nemotron_four_store_benchmark.sh run`
+      вручную; (b) после бенчмарка — решение о `docker start
+      live-diarization` (только после обновления live-клиента на
+      sequence-заголовки, иначе 400). Детали/доказательства —
+      `docs/nemotron_four_store_benchmark_launcher.md` §11–12.
 
 - [x] **Сервис `live-diarization` — always-on Kafka-driven Daily Diarization — DONE (2026-12-08: реализация + тесты + 24/7-запуск + отчёт).**
      ТЗ: Kafka-детект новых записей → VAD-сессии из S3 → аудио из S3 →
@@ -996,6 +1087,15 @@
 
 ## P2 (позже — детали и косметика)
 
+- [ ] **Disk cleanup (2026-12-11): root-команды + root-диагностика image store**
+      (отчёт `docs/disk_cleanup_verified.md`):
+      (a) `rm -rf /tmp/opencode/spool_bench` (4812 root-owned `chunk_*.wav`, 380 M);
+      (b) опц. `rm -f /mnt/data/vad_server.tar /mnt/data/asr.tar` (~47 G — только после
+      `docker images | grep -Ei 'vad_server|^asr'`); опц. `journalctl --vacuum-size=1G`;
+      (c) root-инвентаризация imagedb (команды в отчёте §Аномалия) — до этого
+      дальнейший rmi/prune образов НЕ выполнять (в dangling-окне есть triton-образы с весами);
+      (d) флажок: устаревший cron `VADMON-20261117` (цель `/tmp/opencode/vad_ab/` уже
+      отсутствует) — удалить строку из crontab.
 - [ ] Остальные классификационные детали (loss_reason, тонкости role/mission) и
       косметические улучшения отчёта (XLSX/PDF) — не в ущерб GT-качеству (P0/P1).
 - [ ] Permissions: файлы `reports/final_transcript_report_2026-09-03*` owned by `root` —
@@ -1009,6 +1109,18 @@
 
 ## DONE (история, не активные)
 
+- [x] **Disk cleanup AudioServer (2026-12-11): безопасная чистка, модели не тронуты.**
+      Освобождено: builder cache 147.6 GB (`docker builder prune -f`), `uv` cache
+      14.6 GiB, 346 dangling-образов (батчи 145/111/88 + 2 canary; provenance:
+      llama.cpp engine builds без весов + superseded-пересборки сервисов; каждый ID
+      верифицирован `inspect → GONE`, resurrection-проверка = 0), selective-очистка
+      `/tmp/opencode` (19 scratch-записей + побайтовый дубль `warmup-data.json`;
+      cEG-данные и каталоги с весами сохранены; `spool_bench` удалён частично —
+      root-остаток 4812 wav в P2).
+      `df /`: ~300 G → 469 G free. Контейнеры/spool/MinIO/БД — не тронуты.
+      Аномалия перечисления dangling-окна задокументирована, rmi приостановлены
+      (root-команды и root-диагностика — в P2). Полный отчёт с доказательствами
+      по ресурсам: `docs/disk_cleanup_verified.md`.
 - [x] **PF-модель в репозитории + страница `/diarization-test` (2026-11-12).**
     `models/diarization_online_pf/` — воспроизводимый каталог модели (код md5 `83ac0723…`/
     `691da583…`, diff'ы в `patches/`, PATCH.md/README/CHECKSUMS/MOUNT.md,

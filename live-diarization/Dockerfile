@@ -4,8 +4,10 @@
 #   Kafka (audio_events, audio_chunk_saved — «новая запись в S3») ->
 #   VAD-сессия -> S3 (audio-sessions, read-only) ->
 #   Parakeet Ultra (ASR, интервал ASR_INTERVAL_SECONDS) +
-#   Nemotron (диаризация, блоки DIARIZATION_INTERVAL_SECONDS,
-#   DIARIZATION_WORKERS параллельных воркеров, изоляция per store+date) ->
+#   Nemotron (диаризация, блоки DIARIZATION_INTERVAL_SECONDS;
+#   2026-12-12: ОДИН накопительный поток на ВСЕ магазины, DIARIZATION_WORKERS
+#   УБРАН; 4 инстанса GPU1 (1+3: P+N+N+N, sequence_batching) — блоки
+#   пиннятся к инстансу, sequence-batching headers обязательны) ->
 #   СОБСТВЕННАЯ PostgreSQL (live_dd, схема live) ->
 #   Viewer-совместимые daily JSON (DIARIZATION_REPORTS_DIR).
 #
@@ -13,8 +15,10 @@
 # правды: восстановление пропущенных Kafka-событий, авто-детект новых
 # магазинов, обработка существующих записей при старте.
 #
-# Только CPU-процессы. Модели — существующий triton-audio-ai (HTTP binary),
-# без нового Triton/контейнеров/копий моделей.
+# Только CPU-процессы. Модели — 4 независимых Triton на GPU1 (HTTP binary;
+# benchmark/nemotron_3replicas_2026-12-11/docker-compose.nemotron3.yml;
+# LIVE_PARAKEET_HTTP + LIVE_NEMOTRON_ENDPOINTS), без нового Triton/контейнеров/
+# копий моделей.
 #
 # Код подключается bind-маунтом ./live-diarization:/app (основной
 # docker-compose.yml) — правка Python без пересборки. COPY ниже — фолбэк.

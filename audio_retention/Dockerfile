@@ -2,11 +2,13 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install boto3
-RUN pip install --no-cache-dir boto3
+# Install boto3 (+ psycopg2 для read-only гейта состояния задач live_dd —
+# spool sync 2026-12-11)
+RUN pip install --no-cache-dir boto3 psycopg2-binary
 
-# Copy only the retention monitor script
+# Copy the retention monitor script + spool sync module
 COPY retention_monitor.py /app/retention_monitor.py
+COPY spool_sync.py /app/spool_sync.py
 
 # Create directories for logs, locks and reports
 RUN mkdir -p /var/log/audio_retention /var/lib/audio_retention /var/retention/reports

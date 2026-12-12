@@ -54,6 +54,8 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+import spool_sync
+
 # ---------------------------------------------------------------------------
 # Configuration (environment)
 # ---------------------------------------------------------------------------
@@ -85,6 +87,18 @@ LOCK_STALE_SECONDS = float(os.environ.get('LOCK_STALE_SECONDS', str(8 * 3600)))
 MOUNT_FOR_DISK = os.environ.get('MOUNT_FOR_DISK', '/')
 MANIFEST_KEEP = int(os.environ.get('MANIFEST_KEEP', '14'))
 HISTORY_KEEP = int(os.environ.get('HISTORY_KEEP', '30'))
+
+# --- spool sync (2026-12-11): удаление локальных копий live_dd_spool после
+# подтверждённого удаления S3. SPOOL_SYNC_ENABLED: auto|true|false.
+# auto = вкл., только если <LIVE_SPOOL_DIR>/nofilter смонтирован. ---
+LIVE_SPOOL_DIR = os.environ.get('LIVE_SPOOL_DIR', '/spool')
+SPOOL_SYNC_ENABLED = os.environ.get('SPOOL_SYNC_ENABLED', 'auto').lower()
+LIVE_PG_HOST = os.environ.get('LIVE_PG_HOST', 'postgres')
+LIVE_PG_PORT = int(os.environ.get('LIVE_PG_PORT', '5432'))
+LIVE_PG_USER = os.environ.get('LIVE_PG_USER', 'speech')
+LIVE_PG_PASSWORD = os.environ.get('LIVE_PG_PASSWORD', 'speech')
+LIVE_PG_DATABASE = os.environ.get('LIVE_PG_DATABASE', 'live_dd')
+LIVE_PG_SCHEMA = os.environ.get('LIVE_PG_SCHEMA', 'live')
 
 # ---------------------------------------------------------------------------
 # Timezone / time helpers
@@ -364,7 +378,8 @@ class RetentionMonitor:
 
     def __init__(self, endpoint_url: str, access_key: str, secret_key: str,
                  bucket: str, retention_days: float, dry_run: bool = True,
-                 report_dir: Path = REPORT_DIR, clock=None, client=None):
+                 report_dir: Path = REPORT_DIR, clock=None, client=None,
+                 spool_sync=None):
         if client is None:
             self.client = boto3.client(
                 's3',
@@ -383,6 +398,9 @@ class RetentionMonitor:
         self.dry_run = dry_run
         self.report_dir = Path(report_dir)
         self.clock = clock or now_utc
+        # SpoolSync (live_dd_spool): None = синхронизация отключена (dry-run
+        # образ без volume/БД или SPOOL_SYNC_ENABLED=false).
+        self.spool_sync = spool_sync
         self.stats: dict = {}
         self.gate_failures: list = []
         self.status: Optional[str] = None
@@ -438,6 +456,8 @@ class RetentionMonitor:
         self.cutoff = self.t_start - timedelta(days=self.retention_days)
         self.cutoff_msk_date = self.cutoff.astimezone(SCHEDULE_TZ).strftime('%Y%m%d')
         self.run_ts = self.t_start.strftime('%Y%m%dT%H%M%SZ')
+        if self.spool_sync is not None:
+            self.spool_sync.run_ts = self.run_ts
         self.disk_before = _statvfs(MOUNT_FOR_DISK)
         self.scan_started = time.time()
         logger.info(
@@ -620,19 +640,36 @@ class RetentionMonitor:
                 if len(batch) >= BATCH_SIZE:
                     batch_no += 1
                     logger.info("RETENTION_DELETE_BATCH_STARTED batch=%d objects=%d", batch_no, len(batch))
-                    self._delete_batch(batch, batch_no, jf)
+                    self._sync_spool(self._delete_batch(batch, batch_no, jf))
                     batch = []
             if batch and not self.delete_aborted:
                 batch_no += 1
                 logger.info("RETENTION_DELETE_BATCH_STARTED batch=%d objects=%d", batch_no, len(batch))
-                self._delete_batch(batch, batch_no, jf)
+                self._sync_spool(self._delete_batch(batch, batch_no, jf))
 
         self.delete_finished = time.time()
 
-    def _delete_batch(self, batch: list, batch_no: int, jf) -> None:
+    def _sync_spool(self, confirmed_keys: list) -> None:
+        """Спул-синхронизация ПОСЛЕ чистого batch: удаляет локальные копии
+        ТОЛЬКО подтверждённо удалённых S3-ключей (см. spool_sync). Ошибки
+        спула не влияют на status S3-запуска (фиксируются в отчёте/логах)."""
+        if self.spool_sync is None or not confirmed_keys:
+            return
+        try:
+            self.spool_sync.sync_keys(confirmed_keys)
+        except Exception as e:  # noqa: BLE001 — спул-сбой не роняет запуск
+            logger.exception("SPOOL_SYNC_ERROR: %s", _safe_error(e))
+
+    def _delete_batch(self, batch: list, batch_no: int, jf) -> list:
+        """Возвращает список ПОДТВЕРЖДЕННО удалённых ключей (для спул-синхронизации).
+        Sub-chunk подтверждён, когда delete_objects вернул ответ без ошибок по
+        этим ключам; ключи sub-chunk'а с ClientError/непредвиденной ошибкой —
+        результат неизвестен — в список НЕ входят (их локальные копии не
+        удаляются — требование ТЗ "результат неизвестен = не трогать")."""
         err_codes = set()
         batch_ok = 0
         batch_err = 0
+        confirmed: list = []
         for i in range(0, len(batch), MAX_PARALLEL_DELETES):
             chunk = batch[i:i + MAX_PARALLEL_DELETES]
             objects = [{'Key': k} for k, _ in chunk]
@@ -647,7 +684,7 @@ class RetentionMonitor:
                 jf.write(f"{batch_no}\t{len(chunk)}\t0\t{len(chunk)}\tclient_error\t{chunk[0][0]}\n")
                 jf.flush()
                 self.delete_aborted = True
-                return
+                return confirmed
             except Exception as e:  # noqa: BLE001 - never kill the scheduler
                 self.stats['errors'] += len(chunk)
                 err_codes.add(_safe_error(e, 60))
@@ -656,9 +693,15 @@ class RetentionMonitor:
                 jf.write(f"{batch_no}\t{len(chunk)}\t0\t{len(chunk)}\tunexpected_error\t{chunk[0][0]}\n")
                 jf.flush()
                 self.delete_aborted = True
-                return
+                return confirmed
 
             err_keys = {e.get('Key') for e in errs}
+            # Подтверждённые = ключи, ЯВНО перечисленные в Deleted ответа.
+            # Ключ, которого нет ни в Deleted, ни в Errors, — результат
+            # неизвестен -> в confirmed не попадает (локальная копия не
+            # удаляется). Это корректно и для partial-ответа sub-chunk'а:
+            # успешно удалённые соседи ошибочного ключа подтверждаются.
+            deleted_keys = {d.get('Key') for d in (resp.get('Deleted') or [])}
             ok_n = len(chunk) - len(err_keys)
             batch_ok += ok_n
             batch_err += len(errs)
@@ -672,7 +715,12 @@ class RetentionMonitor:
             if err_keys:
                 logger.error("RETENTION_DELETE_FAILED batch=%d object_errors=%d (stopping run)",
                              batch_no, len(err_keys))
-            elif i + MAX_PARALLEL_DELETES < len(batch):
+            # Подтверждённые ключи sub-chunk'а — для спул-синхронизации.
+            # Только явно из Deleted; при ошибке sub-chunk'а запуск
+            # останавливается (delete_aborted), но уже подтверждённые
+            # ключи этого sub-chunk'а синхронизируются.
+            confirmed.extend(k for k, _ in chunk if k in deleted_keys)
+            if not err_keys and i + MAX_PARALLEL_DELETES < len(batch):
                 time.sleep(DELETE_CHUNK_DELAY)
 
         status = 'ok' if not err_codes else f"partial:{','.join(sorted(err_codes))[:80]}"
@@ -683,6 +731,7 @@ class RetentionMonitor:
             logger.error("RETENTION_DELETE_FAILED batch=%d errors_present=%s", batch_no, status)
         else:
             logger.info("RETENTION_DELETE_BATCH_COMPLETED batch=%d objects=%d", batch_no, len(batch))
+        return confirmed
 
     # ---------------------------- dry run ---------------------------------
     def dry_run_complete(self) -> None:
@@ -693,6 +742,38 @@ class RetentionMonitor:
             "(nothing was deleted)", self.stats['would_delete'], self.stats['would_delete_bytes'])
 
     # ---------------------------- reporting -------------------------------
+    def _spool_md(self) -> str:
+        d = self._spool_info()
+        if not d.get('enabled'):
+            return f"- {d.get('note', 'отключен')}"
+        return (
+            f"- Sessions: total={d['sessions_total']:,} "
+            f"erased_confirmed={d['sessions_erased_confirmed']:,} "
+            f"removed={d['sessions_removed']:,} "
+            f"skipped_not_idle={d['sessions_skipped_not_idle']:,} "
+            f"skipped_gate_unknown={d['sessions_skipped_gate_unknown']:,} "
+            f"missing_dirs={d['missing_dirs']:,}\n"
+            f"- Partial (S3 неполон): sessions={d['partial_sessions']:,} "
+            f"kept={d['partial_sessions_kept']:,} "
+            f"chunks_removed={d['chunks_removed']:,} "
+            f"chunks_missing={d['chunks_missing']:,}\n"
+            f"- Markers: written={d['markers_written']:,} "
+            f"pruned={d['markers_pruned']:,}\n"
+            f"- Errors: s3_check={d['s3_check_errors']} parse={d['parse_errors']}\n"
+            f"- Freed: {d['bytes_freed']:,} B "
+            f"({d['bytes_freed'] / 2 ** 30:.2f} GiB)")
+
+    def _spool_info(self) -> dict:
+        """Раздел отчёта по спул-синхронизации (live_dd_spool)."""
+        if self.spool_sync is None:
+            return {'enabled': False,
+                    'note': 'SPOOL_SYNC отключен (нет volume/БД или '
+                            'SPOOL_SYNC_ENABLED=false) — локальные копии '
+                            'spool не удалялись; S3-удаления выполнены как обычно'}
+        info = {'enabled': True, 'spool_dir': self.spool_sync.spool_root}
+        info.update(self.spool_sync.stats)
+        return info
+
     def _minio_check(self) -> Tuple[bool, str]:
         try:
             names = [b['Name'] for b in self.client.list_buckets().get('Buckets', [])]
@@ -765,6 +846,7 @@ class RetentionMonitor:
             'disk_after': self.disk_after,
             'minio_check': {'ok': minio_ok, 'detail': minio_detail},
             'per_day_candidates': self.per_day,
+            'spool_sync': self._spool_info(),
             'history_recent': hist,
         }
 
@@ -804,6 +886,10 @@ class RetentionMonitor:
 - Delete duration: {(f"{del_dur:.1f} s" if del_dur is not None else 'n/a (no deletion)')}
 - Total duration: {total_dur:.1f} s
 
+## Spool sync (live_dd_spool)
+
+{self._spool_md()}
+
 ## Safety gate
 
 - Result: **{data['safety_gate']}**
@@ -842,6 +928,8 @@ class RetentionMonitor:
             'total_bytes': data['total_bytes'],
             'deleted': data['deleted'],
             'errors': data['errors'],
+            'spool_sessions_removed': data['spool_sync'].get('sessions_removed', 0)
+            if data['spool_sync'].get('enabled') else 0,
         })
         logger.info("RETENTION_REPORT_WRITTEN md=%s json=%s", md_path, json_path)
         return md_path
@@ -873,6 +961,12 @@ class RetentionMonitor:
             self.stop_reason = _safe_error(e)
             logger.exception("RETENTION_RUN_ERROR trigger=%s error=%s", trigger, _safe_error(e))
         finally:
+            if self.spool_sync is not None:
+                try:
+                    # уборка маркеров, чьи spool-каталоги уже отсутствуют
+                    self.spool_sync.prune_stale_markers()
+                except Exception as e:  # noqa: BLE001
+                    logger.exception("SPOOL_SYNC_PRUNE_ERROR: %s", _safe_error(e))
             self.write_report(trigger)
             _save_state(self.status, self.t_end)
             logger.info(
@@ -887,8 +981,42 @@ class RetentionMonitor:
         return result
 
 
+def _build_spool_sync(client) -> Optional[spool_sync.SpoolSync]:
+    """SpoolSync по env; None = синхронизация отключена (graceful: старый
+    образ без volume/psycopg2 работает ровно как раньше)."""
+    if SPOOL_SYNC_ENABLED == 'false':
+        return None
+    nofilter = os.path.join(LIVE_SPOOL_DIR, 'nofilter')
+    if not os.path.isdir(nofilter):
+        if SPOOL_SYNC_ENABLED in ('auto', 'true'):
+            logger.warning(
+                "SPOOL_SYNC_DISABLED: %s не найден (volume live_dd_spool не "
+                "смонтирован в retention-контейнер?) — S3-удаления без "
+                "очистки локальных копий", nofilter)
+        return None
+    gate = None
+    try:
+        gate = spool_sync.SpoolGate(
+            host=LIVE_PG_HOST, port=LIVE_PG_PORT, user=LIVE_PG_USER,
+            password=LIVE_PG_PASSWORD, database=LIVE_PG_DATABASE,
+            schema=LIVE_PG_SCHEMA)
+        # не подключаемся здесь (лениво при первом запросе) — БД-сбой не
+        # должен мешать запуску: гейт вернёт None -> spool не трогать
+    except Exception as e:  # noqa: BLE001
+        logger.error("SPOOL_SYNC_GATE_INIT_ERROR: %s — гейт состояния "
+                     "задач отключен (spool-копии не будут удаляться)",
+                     _safe_error(e))
+    logger.info(
+        "SPOOL_SYNC_ENABLED spool_dir=%s erased_dir=%s gate=%s",
+        LIVE_SPOOL_DIR, os.path.join(REPORT_DIR, 'erased'),
+        LIVE_PG_DATABASE)
+    return spool_sync.SpoolSync(
+        s3_client=client, bucket=S3_BUCKET, spool_root=LIVE_SPOOL_DIR,
+        erased_root=str(REPORT_DIR / 'erased'), gate=gate)
+
+
 def _build_monitor() -> RetentionMonitor:
-    return RetentionMonitor(
+    m = RetentionMonitor(
         endpoint_url=S3_ENDPOINT_URL,
         access_key=S3_ACCESS_KEY_ID,
         secret_key=S3_SECRET_ACCESS_KEY,
@@ -896,6 +1024,13 @@ def _build_monitor() -> RetentionMonitor:
         retention_days=AUDIO_RETENTION_DAYS,
         dry_run=DRY_RUN,
     )
+    try:
+        m.spool_sync = _build_spool_sync(m.client)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("SPOOL_SYNC_BUILD_ERROR: %s — запускаюсь без "
+                         "спул-синхронизации", _safe_error(e))
+        m.spool_sync = None
+    return m
 
 
 def _run_once_safe(trigger: str) -> Optional[dict]:

@@ -169,6 +169,28 @@ prompt/segmentation/classification.
 
 ---
 
+## Постоянное правило: развёртывание Nemotron на GPU1 (зафиксировано 2026-12-10)
+
+- `nemotron_diarization` (и зеркало `nemotron_hist`) — **только GPU1**,
+  ровно **4 инстанса**, `KIND_GPU`; **CPU-инстансы и CPU-fallback — запрещены**.
+- Состояние сессий сохраняется через **Triton Sequence Batching** (pinned
+  sequences по `sequence_id`/`sequence_start`/`sequence_end`): `self.sessions`
+  модели per-инстанс, ключ — входной `session_id`. **Динамический батчинг НЕ
+  использовать** для этой модели и **никогда не называть** его Sequence
+  Batching — он не гарантирует «одна сессия — один инстанс».
+- Сессия **не должна мигрировать** между инстансами: роутинг — обязанность
+  сервера (sequence batcher); модель сама не маршрутизирует запросы.
+- **Все клиенты** модели обязаны слать sequence control headers. Запрос без
+  headers отклоняется (Triton 2.75: 400 «must specify a non-zero or non-empty
+  correlation ID»). 2026-12-10: live-diarization не шлёт их — поэтому
+  применение sequence-batching-конфига `nemotron_diarization` (git
+  `triton-audio-ai-stack` `7bcc4c4`) заблокировано до safe window;
+  **не перегружать модель новым конфигом**, пока live-клиент не обновлён.
+- Любое изменение конфига модели: бэкап до перезаписи, изменение видно в git,
+  статическая верификация + runtime smoke test в окне без влияния на live-контур.
+- Детали, статические проверки и план safe window:
+  `docs/nemotron_four_store_benchmark_launcher.md`.
+
 ## Ключевые правила для работы (обязательно)
 
 1. **Не изменять исходный код проекта и raw-отчёты** без явной задачи.

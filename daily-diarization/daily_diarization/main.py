@@ -305,6 +305,55 @@ def run_one_shot(db: DB, cfg: Config, s3: S3IO, metrics: Metrics,
                     f"SELECT store_id, status FROM {db.s}.store_days "
                     f"WHERE day=%s", (day,))):
             break
+        # 2026-12-11: dead-end детект (инцидент bench4s: failed-минута
+        # вечно блокировала merge, one-shot молча выжидал лимит 360 мин).
+        # Есть failed-минуты/блоки И очередей пустые — день НЕ финализуем:
+        # явный exit 4 + диагностика (failed-состояние уже зафиксировано
+        # в q_asr/q_nemotron + minutes/nemotron_blocks; store_days
+        # намеренно остаётся 'active', чтобы RESUME после исправления
+        # причины финализировал автоматически).
+        pend_stores = [d["store_id"] for d in pending]
+        dead = db.fetch_one(f"""
+            SELECT (SELECT count(*) FROM {db.s}.q_asr
+                     WHERE status='failed' AND store_id = ANY(%s)) AS af,
+                   (SELECT count(*) FROM {db.s}.q_nemotron
+                     WHERE status='failed' AND store_id = ANY(%s)) AS nf,
+                   (SELECT count(*) FROM {db.s}.q_asr
+                     WHERE status IN ('pending','active')
+                       AND store_id = ANY(%s)) AS qp,
+                   (SELECT count(*) FROM {db.s}.q_nemotron
+                     WHERE status IN ('pending','active')
+                       AND store_id = ANY(%s)) AS qnp""",
+            (pend_stores, pend_stores, pend_stores, pend_stores))
+        if (int(dead["af"]) + int(dead["nf"]) > 0
+                and int(dead["qp"]) + int(dead["qnp"]) == 0):
+            fails = db.fetch(f"""
+                SELECT 'asr' AS q, store_id, day, session_seq,
+                       minute_no, block_seq, attempts, left(error,160) AS e
+                FROM {db.s}.q_asr
+                WHERE status='failed' AND store_id = ANY(%s)
+                UNION ALL
+                SELECT 'nem', store_id, day, session_seq, NULL,
+                       block_seq, attempts, left(error,160)
+                FROM {db.s}.q_nemotron
+                WHERE status='failed' AND store_id = ANY(%s)
+                ORDER BY store_id, q, session_seq,
+                         COALESCE(minute_no, block_seq)""",
+                (pend_stores, pend_stores))
+            detail = "; ".join(
+                f"{f['q']} {f['store_id'][:24]} {f['day']} "
+                f"s{f['session_seq']}"
+                f"{('m' + str(f['minute_no'])) if f['minute_no'] is not None else ('b' + str(f['block_seq']))}"
+                f" att={f['attempts']}: {f['e']}"
+                for f in fails)
+            log.error("one-shot: DEAD-END: %d failed-строк(и), очереди "
+                      "пустые — день не финализуем (exit 4). "
+                      "Диагностика: %s. Лечение: исправить причину, "
+                      "сбросить failed-минуты в pending, повторить "
+                      "RESUME.", len(fails), detail)
+            db.event("one_shot_dead_end", None, day,
+                     n_failed=len(fails), detail=detail[:1000])
+            return 4
         # диагностика ожидания: каждые ~60 c — фактическое состояние
         # очередей (раньше ожидание было бесконечным и ТИХИМ)
         if pending and iter_n % 4 == 0:
