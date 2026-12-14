@@ -1,16 +1,25 @@
 """Ночной OAD-прогон: отчёты за вчера (+ catch-up) из daily-JSON.
 
-Cron (crontab пользователя developer, 00:30 MSK):
+Cron (crontab пользователя developer):
+  0 21 * * *  — основной прогон (см. ниже, почему 21:00);
+  30 0 * * *  — страховочный: батч resumable (готовые SKIP, FAILED-магазины
+               пересобираются), если основной умер или не отработал.
+  Команда:
   cd /home/developer/devbox/audio_analytics && ./.venv/bin/python3 \
       -m offline_analysis_with_diarization.nightly \
       >> /tmp/opencode/oad_nightly/cron.log 2>&1
+  Для прогона ТЕКУЩЕГО дня (не «вчера») — явная дата:
+  .venv/bin/python3 -m offline_analysis_with_diarization.nightly --date YYYY-MM-DD
 
-Почему 00:30 (задача от 2026-12-14):
+Почему 21:00 (задача от 2026-12-14, уточнение 14.12 20:15 MSK: отчёты
+появляются вечером того же дня, а не после полуночи):
   * live-diarization завершает день в 20:00 MSK (LIVE_DAY_HARD_END_HOUR,
     зафиксировано 2026-12-13) либо через 30 мин тишины (LIVE_DAY_IDLE_MS);
   * daily-JSON (reports/diarization_daily/<store31>/<date>.json) становятся
-    final в районе 20:00–20:30 MSK — ДО полуночи; эмпирика 12-10…12-14:
-    последнее аудио 19:31–19:36 MSK;
+    final в районе 19:20–20:05 MSK — ДО полуночи; эмпирика 12-10…12-14:
+    последнее аудио 18:30–19:36 MSK;
+  * 21:00 = 20:00 + 35 мин зрелости (READY_AGE_MIN) + буфер на позднюю
+    финализацию;
   * gate ниже всё равно проверяет готовость и ждёт, если день был
     «переоткрыт» (day_reopened) поздним аудио (store_days -> 'active').
 
@@ -32,7 +41,8 @@ Cron (crontab пользователя developer, 00:30 MSK):
      пересобираются).
   4. batch_run.main(["--dates", ...]) — штатный механизм (собственный lock:
      один batch одновременно; rc=3 = работает другой batch -> повторные
-     попытки до deadline).
+     попытки до deadline). Даты передаются от новых к старым (base первой):
+     отчёт за свежий день появляется сразу, catch-up — далее.
 
 Результаты — offline_analysis_with_diarization/output/<date>_<store31>/;
 Viewer 8026 подхватывает автоматически (read-only скан, опрос 60 с).
@@ -203,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
         _log("ГОТОВЫХ ДАТ НЕТ — выход (1)")
         return 1
 
+    # Самая свежая дата (base) первой: отчёт за текущий/вчерашний день
+    # появляется вечером, а не после всего catch-up'а (уточнение 14.12).
+    ready = sorted(ready, reverse=True)
     _log(f"запускаю batch: --dates {','.join(ready)}")
     rc = batch_run.main(["--dates", ",".join(ready), "--root", args.root])
     while rc == 3 and datetime.now() < deadline:

@@ -99,6 +99,13 @@
       в PATH cron. Первый автоматический прогон — 15.12 00:30 MSK (12.14 +
       catch-up, вкл. 12.13 — daily-JSON есть, OAD-отчётов ещё нет).
       Docs: `CURRENT_STATUS.md` (блок-квотация 2026-12-14 вверху).
+      Уточнение 14.12 20:27 MSK (запрос пользователя: отчёт должен
+      появляться вечером того же дня): VADMON-20261117 удалён из crontab
+      (решение пользователя); расписание 21:00 MSK (основной) + 00:30 MSK
+      (страховка, resumable); `nightly.py`: даты от новых к старым (base
+      первой, `ready = sorted(ready, reverse=True)`); отчёт за 12.14
+      запущен вручную 20:27 MSK (PID 1780624; 84 новых прогона, 12.14
+      первым).
 
 - [ ] **live-diarization 12-09: авто-финализация живого дня + завершение восстановления истории.**
       Сервис RUNNING (restart #6, ~15:52 UTC), live-day priority в claim, dupkeys=0.
@@ -1177,8 +1184,9 @@
       `docker images | grep -Ei 'vad_server|^asr'`); опц. `journalctl --vacuum-size=1G`;
       (c) root-инвентаризация imagedb (команды в отчёте §Аномалия) — до этого
       дальнейший rmi/prune образов НЕ выполнять (в dangling-окне есть triton-образы с весами);
-      (d) флажок: устаревший cron `VADMON-20261117` (цель `/tmp/opencode/vad_ab/` уже
-      отсутствует) — удалить строку из crontab.
+      (d) [x] DONE 14.12 20:20 MSK — устаревший cron `VADMON-20261117`
+      (цель `/tmp/opencode/vad_ab/` уже отсутствует) — строка удалена из
+      crontab (решение пользователя; бэкап `crontab.bak-20261214`).
 - [ ] Остальные классификационные детали (loss_reason, тонкости role/mission) и
       косметические улучшения отчёта (XLSX/PDF) — не в ущерб GT-качеству (P0/P1).
 - [ ] Permissions: файлы `reports/final_transcript_report_2026-09-03*` owned by `root` —
