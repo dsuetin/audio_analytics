@@ -105,7 +105,8 @@
       (страховка, resumable); `nightly.py`: даты от новых к старым (base
       первой, `ready = sorted(ready, reverse=True)`); отчёт за 12.14
       запущен вручную 20:27 MSK (PID 1780624; 84 новых прогона, 12.14
-      первым).
+      первым). Завершено 23:16 MSK: done=84, skip=29, failed=0, 169 мин;
+      все 8 дат (12-07…12-14) на 8026 (HTTP 200, см. CURRENT_STATUS).
 
 - [ ] **live-diarization 12-09: авто-финализация живого дня + завершение восстановления истории.**
       Сервис RUNNING (restart #6, ~15:52 UTC), live-day priority в claim, dupkeys=0.
