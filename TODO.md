@@ -55,8 +55,11 @@
       `CURRENT_STATUS.md` (финализация, синхронный разрыв, МинВоды,
       OOM-инцидент + чистка ~88 ГБ + triton-asr memcg-килл 17:10, OAD
       29/29 DONE, ночное расписание, Этап 9 PASS);
-      (4) git: все правки 12–13.12 uncommitted (live-diarization/*,
-      docker-compose.yml, config/, docs) — коммит по решению;
+      (4) DONE 14.12 — git: правки 12–14.12 закоммичены (7c9f435, 176 файлов:
+      live-diarization/*, docker-compose.yml, config/, AGENTS/CURRENT_STATUS/
+      TODO, offline_analysis_with_diarization batch_run/nightly/viewer +
+      output 09/10.12 с prompt-снапшотами); НЕ включены: models/ (веса),
+      speaker-similarity/, старые скрипты, *.bak;
        (5) DONE 14.12 15:03 MSK — main_store-клиент остановлен: юнит
        `audio-analytics-client.service` (user scope, `mic_client`, OOM-цикл)
        `disable`'нут пользователем (symlink убран), клиент пал сам ~14:15 MSK,
