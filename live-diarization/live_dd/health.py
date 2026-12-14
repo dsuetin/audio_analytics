@@ -17,7 +17,7 @@ import logging
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Callable
 
 from . import api as api_mod
@@ -37,11 +37,13 @@ class HealthServer:
         self.db = db
         self.cfg = cfg
         self.started_at = time.monotonic()
-        self._httpd: ThreadingHTTPServer | None = None
+        self._httpd: HTTPServer | None = None
         self._thread: threading.Thread | None = None
 
     class _Handler(BaseHTTPRequestHandler):
         server_version = "daily-diarization/2.1"
+        # Регрессия 2026-12-09: одиночный сервер (не Threading!) — см. start()
+        timeout = 15  # висячий/полуоткрытый клиент не блокирует сервер
 
         def log_message(self, fmt, *args):  # тишина в stdout
             pass
@@ -172,9 +174,18 @@ class HealthServer:
             log.info("health: порт %s — HTTP-сервер не поднимается",
                      self.port)
             return
-        ThreadingHTTPServer.daemon_threads = True
-        self._httpd = ThreadingHTTPServer(("0.0.0.0", int(self.port)),
-                                          self._Handler)
+        # Регрессия 2026-12-09: НЕ ThreadingHTTPServer. Прежний вариант
+        # создавал НОВЫЙ поток на КАЖДЫЙ запрос (healthcheck каждые ~30 c):
+        # каждый поток открывал своё thread-local DB-соединение, которое
+        # при смерти потока закрывал только GC (60 c TIME_WAIT), а
+        # счётчик open_connections текло вверх без возврата (26 -> 51 за
+        # 12 минут в production). Теперь: однопоточный HTTPServer — все
+        # запросы обрабатывает ОДИН долгоживущий поток serve_forever,
+        # у которого ровно ОДНО thread-local DB-соединение на весь
+        # процесс. Запросы короткие (DB-запросы к локальному postgres,
+        # Popen one-shot), висячий клиент не блокирует сервер (timeout).
+        self._httpd = HTTPServer(("0.0.0.0", int(self.port)),
+                                 self._Handler)
         self._httpd.server_version = "daily-diarization/2.1"
         self._httpd.health = self  # type: ignore[attr-defined]
         self._thread = threading.Thread(

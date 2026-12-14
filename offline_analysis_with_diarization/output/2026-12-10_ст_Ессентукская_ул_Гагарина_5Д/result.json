@@ -1,0 +1,90 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/ст_Ессентукская_ул_Гагарина_5Д/2026-12-10.json",
+    "sha256": "8acbecfe42604d20a76b41d38262bde4154a53ba676b05aa5bb9629720003394",
+    "store": "ст_Ессентукская_ул_Гагарина_5Д",
+    "store31": "ст_Ессентукская_ул_Гагарина_5Д",
+    "date": "2026-12-10",
+    "status": "finalized",
+    "generated_at": "2026-12-14T16:37:05.968859+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 1,
+    "n_llm_calls": 1,
+    "duration_s": 2.6,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 2,
+    "total_words": 9,
+    "unknown_share": 1.0,
+    "n_sessions": 1
+  },
+  "dialogs": [],
+  "non_dialog": [
+    {
+      "id": "x01",
+      "start_ms": 1796918573240,
+      "end_ms": 1796918581960,
+      "start_at": "19:02:53",
+      "end_at": "19:03:01",
+      "duration_s": 8.7,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        0,
+        1
+      ],
+      "type": "background",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Испанский текст без клиентского контекста (вопросов о товаре/цене), вероятно фоновая речь или видео."
+    }
+  ],
+  "coverage": {
+    "total_utterances": 2,
+    "covered": 2,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      1
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 1,
+    "duration_s": 2.6,
+    "segmentation_chunks": 1,
+    "resplit": {
+      "candidates": 0,
+      "done": 0
+    },
+    "merge": {
+      "pairs_checked": 0,
+      "done": 0
+    },
+    "rescan": {
+      "blocks": 0,
+      "found": 0
+    },
+    "classified_dialogs": 0,
+    "errors": []
+  }
+}

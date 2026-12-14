@@ -1,0 +1,181 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Армавир_ул_Советской_Армии_17/2026-12-09.json",
+    "sha256": "471b5cf0be45ce11f27da0a2120e1c23281b658838e789f00e39390ac10c8e9f",
+    "store": "г_Армавир_ул_Советской_Армии_177",
+    "store31": "г_Армавир_ул_Советской_Армии_17",
+    "date": "2026-12-09",
+    "status": "finalized",
+    "generated_at": "2026-12-14T12:53:20.072320+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 1,
+    "n_llm_calls": 4,
+    "duration_s": 14.4,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 149,
+    "total_words": 1871,
+    "unknown_share": 0.0518,
+    "n_sessions": 2
+  },
+  "dialogs": [
+    {
+      "id": "d05",
+      "start_ms": 1796831006080,
+      "end_ms": 1796831147440,
+      "start_at": "18:43:26",
+      "end_at": "18:45:47",
+      "duration_s": 141.4,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        147,
+        148
+      ],
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Продавец обращается к клиенту (или группе) с просьбой пройти опрос и информацией о сервисном обслуживании.",
+      "dialog_id": "d05",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Один спикер, монолог продавца с приглашением на опрос и сервис. Отсутствуют реплики клиента, признаки взаимодействия или завершения сделки. Это фоновая речь сотрудника.",
+      "speakers": {
+        "S1": 1.0
+      },
+      "n_utterances": 2,
+      "text_len": 210
+    }
+  ],
+  "non_dialog": [
+    {
+      "id": "x01",
+      "start_ms": 1796791588520,
+      "end_ms": 1796791665440,
+      "start_at": "07:46:28",
+      "end_at": "07:47:45",
+      "duration_s": 76.9,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        0,
+        4
+      ],
+      "type": "background",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Фоновые звуки/шум в начале записи, нет связного диалога."
+    },
+    {
+      "id": "x02",
+      "start_ms": 1796794975160,
+      "end_ms": 1796796798640,
+      "start_at": "08:42:55",
+      "end_at": "09:13:18",
+      "duration_s": 1823.5,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        5,
+        136
+      ],
+      "type": "employee",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Внутренний созвон/обсуждение сотрудников: разбор ошибок, чек-листы, дисциплина, обсуждение работы магазинов. Клиентов нет."
+    },
+    {
+      "id": "x03",
+      "start_ms": 1796802110280,
+      "end_ms": 1796802122040,
+      "start_at": "10:41:50",
+      "end_at": "10:42:02",
+      "duration_s": 11.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        137,
+        139
+      ],
+      "type": "unknown",
+      "confidence": 0.4,
+      "source": "segmentation",
+      "reason": "Обрывки речи после длинной паузы, ASR сильно искажен, контекст неясен (возможно, продолжение внутреннего разговора или фоновый шум)."
+    },
+    {
+      "id": "x04",
+      "start_ms": 1796804503880,
+      "end_ms": 1796829657400,
+      "start_at": "11:21:43",
+      "end_at": "18:20:57",
+      "duration_s": 25153.5,
+      "sessions": [
+        1,
+        2
+      ],
+      "utterance_range": [
+        140,
+        146
+      ],
+      "type": "background",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Фоновые обрывки речи и шум в течение длительного времени, нет явного диалога."
+    }
+  ],
+  "coverage": {
+    "total_utterances": 149,
+    "covered": 149,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      148
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 4,
+    "duration_s": 14.4,
+    "segmentation_chunks": 1,
+    "resplit": {
+      "candidates": 0,
+      "done": 0
+    },
+    "merge": {
+      "pairs_checked": 0,
+      "done": 0
+    },
+    "rescan": {
+      "blocks": 2,
+      "found": 0
+    },
+    "classified_dialogs": 1,
+    "errors": []
+  }
+}

@@ -26,6 +26,77 @@
       Автоматическим путём НЕ удаляются (сценарий 9 ТЗ).
       Откат: `git revert` 8 файлов (отчёт §2.2) или `SPOOL_SYNC_ENABLED=false`.
 
+- [ ] **live-diarization PRODUCTION (2026-12-13): 4 Nemotron в Compose, 20 магазинов 5×4, Kafka catch-up 12.11/12.12 + live-поток 12.13.**
+      DONE 13.12 ~01:40 MSK: (a) 4 nemotron-triton-1..4 задекларированы в главном
+      `docker-compose.yml` (якорь `x-nemotron-prod`; migration из проекта nemotron3
+      выполнена 01:35 MSK — down nemotron3 → up main, все 4 healthy, parakeet
+      18203 ready, `restart: unless-stopped`); (b) `config/live_diarization/
+      store_assignment.yaml` 5×4 + валидатор (гейт старта, exit 2) + volume :ro;
+      пиннинг NemotronPool по МАГАЗИНУ; (c) 20:00 MSK hard end (`end_of_day_reached`);
+      (d) TEST_STORES: discovery/kafka фильтры + очистка очередей (2882+147
+      cancelled, 9 store_days skipped) + JSON main_store → quarantine; (e)
+      `LIVE_PRIORITY_DAY=2026-12-11`; (f) pytest 69/69; (g) образ пересобран
+      (PyYAML); (h) сервис RUNNING: Kafka с committed 17 607 340, 400-ошибок 0,
+      ASR/Nemotron/finalize/merge работают (первый JSON: Лермонтов 12-01,
+      coverage 86.59%). Осталось:
+      (1) DONE 14.12 — catch-up вычищен: Kafka 5.63M событий (max offset
+      20 306 767), 0 ошибок «correlation ID», финализация 12.11 16/16,
+      12.12 15/15, 12.13 16/16 (из 20 магазинов 4 без клиентской машины);
+      синхронный разрыв 12-13 11:12:52–11:35:00 MSK во всех 16 магазинах
+      (~22 мин, возобновление ровно в 11:35 — централизованное событие на
+      стороне клиентов); МинВоды Московская: 3 разрыва > 5 мин (макс
+      ~3.75 ч); хронический «0 слов» (3–7 магазинов/день с 12.01,
+      клиентская сторона — не конвейер: ASR 681 мин done у Лермонтова);
+      (2) DONE 14.12 19:41 MSK — ЭТАП 9 PASS: `docker compose restart
+      live-diarization` — graceful (signal 15, exit 0), crash-recovery
+      global, гейт 20×4 sha256=8172faff3926, rejoin live-dd-v1, max offset
+      без регрессии (20 306 767), health :8028 → 200, 0 ошибок;
+      (3) DONE 14.12 — финальный отчёт: см. «Итог сессии 2026-12-14» в
+      `CURRENT_STATUS.md` (финализация, синхронный разрыв, МинВоды,
+      OOM-инцидент + чистка ~88 ГБ + triton-asr memcg-килл 17:10, OAD
+      29/29 DONE, ночное расписание, Этап 9 PASS);
+      (4) git: все правки 12–13.12 uncommitted (live-diarization/*,
+      docker-compose.yml, config/, docs) — коммит по решению;
+       (5) DONE 14.12 15:03 MSK — main_store-клиент остановлен: юнит
+       `audio-analytics-client.service` (user scope, `mic_client`, OOM-цикл)
+       `disable`'нут пользователем (symlink убран), клиент пал сам ~14:15 MSK,
+       user manager не работает; верифицировано по S3 (12.14: 111 сессий,
+       последняя 14:15:04) и Kafka-аудиту (последнее событие 14:17:38 MSK) —
+       новых main_store-событий нет.
+
+- [x] **Ночное расписание OAD (2026-12-14): offline-analysis-with-diarization ежесуточно в 00:30 MSK за вчера + catch-up 7 дней — DONE (2026-12-14).**
+      Запрос пользователя: отчёты OAD должны появляться на 8026 сами. Установлено:
+      daily-JSON live-diarization final'ятся ДО полуночи — конец дня 20:00 MSK
+      (`LIVE_DAY_HARD_END_HOUR`) + 30 мин тишины (`LIVE_DAY_IDLE_MS`); эмпирика
+      12.10–12.14: последнее аудио 19:31–19:36 MSK, JSON легли 19:28–20:00 MSK.
+      Реализация: (1) новый `offline_analysis_with_diarization/nightly.py` —
+      cron-обёртка: кандидаты = вчера (MSK) + `--catchup 7` дней, у которых есть
+      daily-JSON (тестовые стенды исключены); ready-gate (JSON-driven) на
+      каждый день — для КАЖДОГО магазина с daily-JSON строка `live.store_days`
+      `status='finalized'` (или 'skipped' — тестовый стенд) И `finalized_at`
+      старше 35 мин (день, переоткрытый поздним аудио, ждёт повторной
+      финализации); магазин БЕЗ JSON не блокирует день (категория
+      «без записей»); сопоставление БД↔каталог — `LEFT(store_id,31)`
+      (в БД полные store_id);
+      повторные проверки каждые 15 мин до 05:30 MSK; неготовый день НЕ
+      прогоняется (частичный JSON не должен стать канонической версией на 8026)
+      — в log ошибка + команда ручного допрогона; rc=3 (другой batch работает)
+      — ожидание освобождения; состояние запуска →
+      `/tmp/opencode/oad_nightly/last_run.json`. Прогон — штатный
+      `batch_run.main` (resumable: валидный result.json → SKIP; FAILED-магазины
+      пересобираются в пределах catch-up-окна). (2) `batch_run.py`: lock
+      перенесён в стабильный `/tmp/opencode/oad_batch/batch.lock`
+      (env `OAD_BATCH_LOCK`) — общий для ручных и ночных прогонов (один batch
+      одновременно). (3) crontab (developer): `30 0 * * * cd
+      /home/developer/devbox/audio_analytics && ./.venv/bin/python3 -m
+      offline_analysis_with_diarization.nightly >> /tmp/opencode/oad_nightly/cron.log
+      2>&1`; бэкап прежнего crontab — `/tmp/opencode/oad_nightly/crontab.bak-20261214`.
+      Верификация: `--check-only` 12.13 READY (16/16 finalized) / 12.14 NOT READY
+      (16 строк); lock-отказ на живом PID (батч 910386); `py_compile` OK; docker
+      в PATH cron. Первый автоматический прогон — 15.12 00:30 MSK (12.14 +
+      catch-up, вкл. 12.13 — daily-JSON есть, OAD-отчётов ещё нет).
+      Docs: `CURRENT_STATUS.md` (блок-квотация 2026-12-14 вверху).
+
 - [ ] **live-diarization 12-09: авто-финализация живого дня + завершение восстановления истории.**
       Сервис RUNNING (restart #6, ~15:52 UTC), live-day priority в claim, dupkeys=0.
       (a) Ждём реальной остановки записи 12-09 (19:14 UTC ещё пишется, 25 226 сессий)
@@ -328,6 +399,15 @@
     Файлы: `diarization_worker/streaming_diarization_worker.py`, `tests/test_diarization_timestamps.py`, `tests/test_streaming_diarization_integration.py`
 
 ## P1 (следующие — структура и стабильность качества)
+
+- [ ] **OOM-риск машины (14.12): аудит потребителей RAM — по решению пользователя.**
+      RAM 118/123 GiB, swap 23 GiB полон; ядро OOM-убивало main_store-клиент
+      (13.12 13:45, 13.13 13:17/13:29, 14.12 ~14:15) — клиент теперь
+      отключён (см. P0 live production, пункт (5)), но сам риск остаётся:
+      при следующем OOM-событии кандидат на kill — любой крупный процесс,
+      включая production-контейнеры. Аудит без вреда для production:
+      `ps -eo pid,rss,args --sort=-rss | head -30`, `docker stats --no-stream`,
+      `free -h`; решение (лимиты/убор/swap) — за пользователем.
 
 - [ ] **live-diarization 4 инстанса + Speaker Similarity (2026-12-12): АКТИВАЦИЯ по решению.**
       Кодовая база готова (CURRENT_STATUS, 2026-12-12): sequence-batching headers

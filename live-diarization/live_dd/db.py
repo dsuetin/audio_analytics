@@ -101,7 +101,11 @@ CREATE TABLE IF NOT EXISTS {s}.vad_sessions (
     pcm_sha256      TEXT,                     -- sha256 сконкатенированного PCM
     chunks_json     JSONB NOT NULL,           -- [{chunk_id,s3_key,size_bytes}]
     state           TEXT NOT NULL DEFAULT 'listed',
-                                              -- listed|closed|corrupt
+                                              -- listed|closed|corrupt|missing
+                                              -- missing — ТЕРМИНАЛЬНО:
+                                              -- S3-аудио стёрто retention
+                                              -- (NoSuchKey/нет директории);
+                                              -- retry отсутствует (2026-12-09)
     state_log       JSONB,                    -- state-переходы приложения
     origin          TEXT NOT NULL DEFAULT 's3',
                                                -- s3|kafka: как сессия узнана
@@ -313,31 +317,79 @@ class DB:
         self.dsn = cfg.pg_dsn()
         self.s = cfg.pg_schema
         self._local = threading.local()
+        self._open_lock = threading.Lock()
+        self._open_n = 0
+
+    def open_connections(self) -> int:
+        """Открытых thread-local соединений (health). Рост во времени =
+        утечка/churn (регрессия 2026-12-09: ~585 conn/s к postgres)."""
+        with self._open_lock:
+            return self._open_n
 
     # ---------------- соединения ----------------
-    def conn(self):
+    def _drop_conn(self) -> None:
+        """Явно закрыть соединение потока (без ожидания GC): GC-close
+        ставит локальный порт в TIME_WAIT на 60 с — при churn это и
+        истощает ephemeral-порты (регрессия 2026-12-09)."""
         c = getattr(self._local, "conn", None)
-        if c is not None and c.closed == 0:
+        self._local.conn = None
+        if c is not None:
+            with self._open_lock:
+                self._open_n = max(0, self._open_n - 1)
             try:
-                c.ping()
-            except Exception:  # noqa: BLE001 — мёртвый сокет
-                c = None
-            else:
-                try:
-                    if (c.get_transaction_status()
-                            == getattr(psycopg2.extensions,
-                                       "TRANSACTION_STATUS_INERROR", 3)):
-                        c.rollback()
-                except Exception:  # noqa: BLE001
-                    c = None
-        if c is None:
+                if c.closed == 0:
+                    c.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def conn(self):
+        """Thread-local соединение: создаётся ОДИН раз на поток и
+        переиспользуется. Регрессия 2026-12-09 (crash-loop сервиса):
+        c.ping() НЕ СУЩЕСТВУЕТ в psycopg2 2.9 (AttributeError на каждом
+        вызове) -> except сбрасывал кэш -> НОВОЕ TCP-соединение на КАЖДЫЙ
+        SQL-оператор + утечка старых сокетов -> ~585 conn/s ->
+        EADDRNOTAVAIL (исчерпание ephemeral-портов) -> смерть main-потока.
+        Теперь: локальная проверка состояния (без сети); мёртвый/закрытый
+        сокет закрывается явно и заменяется ОДНИМ новым соединением."""
+        def _new():
             c = psycopg2.connect(self.dsn, connect_timeout=10)
             c.autocommit = False
             self._local.conn = c
-        return c
+            with self._open_lock:
+                self._open_n += 1
+            return c
+        c = getattr(self._local, "conn", None)
+        if c is None or c.closed != 0:
+            if c is not None:  # закрыто сервером — освободить счётчик
+                with self._open_lock:
+                    self._open_n = max(0, self._open_n - 1)
+            return _new()
+        try:
+            # локальное состояние (без сети): сбросить несостоявшуюся
+            # транзакцию, чтобы она не отравила следующий оператор
+            if c.get_transaction_status() == getattr(
+                    psycopg2.extensions, "TRANSACTION_STATUS_INERROR", 3):
+                c.rollback()
+            return c
+        except Exception:  # noqa: BLE001 — мёртвый сокет
+            self._local.conn = None
+            with self._open_lock:
+                self._open_n = max(0, self._open_n - 1)
+            return _new()
 
     def tx(self, sql: str, params: tuple = ()):
-        """Один statement в транзакции; commit; fetchall при наличии."""
+        """Один statement в транзакции; commit; fetchall при наличии.
+        Регрессия 2026-12-09: мёртвый сокет (рестарт/сеть) — соединение
+        сбрасывается ЯВНО (без слепого retry оператора); все циклы сервиса
+        опрашивающие (5-30 c) самоисцеляются следующим опросом."""
+        try:
+            return self._tx_once(sql, params)
+        except (psycopg2.OperationalError,
+                psycopg2.InterfaceError):
+            self._drop_conn()
+            raise
+
+    def _tx_once(self, sql: str, params: tuple = ()):
         conn = self.conn()
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) \
                 as cur:
@@ -348,19 +400,29 @@ class DB:
 
     def tx_count(self, sql: str, params: tuple = ()) -> int:
         """Один statement в транзакции; commit; rowcount (claim-UPDATE)."""
-        conn = self.conn()
-        with conn.cursor() as cur:
-            cur.execute(sql, params)
-            n = cur.rowcount
-        conn.commit()
-        return n
+        try:
+            conn = self.conn()
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                n = cur.rowcount
+            conn.commit()
+            return n
+        except (psycopg2.OperationalError,
+                psycopg2.InterfaceError):
+            self._drop_conn()
+            raise
 
     def tx_many(self, sql: str, seq_params: List[tuple]) -> None:
-        conn = self.conn()
-        with conn.cursor() as cur:
-            psycopg2.extras.execute_batch(cur, sql, seq_params,
-                                          page_size=200)
-        conn.commit()
+        try:
+            conn = self.conn()
+            with conn.cursor() as cur:
+                psycopg2.extras.execute_batch(cur, sql, seq_params,
+                                              page_size=200)
+            conn.commit()
+        except (psycopg2.OperationalError,
+                psycopg2.InterfaceError):
+            self._drop_conn()
+            raise
 
     def tx_multi(self, stmts: List[tuple]) -> None:
         """Несколько statements в ОДНОЙ транзакции (commit в конце)."""
@@ -371,8 +433,15 @@ class DB:
                 for sql, params in stmts:
                     cur.execute(sql, params)
             conn.commit()
+        except (psycopg2.OperationalError,
+                psycopg2.InterfaceError):
+            self._drop_conn()
+            raise
         except Exception:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001 — сокет мог умереть
+                self._drop_conn()
             raise
 
     @contextmanager
@@ -385,8 +454,15 @@ class DB:
                     as cur:
                 yield cur
             conn.commit()
+        except (psycopg2.OperationalError,
+                psycopg2.InterfaceError):
+            self._drop_conn()
+            raise
         except Exception:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001 — сокет мог умереть
+                self._drop_conn()
             raise
 
     def fetch(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
@@ -430,11 +506,20 @@ class DB:
     # ---------------- helpers ----------------
     def event(self, event: str, store_id: str | None = None,
               day: str | None = None, **detail) -> None:
+        """Диагностическое событие. Регрессия 2026-12-09: НЕ БРОСАЕТ —
+        вызывается из except-обработчиков ВСЕХ потоков (kafka, merge,
+        asr/nem, discovery, main); ошибка БД внутри обработчика ронила
+        поток kafka-consumer и main (crash-loop сервиса). Событие —
+        диагностика: потерять запись допустимо, умереть — нет."""
         import json
-        self.tx(
-            f"INSERT INTO {self.s}.events (store_id, day, event, detail) "
-            f"VALUES (%s,%s,%s,%s)",
-            (store_id, day, event, json.dumps(detail, ensure_ascii=False)))
+        try:
+            self.tx(
+                f"INSERT INTO {self.s}.events (store_id, day, event, detail) "
+                f"VALUES (%s,%s,%s,%s)",
+                (store_id, day, event, json.dumps(detail, ensure_ascii=False)))
+        except Exception as e:  # noqa: BLE001
+            log.warning("db.event %s: событие не записано: %s",
+                        event, str(e)[:200])
 
     def kv_get(self, k: str) -> Optional[Any]:
         r = self.fetch_one(f"SELECT v FROM {self.s}.kv WHERE k=%s", (k,))

@@ -1,0 +1,234 @@
+[
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Армавир_ул_Советской_Армии_17",
+    "duration_min": 0.2,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T12:53:20.279660+00:00",
+    "key": "2026-12-09/г_Армавир_ул_Советской_Армии_17"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Ессентуки_ул_Володарского_27",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T12:53:20.324891+00:00",
+    "key": "2026-12-09/г_Ессентуки_ул_Володарского_27"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Ессентуки_ул_Первомайская_85",
+    "duration_min": 22.8,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T13:16:08.155471+00:00",
+    "key": "2026-12-09/г_Ессентуки_ул_Первомайская_85"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Кисловодск_ул_40_лет_Октября_",
+    "duration_min": 24.6,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T13:40:46.819533+00:00",
+    "key": "2026-12-09/г_Кисловодск_ул_40_лет_Октября_"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Кисловодск_ул_Чапаева_71А",
+    "duration_min": 1.2,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T13:41:56.375643+00:00",
+    "key": "2026-12-09/г_Кисловодск_ул_Чапаева_71А"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Лермонтов_пр_Лермонтова_д17",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T13:41:56.510227+00:00",
+    "key": "2026-12-09/г_Лермонтов_пр_Лермонтова_д17"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Минеральные_Воды_ул_Московска",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T13:41:56.532544+00:00",
+    "key": "2026-12-09/г_Минеральные_Воды_ул_Московска"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Новокубанск_ул_Первомайская",
+    "duration_min": 84.6,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T15:06:30.272477+00:00",
+    "key": "2026-12-09/г_Новокубанск_ул_Первомайская"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Пятигорск_Бештаугорское_шоссе",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T15:06:32.948472+00:00",
+    "key": "2026-12-09/г_Пятигорск_Бештаугорское_шоссе"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Пятигорск_ул_Калинина_299",
+    "duration_min": 8.7,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T15:15:14.773642+00:00",
+    "key": "2026-12-09/г_Пятигорск_ул_Калинина_299"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Пятигорск_ул_Коллективная_26А",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T15:15:14.851663+00:00",
+    "key": "2026-12-09/г_Пятигорск_ул_Коллективная_26А"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Пятигорск_ул_Мира_201а_строен",
+    "duration_min": 2.5,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T15:17:43.160292+00:00",
+    "key": "2026-12-09/г_Пятигорск_ул_Мира_201а_строен"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Пятигорск_ул_Первомайская_34",
+    "duration_min": 35.5,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T15:53:14.911025+00:00",
+    "key": "2026-12-09/г_Пятигорск_ул_Первомайская_34"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Ставрополь_ул._Доваторцев_62_",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T15:53:14.947523+00:00",
+    "key": "2026-12-09/г_Ставрополь_ул._Доваторцев_62_"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_г_Ставрополь_ул_50_лет_ВЛКСМ_43",
+    "duration_min": 8.1,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:01:21.668174+00:00",
+    "key": "2026-12-09/г_Ставрополь_ул_50_лет_ВЛКСМ_43"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_п_Иноземцево_ул_Гагарина_2Е_(УТ",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:01:21.720332+00:00",
+    "key": "2026-12-09/п_Иноземцево_ул_Гагарина_2Е_(УТ"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-09_ст_Ессентукская_ул_Гагарина_5Д",
+    "duration_min": 1.9,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:03:14.788065+00:00",
+    "key": "2026-12-09/ст_Ессентукская_ул_Гагарина_5Д"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Армавир_ул_Советской_Армии_17",
+    "duration_min": 0.2,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:03:25.932304+00:00",
+    "key": "2026-12-10/г_Армавир_ул_Советской_Армии_17"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Армавир_ул_Советской_Армии_37",
+    "duration_min": 3.8,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:07:15.615061+00:00",
+    "key": "2026-12-10/г_Армавир_ул_Советской_Армии_37"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Ессентуки_ул_Володарского_27",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:07:15.676888+00:00",
+    "key": "2026-12-10/г_Ессентуки_ул_Володарского_27"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Ессентуки_ул_Первомайская_85",
+    "duration_min": 4.3,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:11:34.648135+00:00",
+    "key": "2026-12-10/г_Ессентуки_ул_Первомайская_85"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Кисловодск_ул_40_лет_Октября_",
+    "duration_min": 4.9,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:16:31.516401+00:00",
+    "key": "2026-12-10/г_Кисловодск_ул_40_лет_Октября_"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Лермонтов_пр_Лермонтова_д17",
+    "duration_min": 4.4,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:20:57.938753+00:00",
+    "key": "2026-12-10/г_Лермонтов_пр_Лермонтова_д17"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Минеральные_Воды_ул_Московска",
+    "duration_min": 2.2,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:23:11.935377+00:00",
+    "key": "2026-12-10/г_Минеральные_Воды_ул_Московска"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Пятигорск_ул_Калинина_299",
+    "duration_min": 7.3,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:30:28.988210+00:00",
+    "key": "2026-12-10/г_Пятигорск_ул_Калинина_299"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Пятигорск_ул_Мира_201а_строен",
+    "duration_min": 1.3,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:31:49.732750+00:00",
+    "key": "2026-12-10/г_Пятигорск_ул_Мира_201а_строен"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Ставрополь_ул._Доваторцев_62_",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:31:49.771027+00:00",
+    "key": "2026-12-10/г_Ставрополь_ул._Доваторцев_62_"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_г_Ставрополь_ул_50_лет_ВЛКСМ_43",
+    "duration_min": 5.2,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:37:03.347914+00:00",
+    "key": "2026-12-10/г_Ставрополь_ул_50_лет_ВЛКСМ_43"
+  },
+  {
+    "status": "DONE",
+    "out_dir": "offline_analysis_with_diarization/output/2026-12-10_ст_Ессентукская_ул_Гагарина_5Д",
+    "duration_min": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+    "updated_at": "2026-12-14T16:37:05.973046+00:00",
+    "key": "2026-12-10/ст_Ессентукская_ул_Гагарина_5Д"
+  }
+]

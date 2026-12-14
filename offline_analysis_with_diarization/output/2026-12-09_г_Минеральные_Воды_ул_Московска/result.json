@@ -1,0 +1,70 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Минеральные_Воды_ул_Московска/2026-12-09.json",
+    "sha256": "99f7764cfd1dc37606e10b81455e861018113c0f97624a61f684ef587bb95a89",
+    "store": "г_Минеральные_Воды_ул_Московская_д_29_6",
+    "store31": "г_Минеральные_Воды_ул_Московска",
+    "date": "2026-12-09",
+    "status": "finalized",
+    "generated_at": "2026-12-14T13:41:56.528977+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 0,
+    "n_llm_calls": 0,
+    "duration_s": 0.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 0,
+    "total_words": 0,
+    "unknown_share": 0.0,
+    "n_sessions": 0
+  },
+  "dialogs": [],
+  "non_dialog": [],
+  "coverage": {
+    "total_utterances": 0,
+    "covered": 0,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      0
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 0,
+    "duration_s": 0.0,
+    "segmentation_chunks": 0,
+    "resplit": {
+      "candidates": 0,
+      "done": 0
+    },
+    "merge": {
+      "pairs_checked": 0,
+      "done": 0
+    },
+    "rescan": {
+      "blocks": 0,
+      "found": 0
+    },
+    "classified_dialogs": 0,
+    "errors": []
+  }
+}

@@ -438,22 +438,30 @@ def _sync_open_block_minutes(db: DB, cfg: Config, store: str, day: str,
                      DO NOTHING""",
                 (store, day, seq, no))
             continue
-        exists = db.fetch_one(
-            f"SELECT status FROM {s}.minutes WHERE store_id=%s AND day=%s "
-            f"AND session_seq=%s AND minute_no=%s",
-            (store, day, seq, no))
-        if exists is None:
-            db.tx(
-                f"""INSERT INTO {s}.minutes
-                     (store_id, day, session_seq, minute_no, block_seq,
-                      wall_start_ms, wall_end_ms, duration_ms, partial,
-                      fragments, status)
-                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,false,%s,'planned')""",
-                (store, day, seq, no, blk_row["block_seq"],
-                 int(frag["sessions"][0]["wall_start_ms"]),
-                 int(frag["sessions"][-1]["wall_end_ms"]),
-                 int(frag["end_local_ms"] - frag["start_local_ms"]),
-                 _json(frag)))
+        # Регрессия 2026-12-09 (minutes_pkey): был exists-проверка +
+        # голый INSERT (TOCTOU при конкурентном close_block из
+        # finalize_poll -> duplicate key ИЛИ тихое затирание fragments
+        # более старым снимком). Теперь — тот же защищённый upsert, что
+        # в close_block: конфликт не падает, строка 'planned'
+        # перезаписывается более полным снимком fragments, 'completed'
+        # не трогается (identity/reuse решит воркер).
+        db.tx(
+            f"""INSERT INTO {s}.minutes
+                  (store_id, day, session_seq, minute_no, block_seq,
+                   wall_start_ms, wall_end_ms, duration_ms, partial,
+                   fragments, status)
+                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s,false,%s,'planned')
+                  ON CONFLICT (store_id, day, session_seq, minute_no)
+                  DO UPDATE SET fragments=EXCLUDED.fragments,
+                                duration_ms=EXCLUDED.duration_ms,
+                                partial=EXCLUDED.partial,
+                                updated_at=now()
+                  WHERE minutes.status='planned'""",
+            (store, day, seq, no, blk_row["block_seq"],
+             int(frag["sessions"][0]["wall_start_ms"]),
+             int(frag["sessions"][-1]["wall_end_ms"]),
+             int(frag["end_local_ms"] - frag["start_local_ms"]),
+             _json(frag)))
         _enqueue_asr(db, store, day, seq, no)
 
 

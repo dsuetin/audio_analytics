@@ -1,9 +1,17 @@
-"""live_dd.finalize — конец дня (30 мин тишины) + daily JSON.
+"""live_dd.finalize — конец дня + daily JSON.
 
-Правило конца дня (зафиксировано): НЕ календарное время, а
-LIVE_DAY_IDLE_MS (30 минут) БЕЗ нового S3-аудио для магазина.
-Последняя активность = last_audio_wall_ms store_days (обновляется на
-каждую спланированную VAD-сессию).
+Правила конца дня (зафиксированы):
+  (a) LIVE_DAY_IDLE_MS (30 минут) БЕЗ нового S3-аудио для магазина.
+      Последняя активность = last_audio_wall_ms store_days (обновляется
+      на каждую спланированную VAD-сессию);
+  (b) АБСОЛЮТНЫЙ конец дня (2026-12-13): LIVE_DAY_HARD_END_HOUR
+      (default 20:00 MSK, LIVE_TIMEZONE) — день завершается
+      ПРИНУДИТЕЛЬНО (закрытие сессий/sequence_end, daily JSON,
+      checkpoint) независимо от idle. Ден определяется автоматически
+      (LIVE_TIMEZONE), хардкода дат НЕТ; сервис НЕ останавливается,
+      следующий день — автоматически. Аудио после 20:00 (если появится)
+      — повторное открытие дня, JSON перезаписывается при следующей
+      финализации (полный день: старые + новые сессии).
 
 Финализация store+day:
   1. закрыть все open-сессии (close_session — закрывает open-блок,
@@ -33,13 +41,29 @@ import os
 import time
 from typing import Dict, List, Optional, Tuple
 
-from .config import Config
+from .config import Config, day_hard_end_ms
 from .db import DB
 from .planner import close_session
 from .spool import store31
 from .wavutil import WAV_HDR
 
 log = logging.getLogger("ld.finalize")
+
+
+def end_of_day_reached(now_ms: int, day: str, last_audio_wall_ms,
+                       cfg: Config) -> bool:
+    """Правило конца дня для store+day (чистая функция, unit-testable):
+    True — финализация допустима:
+      (a) >= LIVE_DAY_IDLE_MS БЕЗ нового S3-аудио, ИЛИ
+      (b) now >= абсолютный конец дня (LIVE_DAY_HARD_END_HOUR, default
+          20:00 MSK) — принудительно (задача 2026-12-13).
+    last_audio_wall_ms is None — аудио не было: правило НЕ останавливает
+    (readiness-проверка без блоков не пройдёт)."""
+    if last_audio_wall_ms is None:
+        return True
+    if now_ms - int(last_audio_wall_ms) >= cfg.day_idle_ms:
+        return True
+    return now_ms >= day_hard_end_ms(day, cfg.tz, cfg.day_hard_end_h)
 
 
 def _day_ready(db: DB, store: str, day: str) -> bool:
@@ -82,10 +106,9 @@ def finalize_store_day(db: DB, cfg: Config, s3, store: str, day: str,
         return False
     if sd["status"] == "finalized" and not force:
         return False
-    last = sd.get("last_audio_wall_ms")
-    if last is not None and not force:
-        if now_ms - int(last) < cfg.day_idle_ms:
-            return False
+    if not force and not end_of_day_reached(
+            now_ms, day, sd.get("last_audio_wall_ms"), cfg):
+        return False
 
     # 1) закрыть open-сессии
     for srow in db.fetch(
@@ -132,12 +155,24 @@ def finalize_store_day(db: DB, cfg: Config, s3, store: str, day: str,
     return True
 
 
-def finalize_poll(db: DB, cfg: Config, s3) -> List[Tuple[str, str]]:
+def finalize_poll(db: DB, cfg: Config, s3,
+                  busy: Optional[set] = None) -> List[Tuple[str, str]]:
+    """busy — дни, которые СЕЙЧАС планирует другой поток (catch-up/
+    reconcile; тот же shared-set, что и discovery). Регрессия 2026-12-09:
+    finalize по дню, который планируют, гонится с планером за одними и
+    теми же минутами open-блока: close_block (upsert) vs
+    _sync_open_block_minutes (был голый INSERT) -> duplicate key
+    minutes_pkey ИЛИ тихое затирание fragments более старым снимком
+    (30 с аудио сессии терялись из ASR-входа). Для прошедших дней
+    idle-проверка ВСЕГДА проходит, поэтому без busy-фильтра финализация
+    конкурентного дня запускалась каждый poll (30 c)."""
     out = []
     for r in db.fetch(
             f"SELECT store_id, day, last_audio_wall_ms "
             f"FROM {db.s}.store_days WHERE status='active'"):
         if r["last_audio_wall_ms"] is None:
+            continue
+        if busy is not None and r["day"] in busy:
             continue
         try:
             if finalize_store_day(db, cfg, s3, r["store_id"], r["day"]):

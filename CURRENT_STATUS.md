@@ -2,6 +2,77 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
+> **Ночное расписание OAD (зафиксировано 2026-12-14): daily-JSON live-diarization
+> final'ятся ДО полуночи** (конец дня 20:00 MSK `LIVE_DAY_HARD_END_HOUR` + 30 мин
+> тишины `LIVE_DAY_IDLE_MS`; эмпирика 12.10–12.14 — последнее аудио 19:31–19:36 MSK),
+> поэтому cron 00:30 MSK прогоняет offline-analysis-with-diarization за вчера +
+> catch-up 7 дней: crontab (developer) ->
+> `.venv/bin/python3 -m offline_analysis_with_diarization.nightly` (новый
+> `offline_analysis_with_diarization/nightly.py`): ready-gate (JSON-driven) —
+> для КАЖДОГО магазина с daily-JSON строка `live.store_days`
+> `status='finalized'` (или 'skipped' — тестовый стенд) И `finalized_at`
+> старше 35 мин (день, переоткрытый поздним аудио, ждёт повторной
+> финализации); магазин БЕЗ JSON не блокирует день (категория «без записей»);
+> повторные
+> проверки каждые 15 мин до 05:30 MSK; неготовый день НЕ прогоняется (частичный
+> JSON не становится канонической версией на 8026) — в log команда ручного
+> допрогона; rc=3 (другой batch) — ожидание. Прогон — штатный `batch_run.main`
+> (resumable: валидные result.json SKIP, FAILED подхватываются catch-up'ом до
+> 7 дней). `batch_run.py`: lock перенесён в стабильный
+> `/tmp/opencode/oad_batch/batch.lock` (env `OAD_BATCH_LOCK`), общий для ручных
+> и ночных прогонов. Лог: `/tmp/opencode/oad_nightly/cron.log`; состояние
+> запуска — `/tmp/opencode/oad_nightly/last_run.json`. Сопоставление
+> БД↔каталоги — по `LEFT(store_id,31)` (в `live.store_days` — полные
+> store_id 32+ зн., каталог — store31). Проверено 14.12 18:46:
+> `--check-only` 12.06…12.13 — все READY (12-10 не блокирует магазин
+> Пятигорск Коллективная 26А — строка 'active' без JSON); 12.14 NOT READY
+> (Лермонтов 'active' — ранняя финализация 09:41 + переоткрытие, JSON
+> частичный); lock-отказ на живом PID. Первый автоматический прогон —
+> 15.12 00:30 MSK (12.14 + catch-up, вкл. 12.13 — daily-JSON есть,
+> OAD-отчётов ещё нет).
+> **live-diarization: PRODUCTION-RUN с 2026-12-13 01:40 MSK (4 Nemotron GPU1, Kafka
+> live-dd-v1, catch-up 12.11/12.12 + live-поток).** Сервис `live-diarization`
+> RUNNING (health ok, `restart: unless-stopped`): (1) 4 инстанса Nemotron
+> **мigrated из проекта nemotron3 в главный `docker-compose.yml`** (якорь
+> `x-nemotron-prod`, services nemotron-triton-1..4, порты 18203/18206/18209/18212,
+> GPU1 UUID GPU-f56e8753-…, cpuset 0,1,8,9/2,3,10,11/4,5,12,13/6,7,14,15,
+> `restart: unless-stopped`, healthcheck `/v2/models/<model>/ready`); одноразовая
+> миграция 13.12 ~01:35 MSK (down nemotron3 → up main, простой ~40 с, live-контур
+> не работал — без потерь); GPU0 не тронут. (2) Закрепление 20 магазинов 5×4 —
+> `config/live_diarization/store_assignment.yaml` (гейт старта: `from_env()` грузит
+> и валидирует; невалиден → exit 2, обработка не запускается); пиннинг `NemotronPool`
+> — по МАГАЗИНУ (hash-fallback только для неизвестных магазинов); volume
+> `./config:/app/config:ro` + `LIVE_STORE_ASSIGNMENT_YAML`. (3) Конец дня: 30 мин
+> тишины ИЛИ **20:00 MSK** (`LIVE_DAY_HARD_END_HOUR=20`, `end_of_day_reached()` —
+> чистая функция; сервис НЕ останавливается). (4) TEST_STORES (main_store/
+> first_store/test_PC/test_store): discovery пропускает (`skipped_test`), kafka
+> фиксирует событие в `kafka_events` (аудит+дедуп) без индексации; очередь
+> очищена (2882 q_asr + 147 q_nemotron cancelled, 9 store_days → skipped),
+> старый JSON `main_store/2026-11-30.json` → `reports/diarization_daily_quarantine/`.
+> (4b) ВАЖНО: `main_store` — фоновый тестовый клиент (default STORE_ID) на
+> ЭТОЙ машине: systemd user-сервис `audio-analytics-client.service`
+> (`~/.config/systemd/user/`, `python -m autorun.common.mic_client`,
+> `STORE_ID=main_store` из `autorun/.env`) → VAD → S3+Kafka. Объём: 12.13 —
+> 493 сессии, 12.12 — 1774. В обработку/отчёты НЕ попадает (постоянное
+> правило «Тестовые стенды» в AGENTS.md).
+> **ОСТАНОВЛЕН 14.12**: клиент пал сам ~14:15 MSK (последняя сессия
+> `20261214-141504…`, обрезанная — 11 чанков; OOM-цикл: RAM 118/123 GiB,
+> swap полон, ядро убивало 13.12/13.13/14.12), user manager при этом не
+> работает → автоматических рестартов нет; 14.12 15:03 MSK пользователь
+> выполнил `systemctl --user disable` (symlink в `default.target.wants`
+> убран — автозапуск при следующем входе отключён). Верифицировано 15:07 MSK:
+> S3 12.14 = 111 сессия (последняя 14:15:04), Kafka-аудит `kafka_events` —
+> последние main_store-события 14:17:38 MSK, новых не появляется. Юнит-файл
+> сохранён (можно включить обратно).
+> (5) Catch-up: `LIVE_PRIORITY_DAY=2026-12-11` (окно 12.11–12.12 tier-1; старше —
+> tier-2 без новых задач); Kafka старт с committed offset 17 607 340
+> (13.12 02:44: LAG 1 815 322), дедуп по PK `(topic,partition,offset)`;
+> 400 «correlation ID» = 0 (sequence-headers работают). (6) 5 магазинов из 20
+> БЕЗ аудио за 12.12 (Ессентуки Октябрьская 294, МинВоды Гагарина 73А, МинВоды
+> Московская 29_6, Пятигорск Бештаугорское 4, Пятигорск Первомайская 34) —
+> категория «без записей» в итоговом отчёте. pytest 69/69 (42 база + 27 новых:
+> валидатор закрепления, 20:00, TEST_STORES, пиннинг по магазину). Образ
+> `audio_analytics-live-diarization:1.0` пересобран (PyYAML).
 > **live-diarization: архитектура 4 инстансов GPU1 + Speaker Similarity в проекте (2026-12-12):
 > кодовая база ГОТОВА, контейнеры НЕ запущены, production не тронут.**
 > (1) `live_dd` переработан под 4 Nemotron-инстанса (sequence_batching):
@@ -1769,6 +1840,86 @@
 > (JS-fix страницы: SyntaxError в тернарнике; URL без `/session/`; guard кнопки до
 > загрузки; 30/30). 2026-11-12 18:40 MSK (PF-rollout: `diarization_online_pf`
 > персистентно смонтирована в Triton + автозагрузка; страница `:8010` 30/30; logging).
+
+## Итог сессии 2026-12-14 (финализация 12.11–12.13; OAD 8026 за 09/10.12; ночное расписание OAD; Этап 9 restart; OOM-инцидент и чистка)
+
+### Задача
+Закрыть задачи 12–14.12: отчёты OAD (offline-analysis-with-diarization) за
+09.12 и 10.12 на стенде 8026; ночное расписание OAD «в полночь» с
+гарантией готовности daily-JSON; Этап 9 (restart live-diarization);
+финальный отчёт.
+
+### Финализация дней (live.store_days)
+- 12.11 — 16/16 finalized (09:44 MSK 12-13), 12.12 — 15/15 (18:49 MSK 12-13),
+  12.13 — 16/16 (20:00 MSK 12-13; из 20 магазинов 4 без клиентской машины:
+  Ессентуки Октябрьская 294, МинВоды Гагарина 73А, Пятигорск Бештаугорское
+  шоссе 4, Пятигорск Первомайская 34).
+- **Синхронный разрыв 12-13**: в окне 11:12–11:35 MSK у ВСЕХ 16 магазинов
+  аудио обрывается 11:12:52–11:13:13 и возобновляется ровно 11:35:00
+  (~22 мин, покрытие окна 52–73 c/1380 c); у 2 магазинов (Калинина 299,
+  50 лет ВЛКСМ 43А) окно перекрыто плотнее (221–229 c). Сигнатура —
+  централизованное событие на стороне клиентов (сеть/питание), не
+  конвейера.
+- МинВоды Московская 12-13: 3 разрыва > 5 мин, максимум ~3.75 ч
+  (13498 s), coverage 82.34%, 8097 слов.
+- Хронический паттерн «0 слов» (3–7 магазинов в день с 12.01, клиентская
+  сторона — нет/мало аудио, не конвейер): 12-13 — 6 магазинов n_words=0 +
+  2 около нуля (Лермонтов 17 слов / 16 сессий; Советской Армии 17 — 14 слов);
+  ASR при этом отработал (Лермонтов: 681 мин done, parakeet_ultra@v1).
+
+### OOM-инцидент и чистка (14.12)
+- llama-server-8081 (offline LLM, GPU0) был в цикле OOM-рестартов
+  (RestartCount=15, глобальные OOM-киллы до 15:40 MSK); чистка освободила
+  ~88 ГБ (MemAvailable 8.7 → 71+ ГБ). После чистки глобальных OOM нет,
+  llama-8081 Up с 15:40 MSK.
+- Новый (memcg-скальный, не глобальный): 17:10 MSK OOM-килл
+  **triton-asr** (ASR parakeet, лимит контейнера, shmem ~1.6 ГБ) —
+  docker auto-restart, контейнер running; Nemotron 4×GPU1 не затронуты.
+  MemAvailable к вечеру 72–74 ГБ.
+
+### OAD 8026: отчёты за 09.12 / 10.12
+- Батч `batch_run.py --dates 2026-12-09,2026-12-10`: **29/29 DONE, 0 failed
+  за 224 мин** (prompt-снапшоты в каталогах прогонов).
+- Реестр 8026: 06.12 / 09.12 / 10.12; 09.12 — 17 магазинов, 10.12 — 12;
+  merged XLSX `?date=`: 17 и 12 листов (имена store31); date-view по
+  умолчанию; version-контракт `?version=`/EMBED сохранён.
+- 8025 не тронут (200 OK, PID 1168871).
+
+### Ночное расписание OAD (задача пользователя, DONE 14.12)
+- Доказано, что daily-JSON final'ятся **до полуночи**: конец дня
+  20:00 MSK (`LIVE_DAY_HARD_END_HOUR`) + 30 мин тишины; эмпирика
+  12.10–12.14 — последнее аудио 19:31–19:36 MSK.
+- Новый `offline_analysis_with_diarization/nightly.py` + crontab
+  `30 0 * * *`: кандидаты = вчера (MSK) + catch-up 7 дней с daily-JSON
+  (тестовые стенды исключены); ready-gate JSON-driven: для каждого
+  магазина с JSON строка `live.store_days` `finalized` (или `skipped`) и
+  `finalized_at` старше 35 мин; магазин без JSON не блокирует; повторные
+  проверки 15 мин до 05:30 MSK; неготовый день не прогоняется (в log —
+  команда ручного допрогона); rc=3 (чужой batch) — ожидание. Сопоставление
+  БД↔каталог — `LEFT(store_id,31)`.
+- `batch_run.py`: lock → `/tmp/opencode/oad_batch/batch.lock`
+  (env `OAD_BATCH_LOCK`), общий для ручных и ночных прогонов.
+- Проверено: `--check-only` 12.06…12.13 — все READY; 12.14 — NOT READY
+  (Лермонтов: ранняя финализация 09:41 по 30-мин тишине + переоткрытие —
+  JSON частичный, до 20:00 это корректное поведение); lock-отказ на живом
+  PID; docker в PATH cron. Первый автопрогон — 15.12 00:30 MSK.
+
+### Этап 9: `docker compose restart live-diarization` (19:41 MSK) — PASS
+Graceful shutdown (signal 15, exit 0) → crash-recovery (scope=global) →
+гейт закрепления 20×4 (sha256=8172faff3926, hard end 20:00 MSK) → rejoin
+Kafka live-dd-v1 → max offset 20 306 767 (5.63M событий) без регрессии;
+health :8028 → 200; 0 ошибок (все 9 совпадений «error» — строки
+discovery `errors=0`).
+
+### Не тронуты
+8025; 4 инстанса Nemotron GPU1 и их конфиг; LLM-конфиг offline
+(qwen3.8:27b, 131072/128000, workers=1); raw `transcript_report_*.xlsx`;
+TEST_STORES; VAD 30 c / чанк 150 мс.
+
+### Где лежит
+`offline_analysis_with_diarization/nightly.py` (новое), `batch_run.py`
+(lock), `output/batch_status.json` (29 DONE), `/tmp/opencode/oad_nightly/`
+(cron.log, last_run.json, crontab.bak-20261214), crontab (developer).
 
 ## Итог сессии 2026-12-07 (reproduce_daily_report: функция побайтового воспроизведения + корневая причина зависания 12-04 + Compose-аудит SE-AGCNet/MossFormer2)
 

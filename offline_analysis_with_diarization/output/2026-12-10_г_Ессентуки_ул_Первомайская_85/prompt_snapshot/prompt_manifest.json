@@ -1,0 +1,9 @@
+{
+  "name": "oad-prompts",
+  "version": "63b36f73e584ae27",
+  "sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44",
+  "source": "offline_analysis_with_diarization/prompts.py",
+  "created_at": "2026-12-14T16:11:34.647360+00:00",
+  "parent_version": null,
+  "changes": "batch 2026-12-09/2026-12-10 (штатный механизм run.py)"
+}

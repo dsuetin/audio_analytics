@@ -1,0 +1,1118 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Пятигорск_ул_Мира_201а_строен/2026-12-09.json",
+    "sha256": "05a88aca3dd0a8eceb730457205d1e205e22e93f6f82dac756187716c34f121e",
+    "store": "г_Пятигорск_ул_Мира_201а_строение_1",
+    "store31": "г_Пятигорск_ул_Мира_201а_строен",
+    "date": "2026-12-09",
+    "status": "finalized",
+    "generated_at": "2026-12-14T15:17:43.145578+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 2,
+    "n_llm_calls": 48,
+    "duration_s": 148.0,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 1347,
+    "total_words": 9935,
+    "unknown_share": 0.0435,
+    "n_sessions": 1
+  },
+  "dialogs": [
+    {
+      "id": "d01",
+      "start_ms": 1796794781400,
+      "end_ms": 1796794819000,
+      "start_at": "08:39:41",
+      "end_at": "08:40:19",
+      "duration_s": 37.6,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        0,
+        4
+      ],
+      "type": "dialog",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Клиент звонит/обращается по вопросу корпоративного отдела, продавец объясняет, что помочь не может.",
+      "dialog_id": "d01",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Один слышимый спикер (S1) ведет телефонный разговор, направляя клиента в другой отдел ('корподел'). Отсутствуют признаки присутствия клиента в магазине или взаимодействия с продавцом на месте.",
+      "speakers": {
+        "S1": 0.75,
+        "S?": 0.25
+      },
+      "n_utterances": 5,
+      "text_len": 254
+    },
+    {
+      "id": "d05",
+      "start_ms": 1796797507560,
+      "end_ms": 1796797524360,
+      "start_at": "09:25:07",
+      "end_at": "09:25:24",
+      "duration_s": 16.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        174,
+        176
+      ],
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Клиент звонит, спрашивает наличие АКБ 70Ач, продавец отвечает, что нет.",
+      "dialog_id": "d05",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Один слышимый спикер (S1), контекст телефонного разговора (приветствие, уточнение наличия товара, отказ). По правилу 6 это рабочий разговор сотрудника, а не визит клиента.",
+      "speakers": {
+        "S1": 1.0
+      },
+      "n_utterances": 3,
+      "text_len": 117
+    },
+    {
+      "id": "d06",
+      "start_ms": 1796797711360,
+      "end_ms": 1796797909320,
+      "start_at": "09:28:31",
+      "end_at": "09:31:49",
+      "duration_s": 198.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        177,
+        198
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Клиент звонит, выбирает АКБ для Семерки, обсуждает цены, полярность и оплату через корпоративный отдел.",
+      "dialog_id": "d06",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.75,
+      "class_reason": "Продавец консультирует клиента по моделям АКБ (Crossgate, Insula) и ценам. Обсуждается оплата через корпоративный отдел, но в тексте нет акта оплаты (сумма к оплате, способ, подтверждение). Клиент ушел без завершения сделки в магазине.",
+      "speakers": {
+        "S1": 0.937,
+        "S?": 0.063
+      },
+      "n_utterances": 22,
+      "text_len": 1153
+    },
+    {
+      "id": "d07",
+      "start_ms": 1796798419560,
+      "end_ms": 1796798859520,
+      "start_at": "09:40:19",
+      "end_at": "09:47:39",
+      "duration_s": 440.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        199,
+        297
+      ],
+      "type": "dialog",
+      "confidence": 0.85,
+      "source": "segmentation",
+      "reason": "Клиент (корпоративный) выбирает АКБ для Газели и мотоблока, обсуждает параметры, оформляет заказ, оставляет номер.",
+      "dialog_id": "d07",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.85,
+      "class_reason": "Клиент обсуждает выбор АКБ для авто и мотоблока, сравнивает цены и бренды. В конце договаривается о доставке и оплате через УПД (корпоративный/отложенный процесс), но акт оплаты в магазине не совершается, клиент уходит.",
+      "speakers": {
+        "S8": 0.472,
+        "S7": 0.436,
+        "S6": 0.064,
+        "S?": 0.028
+      },
+      "n_utterances": 99,
+      "text_len": 3612
+    },
+    {
+      "id": "d09",
+      "start_ms": 1796799790600,
+      "end_ms": 1796800271640,
+      "start_at": "10:03:10",
+      "end_at": "10:11:11",
+      "duration_s": 481.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        301,
+        394
+      ],
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "resplit",
+      "reason": "Одно непрерывное взаимодействие клиента S7: диагностика АКБ, покупка, оплата, бонусы, опрос, финальное 'спасибо' (394). Приветствие в 322 — часть разговора, новое обращение в 396 — начало следующего.",
+      "dialog_id": "d09",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.85,
+      "class_reason": "Клиент обсуждает АКБ для Газели, получает консультацию по зарядке и ценам. В конце говорит, что заедет завтра, чтобы забрать/оформить, но в текущем диалоге нет акта оплаты (суммы к оплате, способа оплаты), значит покупка не завершена.",
+      "speakers": {
+        "S7": 0.492,
+        "S8": 0.214,
+        "S6": 0.138,
+        "S9": 0.093,
+        "S10": 0.049,
+        "S?": 0.015
+      },
+      "n_utterances": 94,
+      "text_len": 3691
+    },
+    {
+      "id": "d11",
+      "start_ms": 1796801201240,
+      "end_ms": 1796801711080,
+      "start_at": "10:26:41",
+      "end_at": "10:35:11",
+      "duration_s": 509.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        404,
+        448
+      ],
+      "type": "dialog",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Клиент (организация) приходит за товаром, обсуждает документы, оплату, омывайку. ASR шумный, но контекст клиентский.",
+      "dialog_id": "d11",
+      "role": "customer",
+      "mission": "Корпоративный клиент",
+      "dialog_type": "corporate",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.65,
+      "class_reason": "Клиент представляет организацию (S7), обсуждается корпоративный отдел и документы (УПД). ASR сильно искажен, но контекст указывает на B2B-визит, а не на розничную покупку.",
+      "speakers": {
+        "S6": 0.521,
+        "S8": 0.247,
+        "S?": 0.124,
+        "S7": 0.069,
+        "S11": 0.027,
+        "S9": 0.012
+      },
+      "n_utterances": 45,
+      "text_len": 1521
+    },
+    {
+      "id": "d12",
+      "start_ms": 1796801924520,
+      "end_ms": 1796803210160,
+      "start_at": "10:38:44",
+      "end_at": "11:00:10",
+      "duration_s": 1285.6,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        449,
+        528
+      ],
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Клиент (организация) оформляет документы, доверенность, обсуждает покупку АКБ Антей, вопросы по накладным.",
+      "dialog_id": "d12",
+      "role": "customer",
+      "mission": "Корпоративный клиент",
+      "dialog_type": "corporate",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Клиент (S14) явно упоминает работу с корпоративным отделом и менеджером Романом. Продавец (S12) подтверждает, что сегодня день корподела и требует наличие доверенности/бумаг для выдачи товара. Покупка не завершена из-за отсутствия документов.",
+      "speakers": {
+        "S12": 0.628,
+        "S14": 0.188,
+        "S13": 0.103,
+        "S?": 0.081
+      },
+      "n_utterances": 80,
+      "text_len": 2852
+    },
+    {
+      "id": "d14",
+      "start_ms": 1796803472840,
+      "end_ms": 1796804017320,
+      "start_at": "11:04:32",
+      "end_at": "11:13:37",
+      "duration_s": 544.5,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        541,
+        624
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Клиент (организация) выбирает АКБ Ламберг, обсуждает полярность, документы, оплату, забирает товар.",
+      "dialog_id": "d14",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Разговор сотрудников о корпоративных клиентах, документах (доверенности, печати) и логистике. Фразы 'у нас', 'я сейчас в магазине', обсуждение внутренних процессов и отсутствие признаков личного визита клиента.",
+      "speakers": {
+        "S15": 0.477,
+        "S12": 0.469,
+        "S14": 0.027,
+        "S?": 0.019,
+        "S16": 0.008
+      },
+      "n_utterances": 84,
+      "text_len": 2683
+    },
+    {
+      "id": "d15",
+      "start_ms": 1796807517160,
+      "end_ms": 1796807535480,
+      "start_at": "12:11:57",
+      "end_at": "12:12:15",
+      "duration_s": 18.3,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        625,
+        633
+      ],
+      "type": "dialog",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Клиент просит протестировать зарядку/АКБ, обсуждает проблему с запуском.",
+      "dialog_id": "d15",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "dialog_type": "service",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.65,
+      "class_reason": "Клиент просит протестировать зарядку АКБ, обсуждается проблема с запуском/работой. Это сервисное обслуживание (диагностика/проверка), без признаков покупки нового товара.",
+      "speakers": {
+        "S17": 0.474,
+        "S18": 0.421,
+        "S?": 0.105
+      },
+      "n_utterances": 9,
+      "text_len": 108
+    },
+    {
+      "id": "d17",
+      "start_ms": 1796807711320,
+      "end_ms": 1796807715720,
+      "start_at": "12:15:11",
+      "end_at": "12:15:15",
+      "duration_s": 4.4,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        635,
+        635
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "resplit",
+      "reason": "Клиент обращается к продавцу с вопросом о наличии товара (написание на карту), начало клиентского диалога.",
+      "dialog_id": "d17",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "В магазине не оказалось нужного кол-ва или модели",
+      "class_confidence": 0.65,
+      "class_reason": "Клиент спрашивает о наличии товара (вероятно, АКБ или аксессуар, ASR искажено: 'блиночка' -> 'батарейка/аккумулятор' или 'бренд'), получает отказ. Это обращение клиента о наличии товара.",
+      "speakers": {
+        "S19": 1.0
+      },
+      "n_utterances": 1,
+      "text_len": 76
+    },
+    {
+      "id": "d18",
+      "start_ms": 1796808573360,
+      "end_ms": 1796808581760,
+      "start_at": "12:29:33",
+      "end_at": "12:29:41",
+      "duration_s": 8.4,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        636,
+        640
+      ],
+      "type": "dialog",
+      "confidence": 0.5,
+      "source": "segmentation",
+      "reason": "Клиент спрашивает про наличие товара (карточки/АКБ), продавец отвечает.",
+      "dialog_id": "d18",
+      "role": "unknown",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.3,
+      "class_reason": "Фрагмент слишком короткий и искаженный (ASR), контекст не позволяет определить ни клиентское обращение, ни разговор сотрудников.",
+      "speakers": {
+        "S18": 0.5,
+        "S?": 0.3,
+        "S17": 0.2
+      },
+      "n_utterances": 5,
+      "text_len": 67
+    },
+    {
+      "id": "d19",
+      "start_ms": 1796808739960,
+      "end_ms": 1796808763800,
+      "start_at": "12:32:19",
+      "end_at": "12:32:43",
+      "duration_s": 23.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        641,
+        644
+      ],
+      "type": "dialog",
+      "confidence": 0.5,
+      "source": "segmentation",
+      "reason": "Клиент просит померить клеммы/АКБ, продавец выполняет просьбу.",
+      "dialog_id": "d19",
+      "role": "unknown",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.3,
+      "class_reason": "Фрагмент слишком короткий и искаженный (ASR ошибки, английский шум). Единственный спикер S18, нет явных признаков клиентского диалога или разговора сотрудников. Невозможно определить контекст.",
+      "speakers": {
+        "S18": 0.808,
+        "S?": 0.192
+      },
+      "n_utterances": 4,
+      "text_len": 136
+    },
+    {
+      "id": "d20",
+      "start_ms": 1796812374680,
+      "end_ms": 1796812702360,
+      "start_at": "13:32:54",
+      "end_at": "13:38:22",
+      "duration_s": 327.7,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        645,
+        680
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Клиент спрашивает про генератор, покупает омывайку/воду, оставляет номер телефона, проходит опрос.",
+      "dialog_id": "d20",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Клиент спрашивает цену, отказывается от сдачи старого АКБ, называет номер телефона для оплаты картой/переводом, продавец называет итоговую сумму (5800) и просит пройти на кассу/опрос. Присутствуют акты оплаты и оформление сделки.",
+      "speakers": {
+        "S20": 0.619,
+        "S21": 0.288,
+        "S?": 0.068,
+        "S22": 0.025
+      },
+      "n_utterances": 36,
+      "text_len": 741
+    },
+    {
+      "id": "d21",
+      "start_ms": 1796813162640,
+      "end_ms": 1796813828200,
+      "start_at": "13:46:02",
+      "end_at": "13:57:08",
+      "duration_s": 665.6,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        681,
+        718
+      ],
+      "type": "dialog",
+      "confidence": 0.85,
+      "source": "merge",
+      "reason": "merge: Разрыв 0.4 сек. Непрерывное обсуждение одного аккумулятора: от вопроса о сроке службы к сравнению моделей, тесту и оформлению покупки с бонусной картой.",
+      "dialog_id": "d21",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Клиент спрашивает про замену АКБ, обсуждает характеристики, диктует номер телефона для дисконтной карты, упоминается итоговая сумма с учетом сдачи старого и способ оплаты (QR-код/карта).",
+      "speakers": {
+        "S20": 0.754,
+        "S24": 0.114,
+        "S?": 0.054,
+        "S23": 0.045,
+        "S21": 0.018,
+        "S22": 0.015
+      },
+      "n_utterances": 38,
+      "text_len": 2024
+    },
+    {
+      "id": "d25",
+      "start_ms": 1796817000120,
+      "end_ms": 1796817320440,
+      "start_at": "14:50:00",
+      "end_at": "14:55:20",
+      "duration_s": 320.3,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        751,
+        826
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Клиент (S28) обсуждает зарядку АКБ, дает номер телефона, получает чек и визитку. Чёткое начало и завершение.",
+      "dialog_id": "d25",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Клиент покупает АКБ: называет телефон, обсуждает гарантию 24 мес., есть акт оплаты (сумма к оплате), выдача чека/визитки.",
+      "speakers": {
+        "S26": 0.574,
+        "S28": 0.284,
+        "S29": 0.067,
+        "S?": 0.051,
+        "S27": 0.024
+      },
+      "n_utterances": 76,
+      "text_len": 2617
+    },
+    {
+      "id": "d26",
+      "start_ms": 1796818559880,
+      "end_ms": 1796818649840,
+      "start_at": "15:15:59",
+      "end_at": "15:17:29",
+      "duration_s": 90.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        827,
+        833
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Клиент спрашивает о наличии АКБ для конкретного авто, продавец (S30) отвечает, клиент прощается.",
+      "dialog_id": "d26",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "В диалоге только один распознанный спикер (S30), который задаёт вопросы о машине и двигателе, что характерно для телефонного разговора с удалённым клиентом. Согласно правилу 6, это рабочий разговор сотрудника, а не визит в магазин.",
+      "speakers": {
+        "S30": 1.0
+      },
+      "n_utterances": 7,
+      "text_len": 494
+    },
+    {
+      "id": "d27",
+      "start_ms": 1796818652960,
+      "end_ms": 1796818882360,
+      "start_at": "15:17:32",
+      "end_at": "15:21:22",
+      "duration_s": 229.4,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        834,
+        881
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Клиент (S32) приносит АКБ на проверку, обсуждает состояние, рассматривает новые, получает визитку. Завершение диалога.",
+      "dialog_id": "d27",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.9,
+      "class_reason": "Клиент (S32) просит проверить АКБ, обсуждает цены на новые модели (3500/3900), но отказывается от покупки ('Пока не сейчас'), получает визитку. Покупка не состоялась.",
+      "speakers": {
+        "S30": 0.636,
+        "S32": 0.241,
+        "S?": 0.073,
+        "S31": 0.05
+      },
+      "n_utterances": 48,
+      "text_len": 1342
+    },
+    {
+      "id": "d28",
+      "start_ms": 1796818895160,
+      "end_ms": 1796819203000,
+      "start_at": "15:21:35",
+      "end_at": "15:26:43",
+      "duration_s": 307.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        882,
+        893
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Клиент (S31) спрашивает о пробеге/состоянии, продавец записывает данные, клиент благодарит и уходит.",
+      "dialog_id": "d28",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Разговор сотрудников: обсуждение даты продаж (15 сентября vs 9-е), диктовка цифр (46), отсутствие клиентского контекста (вопросов о товаре, цены, машины).",
+      "speakers": {
+        "S30": 0.568,
+        "S31": 0.364,
+        "S?": 0.045,
+        "S32": 0.023
+      },
+      "n_utterances": 12,
+      "text_len": 236
+    },
+    {
+      "id": "d29",
+      "start_ms": 1796819295880,
+      "end_ms": 1796820260480,
+      "start_at": "15:28:15",
+      "end_at": "15:44:20",
+      "duration_s": 964.6,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        894,
+        1070
+      ],
+      "type": "dialog",
+      "confidence": 0.85,
+      "source": "merge",
+      "reason": "merge: Непрерывный процесс: в первом сегменте обсуждают документы и полярность, во втором сразу переходят к тестированию аккумулятора (стартер, напряжение) и покупке зарядного устройства. Пауза 17 сек, логика одна.",
+      "dialog_id": "d29",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "dialog_type": "service",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Клиент (S31) привез АКБ для диагностики. Продавец (S30) проверил батарею, выявил неисправность (вздутие, замыкание), объяснил причину и предложил зарядное устройство, но клиент не стал покупать товар, ограничившись консультацией и визиткой.",
+      "speakers": {
+        "S30": 0.598,
+        "S31": 0.215,
+        "S33": 0.141,
+        "S?": 0.043,
+        "S32": 0.003
+      },
+      "n_utterances": 177,
+      "text_len": 5991
+    },
+    {
+      "id": "d30",
+      "start_ms": 1796820478360,
+      "end_ms": 1796820699920,
+      "start_at": "15:47:58",
+      "end_at": "15:51:39",
+      "duration_s": 221.6,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1071,
+        1133
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Клиент (S34) приносит разряженный АКБ, обсуждает причины, получает советы по зарядке, благодарит.",
+      "dialog_id": "d30",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "dialog_type": "service",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент привез АКБ для диагностики (показания тестера, обсуждение разряда). Получил консультацию по уходу и оплате за сервис (100 руб.), но не покупал новый товар. Прощание в конце подтверждает завершение визита.",
+      "speakers": {
+        "S30": 0.61,
+        "S34": 0.348,
+        "S?": 0.041
+      },
+      "n_utterances": 63,
+      "text_len": 2245
+    },
+    {
+      "id": "d31",
+      "start_ms": 1796820719160,
+      "end_ms": 1796821075760,
+      "start_at": "15:51:59",
+      "end_at": "15:57:55",
+      "duration_s": 356.6,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1134,
+        1191
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Клиент (S35) выбирает новый АКБ, обсуждает типы (AGM/жидкостный), цену, пробег. Завершение диалога.",
+      "dialog_id": "d31",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.9,
+      "class_reason": "Клиент (S35) консультируется по выбору АКБ для Audi A3, обсуждает технологии (AGM/жидкостный) и цены. В конце выражает намерение подзарядить старый АКБ и походить еще полгода, покупка не совершена.",
+      "speakers": {
+        "S35": 0.525,
+        "S30": 0.398,
+        "S34": 0.047,
+        "S?": 0.03
+      },
+      "n_utterances": 58,
+      "text_len": 1950
+    },
+    {
+      "id": "d33",
+      "start_ms": 1796821095840,
+      "end_ms": 1796821444800,
+      "start_at": "15:58:15",
+      "end_at": "16:04:04",
+      "duration_s": 349.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1199,
+        1280
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Клиент (S37) покупает АКБ, обсуждает антифриз, получает скидку, оплачивает, получает чек. Чёткий цикл покупки.",
+      "dialog_id": "d33",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент (S36) покупает АКБ. Есть акт оплаты: сумма 9450, выбор способа (карта), подтверждение скидки, выдача чека и гарантии. Продавец (S37) консультирует и оформляет.",
+      "speakers": {
+        "S37": 0.717,
+        "S36": 0.229,
+        "S?": 0.039,
+        "S38": 0.015
+      },
+      "n_utterances": 82,
+      "text_len": 2430
+    }
+  ],
+  "non_dialog": [
+    {
+      "id": "x02",
+      "start_ms": 1796794867880,
+      "end_ms": 1796796571640,
+      "start_at": "08:41:07",
+      "end_at": "09:09:31",
+      "duration_s": 1703.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        5,
+        155
+      ],
+      "type": "employee",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Утренний планерок: обсуждение показателей, продаж, конверсии, расписания, обучение сотрудников."
+    },
+    {
+      "id": "x03",
+      "start_ms": 1796796572600,
+      "end_ms": 1796796604800,
+      "start_at": "09:09:32",
+      "end_at": "09:10:04",
+      "duration_s": 32.2,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        156,
+        161
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудники обсуждают перемещение товара (АКБ) и делают запись в системе."
+    },
+    {
+      "id": "x04",
+      "start_ms": 1796796611440,
+      "end_ms": 1796797431920,
+      "start_at": "09:10:11",
+      "end_at": "09:23:51",
+      "duration_s": 820.5,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        162,
+        173
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Внутренний телефонный разговор по поводу накладной и перемещения товара между магазинами."
+    },
+    {
+      "id": "x08",
+      "start_ms": 1796798870720,
+      "end_ms": 1796798903400,
+      "start_at": "09:47:50",
+      "end_at": "09:48:23",
+      "duration_s": 32.7,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        298,
+        300
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Продавец комментирует предыдущего клиента (корпоративный) коллегам."
+    },
+    {
+      "id": "x10",
+      "start_ms": 1796800287480,
+      "end_ms": 1796800334440,
+      "start_at": "10:11:27",
+      "end_at": "10:12:14",
+      "duration_s": 47.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        395,
+        403
+      ],
+      "type": "employee",
+      "confidence": 0.85,
+      "source": "resplit",
+      "reason": "После завершения сделки (394) S7 говорит с коллегами/директором о внутренней системе ('лицевой счет', 'у директора был'). Нет признаков нового клиентского обращения."
+    },
+    {
+      "id": "x13",
+      "start_ms": 1796803307960,
+      "end_ms": 1796803461280,
+      "start_at": "11:01:47",
+      "end_at": "11:04:21",
+      "duration_s": 153.3,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        529,
+        540
+      ],
+      "type": "employee",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Сотрудники обсуждают работу, звонки, наличие товара (Ламберг)."
+    },
+    {
+      "id": "x16",
+      "start_ms": 1796807708680,
+      "end_ms": 1796807710840,
+      "start_at": "12:15:08",
+      "end_at": "12:15:10",
+      "duration_s": 2.2,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        634,
+        634
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "resplit",
+      "reason": "Сотрудник обращается к коллеге по имени (Дима), это внутренняя коммуникация, а не приветствие клиента."
+    },
+    {
+      "id": "x22",
+      "start_ms": 1796813852920,
+      "end_ms": 1796813963960,
+      "start_at": "13:57:32",
+      "end_at": "13:59:23",
+      "duration_s": 111.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        719,
+        734
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудники обсуждают предыдущего клиента, работу с гибридным автомобилем, запись в систему."
+    },
+    {
+      "id": "x23",
+      "start_ms": 1796813966640,
+      "end_ms": 1796813981840,
+      "start_at": "13:59:26",
+      "end_at": "13:59:41",
+      "duration_s": 15.2,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        735,
+        740
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Короткий обрывок разговора сотрудников о документах/распечатках, без признаков клиента."
+    },
+    {
+      "id": "x24",
+      "start_ms": 1796816128400,
+      "end_ms": 1796816383200,
+      "start_at": "14:35:28",
+      "end_at": "14:39:43",
+      "duration_s": 254.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        741,
+        750
+      ],
+      "type": "background",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Фоновые звуки, короткие междометия и обрывки речи без связного смысла."
+    },
+    {
+      "id": "x32",
+      "start_ms": 1796821076080,
+      "end_ms": 1796821084880,
+      "start_at": "15:57:56",
+      "end_at": "15:58:04",
+      "duration_s": 8.8,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1192,
+        1198
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Короткий обмен репликами между сотрудниками (S36-S38) о работе/клиентах, без прямого участия клиента."
+    },
+    {
+      "id": "x34",
+      "start_ms": 1796821910640,
+      "end_ms": 1796822170800,
+      "start_at": "16:11:50",
+      "end_at": "16:16:10",
+      "duration_s": 260.2,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1281,
+        1288
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Обрывки разговора сотрудников о работе/клиентах, без явного клиентского диалога."
+    },
+    {
+      "id": "x35",
+      "start_ms": 1796824516840,
+      "end_ms": 1796824785800,
+      "start_at": "16:55:16",
+      "end_at": "16:59:45",
+      "duration_s": 269.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1289,
+        1302
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудники обсуждают поступление товара (Ламберг), передачу информации коллеге. Внутренний процесс."
+    },
+    {
+      "id": "x36",
+      "start_ms": 1796825593240,
+      "end_ms": 1796825613200,
+      "start_at": "17:13:13",
+      "end_at": "17:13:33",
+      "duration_s": 20.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1303,
+        1309
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудники обсуждают документы/чеки, внутренние процессы магазина."
+    },
+    {
+      "id": "x37",
+      "start_ms": 1796825922880,
+      "end_ms": 1796826092040,
+      "start_at": "17:18:42",
+      "end_at": "17:21:32",
+      "duration_s": 169.2,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        1310,
+        1346
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Длинный разговор двух сотрудников (S39, S42) о работе, клиентах, планах, личных делах. Явный employee-разговор."
+    }
+  ],
+  "coverage": {
+    "total_utterances": 1347,
+    "covered": 1347,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      1346
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 48,
+    "duration_s": 148.0,
+    "segmentation_chunks": 2,
+    "resplit": {
+      "candidates": 4,
+      "done": 4
+    },
+    "merge": {
+      "pairs_checked": 13,
+      "done": 3
+    },
+    "rescan": {
+      "blocks": 7,
+      "found": 0
+    },
+    "classified_dialogs": 22,
+    "errors": []
+  }
+}

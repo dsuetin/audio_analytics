@@ -1,4 +1,15 @@
-"""live_dd.nem_worker — воркер Nemotron diarization (60-min блоки).
+"""live_dd.nem_worker — накопительный поток Nemotron diarization (60-min).
+
+2026-12-12 (архитектура 4 инстанса GPU1):
+  * DIARIZATION_WORKERS УБРАН — параллельных воркеров нет. ЕДИНЫЙ
+    накопительный поток берёт блоки ВСЕХ магазинов по мере закрытия
+    (приоритет дня как прежде; магазин в задачу не «закрепляется»);
+  * инференс — NemotronPool (4 инстанса, sequence_batching): блок
+    привязан к одному инстансу детерминированно (все запросы блока —
+    на него; сессия не мигрирует в полёте), sequence headers
+    (sequence_id/sequence_start/sequence_end) обязательны (Triton 2.75:
+    400 без correlation ID), failover на другой готовый инстанс — только
+    целиком, с начала блока (новая сессия).
 
 Очередь q_nemotron (транзакционная, per-store): строка блока создаётся,
 когда часовой блок ЗАКРЫТ (block_cap 3600000 ms или конец сессии).
@@ -7,9 +18,11 @@
   * stateful-сессия модели per блок: nem_session_id
     (nf_<day8>_<store31>_s<seq>b<blk>); is_first — первый запрос блока,
     is_last — последний (финализация на границе блока);
-  * запросы по 60.0 s (LIVE_NEMOTRON_REQUEST_SEC, проверено: 60/блок,
-    последний может быть короче; внутри модели — 2.0-s чанки на стороне
-    Triton); t_start — от начала блока (сек);
+  * запросы по 60.0 s (LIVE_NEMOTRON_REQUEST_SEC — ОКНО стриминг-запроса,
+    НЕ длительность блока: блок = block_cap_ms (60 мин), на модели — одна
+    stateful-сессия per блок; проверено: 60 запросов/блок, последний может
+    быть короче; внутри модели — 2.0-s чанки на стороне Triton);
+    t_start — от начала блока (сек);
   * segments — КУМУЛЯТИВНО (берём результат последнего запроса);
   * wall-преобразование: piecewise по манифесту блока (stream-мс блока
     -> abs wall ms), НИКАКОЙ тишины в гэпах (stream = только реальное
@@ -33,12 +46,12 @@ from typing import List
 
 import numpy as np
 
-from .config import Config, retry_backoff
+from .config import Config, retry_backoff, today_day
 from .db import DB
 from .planner import (build_fragments, block_sessions, chunk_sizes_by_sid,
                       one_shot_scope, stream2wall, wall_of_stream)
 from .spool import slice_session, verify
-from .triton_client import NemotronClient
+from .triton_client import NemotronClient, NemotronPool
 from .wavutil import SR
 
 log = logging.getLogger("ld.nem")
@@ -75,15 +88,19 @@ def _block_identity(db: DB, cfg: Config, store: str, day: str,
             "source": src}
 
 
-def process_one(db: DB, cfg: Config, client: NemotronClient) -> bool:
+def process_one(db: DB, cfg: Config, pool: NemotronPool) -> bool:
     scope, sparams = one_shot_scope(cfg)
-    # Выбор задачи (ТЗ): ЗАДАЧА = один (store, day, session, block) —
+    # Выбор задачи: ЗАДАЧА = один (store, day, session, block) —
     # аудио разных магазинов НИКОГДА не смешивается в одну задачу/батч.
-    # Баланс: n_active ASC — свободные магазины первыми (каждый из
-    # DIARIZATION_WORKERS воркеров берёт РАЗНЫЙ магазин, где возможно);
-    # при одном магазине воркеры параллельно берут его блоки. Retry-
-    # backoff: next_retry_at в будущем — строка не выбирается.
+    # 2026-12-12: ЕДИНЫЙ накопительный поток (DIARIZATION_WORKERS убран):
+    # блоки ВСЕХ магазинов берутся по мере закрытия; магазин в поток не
+    # «закрепляется» (бывший n_active-баланс per-store воркерам больше не
+    # нужен — активных задач одновременно одна). Retry-backoff:
+    # next_retry_at в будущем — строка не выбирается.
     # Дедупликация — атомарный claim-UPDATE ниже (status='pending' guard).
+    # Приоритет дня (регрессия 2026-12-09): ЖИВОЙ день инференсится
+    # ПЕРВЫМ, прошлые — потом (см. asr_worker.process_one).
+    live_day = today_day(cfg.tz)
     row = db.fetch_one(
         f"""SELECT q.item_id, q.store_id, q.day, q.session_seq,
                    q.block_seq, q.attempts
@@ -92,10 +109,17 @@ def process_one(db: DB, cfg: Config, client: NemotronClient) -> bool:
               AND (q.next_retry_at IS NULL OR q.next_retry_at <= now())
               {scope}
             ORDER BY
-              (SELECT count(*) FROM {db.s}.q_nemotron a
-                WHERE a.status='active' AND a.store_id=q.store_id) ASC,
+              -- Приоритеты (см. asr_worker; окно 2026-12-13):
+              --   0 — живой день;
+              --   1 — окно [LIVE_PRIORITY_DAY, live_day): catch-up
+              --      12.11–12.12 (LIVE_PRIORITY_DAY=2026-12-11);
+              --   2 — остальные: только после дренажа целевых.
+              CASE WHEN q.day >= %s THEN 0
+                   WHEN q.day >= %s THEN 1
+                   ELSE 2 END ASC,
+              -- (2026-12-12: n_active-баланс убран — единый поток)
               q.day, q.session_seq, q.block_seq, q.item_id
-            LIMIT 1""", tuple(sparams))
+            LIMIT 1""", tuple(sparams) + (live_day, cfg.live_priority_day))
     if row is None:
         return False
     iid = int(row["item_id"])
@@ -152,6 +176,21 @@ def process_one(db: DB, cfg: Config, client: NemotronClient) -> bool:
              (store, day, seq, blk)),
         ])
 
+    # --- выбор инстанса (2026-12-13: пул 4 инстансов, ФИКСИРОВАННОЕ
+    # закрепление по МАГАЗИНУ — store_assignment.yaml) ---
+    # reuse (выше) живого инстанса НЕ требует. Если закреплённый за
+    # магазином инстанс не live+ready — failover на другой (блок
+    # пере-инференсируется с начала — новая stateful-сессия). Если ни
+    # один инстанс не live+ready — строку НЕ claim'им (остаётся pending,
+    # цикл дождётся). ВСЕ запросы блока пойдут на ОДИН выбранный
+    # инстанс (stateful-сессия не мигрирует в полёте; sequence headers —
+    # внутри NemotronClient).
+    client = pool.pick_ready(store)
+    if client is None:
+        log.warning("nem %s %s s%db%d: нет live+ready инстансов — жду "
+                    "(строка не claim'ена)", store[:24], day, seq, blk)
+        return False
+
     # --- claim (атомарный: guard status='pending') ---
     if db.tx_count(f"""UPDATE {db.s}.q_nemotron
                          SET status='active', claimed_at=now(),
@@ -162,6 +201,9 @@ def process_one(db: DB, cfg: Config, client: NemotronClient) -> bool:
     db.tx(f"""UPDATE {db.s}.blocks SET status='processing', updated_at=now()
                    WHERE store_id=%s AND day=%s AND session_seq=%s
                      AND block_seq=%s""", (store, day, seq, blk))
+    log.info("nem %s %s s%db%d: инференс @ %s (sequence_params=%s)",
+             store[:24], day, seq, blk, client.base_url,
+             client.sequence_params)
     t_h = time.monotonic()
     try:
         segments: List[dict] = []
@@ -243,6 +285,7 @@ def process_one(db: DB, cfg: Config, client: NemotronClient) -> bool:
         ])
         db.event("nem_inferred", store, day, session=seq, block=blk,
                  n_segments=len(wall_segs), n_requests=n_req,
+                 endpoint=client.base_url,
                  wall_s=round(time.monotonic() - t_h, 2))
         log.info("nem %s %s s%db%d: %d segs, %d req (%.1fs)",
                  store[:24], day, seq, blk, len(wall_segs), n_req,
@@ -318,17 +361,30 @@ def _requeue_stale(db: DB, cfg: Config) -> None:
 
 
 def run_worker(db: DB, cfg: Config, stop) -> None:
-    client = NemotronClient(cfg.triton_http, cfg.nemotron_model,
-                            cfg.nemotron_timeout_sec, 2)
+    # 2026-12-12: ОДИН накопительный поток (DIARIZATION_WORKERS убран)
+    # + пул 4 инстансов (LIVE_NEMOTRON_ENDPOINTS). Блоки ВСЕХ магазинов
+    # берутся по мере закрытия; 2026-12-13: каждый магазин закреплён
+    # ФИКСИРОВАННО за одним инстансом (store_assignment.yaml, 5 магазинов
+    # на инстанс); sequence-batching headers обязательны (sequence_params).
+    pool = NemotronPool(cfg.nemotron_endpoints, cfg.nemotron_model,
+                        cfg.nemotron_timeout_sec, 2,
+                        sequence_params=cfg.nemotron_sequence_params,
+                        store_to_inst=cfg.store_assignment.store_to_inst)
+    log.info("nem-accumulator: %d инстансов: %s (sequence_params=%s); "
+             "закрепление (20 магазинов x 4 инстанса, sha256=%s): %s",
+             len(pool.clients), [c.base_url for c in pool.clients],
+             pool.sequence_params,
+             cfg.store_assignment.sha256[:12],
+             [list(t) for t in cfg.store_assignment.instance_stores])
     while not stop():
         try:
-            if not (client.live() and client.ready()):
+            if pool.n_ready() == 0:
                 time.sleep(cfg.worker_poll_sec * 2)
                 continue
-            if not process_one(db, cfg, client):
+            if not process_one(db, cfg, pool):
                 _requeue_stale(db, cfg)
                 time.sleep(cfg.worker_poll_sec)
         except Exception as e:  # noqa: BLE001
-            log.warning("nem worker: %s", e)
+            log.warning("nem-accumulator: %s", e)
             db.event("nem_worker_error", None, None, error=str(e)[:300])
             time.sleep(cfg.worker_poll_sec)

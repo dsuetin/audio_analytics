@@ -1084,18 +1084,27 @@ def list_versions() -> list[dict]:
     for i, e in enumerate(raw, start=1):
         e = dict(e)
         e["vnum"] = f"V{i}"
+        # Префикс «дата · магазин» в подписи: каждый run = одна дата +
+        # один магазин; без него версии разных дат неразличимы в
+        # селекторе главного экрана (магазин — store31, правило
+        # truncation 31 символа)
+        dd_mm = (e["date"] or "")[5:].split("-")
+        dshort = (f"{dd_mm[1]}.{dd_mm[0]}"
+                  if e["date"] and len(dd_mm) == 2 else (e["date"] or "—"))
+        prefix = (f"{e['vnum']} · {dshort} · "
+                  f"{e.get('store31') or e.get('store') or '—'}")
         if e["mode"] == "splice+reclassify":
             short = (f"сплит D08 (splice сегментации) · "
                      f"промпт {e['prompt_tag'] or '—'}")
-            e["label"] = (f"{e['vnum']} · {short} "
+            e["label"] = (f"{prefix} · {short} "
                           f"(база: {e['source_run']})")
         elif e["mode"] == "reclassify-only":
             short = f"переклассификация · промпт {e['prompt_tag'] or '—'}"
-            e["label"] = (f"{e['vnum']} · {short} "
+            e["label"] = (f"{prefix} · {short} "
                           f"(сегменты: {e['source_run']})")
         else:
             short = "полный пайплайн (сегментация+resplit+merge+rescan)"
-            e["label"] = f"{e['vnum']} · {short}"
+            e["label"] = f"{prefix} · {short}"
         e["description"] = e.get("prompt_note")
         out.append(e)
     return out
@@ -1129,6 +1138,89 @@ def get_context(vid: str) -> DayContext:
 def default_vid() -> str:
     """id текущей (по умолчанию) версии — каталог DEFAULT_RESULT."""
     return Path(DEFAULT_RESULT).parent.name
+
+
+# ---------------------------------------------------------------------------
+# Дата-вью (главный экран): дата первична. Все обработанные даты из реестра;
+# по каждой дате — все магазины; на (дата, магазин) — КАНОНИЧЕСКАЯ версия
+# (последний run по generated_at). Строка отчёта несёт _version — аудио/
+# diar/комментарии/ручные диалоги запрашиваются строго в контексте СВОЕЙ
+# версии строки. Явная ?version= — прежний контракт одной версии.
+# ---------------------------------------------------------------------------
+def versions_for_date(date_str: str) -> list[str]:
+    """Все версии (запуски) для даты, в порядке list_versions()."""
+    return [e["id"] for e in list_versions() if e["date"] == date_str]
+
+
+def canonical_versions_for_date(date_str: str) -> dict[str, str]:
+    """Каноническая версия на магазин для даты: {store: vid}.
+
+    Последняя по generated_at (при равенстве — по id). Дата-вью использует
+    только канонические версии — по одной на магазин: без дублей строк из
+    разных промпт-версий одного дня (исторические reclassify/splice-запуски
+    остаются доступны явным ?version= и на /compare)."""
+    best: dict[str, tuple[str, str]] = {}
+    for e in list_versions():
+        if e["date"] != date_str or not e["store"]:
+            continue
+        cand = (e["generated_at"] or "", e["id"])
+        cur = best.get(e["store"])
+        if cur is None or cand > cur:
+            best[e["store"]] = cand
+    return {store: vid for store, (_gen, vid) in best.items()}
+
+
+def merged_report_xlsx(date_str: str, store_q: str | None = None) -> bytes | None:
+    """XLSX даты (дата-вью): ?date=&store= — файл канонической версии
+    магазина; ?date= — склейка result.xlsx всех канонических версий даты
+    (по листу на магазин, имена листов — store31, коллизии — суффикс).
+
+    None — за дату нет ни одного загруженного отчёта. openpyxl — в том же
+    venv, что и пайплайн (result.xlsx строится им же)."""
+    canon = canonical_versions_for_date(date_str)
+    if store_q:
+        if store_q not in canon:
+            return None
+        canon = {store_q: canon[store_q]}
+    if not canon:
+        return None
+    import io
+    from openpyxl import Workbook, load_workbook
+
+    out_wb = Workbook()
+    out_wb.remove(out_wb.active)
+    used_names: set[str] = set()
+    for store in sorted(canon):
+        try:
+            vctx = get_context(canon[store])
+        except (KeyError, StartupError):
+            continue
+        p = vctx.report_xlsx
+        if not p.is_file():
+            continue
+        wb = load_workbook(p, read_only=True)
+        for si, ws in enumerate(wb.worksheets):
+            # имя листа — МАГАЗИН (конвенция проекта: лист = store31,
+            # как в final-отчётах); листы одиночных файлов называются
+            # «report» — по имени магазина магазины различимы
+            base = "".join("_" if ch in "[]:*?/\\" else ch
+                           for ch in store).strip() or "Sheet"
+            if si:
+                base = f"{base}_{si + 1}"
+            name, i = base[:31], 2
+            while name in used_names:
+                name = f"{base[:28]}_{i}"[:31]
+                i += 1
+            used_names.add(name)
+            new_ws = out_wb.create_sheet(title=name)
+            for row in ws.iter_rows(values_only=True):
+                new_ws.append(list(row))
+        wb.close()
+    if not out_wb.sheetnames:
+        return None
+    buf = io.BytesIO()
+    out_wb.save(buf)
+    return buf.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -1387,6 +1479,25 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # тишина в stdout (как dd_viewer)
         pass
 
+    def _canonical_ctx_for(self, date_q: str, store_q: str) -> DayContext | None:
+        """Дата-вью: контекст канонической версии (дата, магазин) из
+        реестра; магазин — с учётом truncation до 31 символа. None — нет."""
+        canon = canonical_versions_for_date(date_q)
+        if not canon:
+            return None
+        pick = None
+        for cstore in canon:
+            if (cstore == store_q
+                    or cstore[:31] == store_q[:31]):
+                pick = canon[cstore]
+                break
+        if pick is None:
+            return None
+        try:
+            return get_context(pick)
+        except (KeyError, StartupError):
+            return None
+
     def _norm_path(self) -> str:
         """self.path как str: percent-encoded — не трогаем (parse_qs
         расшифрует); сырой UTF-8 (curl) — передекодируем latin-1 -> utf-8."""
@@ -1469,7 +1580,10 @@ class Handler(BaseHTTPRequestHandler):
         # --- страница / статика -----------------------------------------
         if u.path in ("/", "/audio"):
             body = (VIEWER_DIR / "static" / "index.html").read_bytes()
-            self._send(200, body, "text/html; charset=utf-8")
+            # no-cache: страница меняется с каждым исправлением стенда —
+            # браузер обязан брать свежий JS (иначе «исправление не видно»)
+            self._send(200, body, "text/html; charset=utf-8",
+                       {"Cache-Control": "no-cache"})
             return
         if u.path == "/favicon.ico":
             p = STATS_DIR / "favicon.ico"
@@ -1558,11 +1672,54 @@ class Handler(BaseHTTPRequestHandler):
         # OAWD: скачивание отчёта на главном адресе стенда (не удалено и
         # не скрыто заменой страницы на копию /audio); ?version= — версия
         if u.path in ("/report.xlsx", "/api/report"):
+            #   ?version=<v>      — файл версии v (исходный контракт)
+            #   ?date=<d>&store=  — файл канонической версии (дата, магазин)
+            #   ?date=<d>         — склейка всех канонических версий даты
+            #   без параметров    — версия по умолчанию (ctx)
+            xlsx_ct = ("application/vnd.openxmlformats-officedocument"
+                       ".spreadsheetml.sheet")
             vid = qs.get("version")
-            try:
-                ctx = get_context(vid) if vid else srv.ctx
-            except KeyError:
-                self._detail(404, f"Версия не найдена: {vid}")
+            date_q = qs.get("date")
+            store_q = qs.get("store")
+            if date_q:
+                try:
+                    datetime.strptime(date_q, "%Y-%m-%d")
+                except ValueError:
+                    self._detail(400, "Invalid date format. Use YYYY-MM-DD")
+                    return
+            if vid:
+                try:
+                    ctx = get_context(vid)
+                except KeyError:
+                    self._detail(404, f"Версия не найдена: {vid}")
+                    return
+                except StartupError as e:
+                    self._detail(500, f"Версия {vid} не загрузилась: {e}")
+                    return
+                p = ctx.report_xlsx
+                if not p.is_file():
+                    self._detail(404, "Отчёт XLSX не найден рядом с result.json")
+                    return
+                self._send(
+                    200, p.read_bytes(), xlsx_ct,
+                    {"Content-Disposition":
+                        f'attachment; filename="final_report_{ctx.date.replace("-", "")}.xlsx"',
+                     "Cache-Control": "no-store"})
+                return
+            if date_q:
+                try:
+                    body = merged_report_xlsx(date_q, store_q)
+                except StartupError as e:
+                    self._detail(500, f"Версия не загрузилась: {e}")
+                    return
+                if body is None:
+                    self._detail(404, f"No report found for date {date_q}")
+                    return
+                self._send(
+                    200, body, xlsx_ct,
+                    {"Content-Disposition":
+                        f'attachment; filename="final_report_{date_q.replace("-", "")}.xlsx"',
+                     "Cache-Control": "no-store"})
                 return
             p = ctx.report_xlsx
             if not p.is_file():
@@ -1577,12 +1734,28 @@ class Handler(BaseHTTPRequestHandler):
                  "Cache-Control": "no-store"})
             return
 
-        # --- оригинальный контракт /audio --------------------------------
+        # --- контракт /audio (дата-вью + явная версия) -------------------
+        # Без ?version= — дата-вью: все обработанные даты из реестра, все
+        # магазины даты, каноническая версия на (дата, магазин). С
+        # ?version= — прежний контракт одной версии (EMBED /compare).
         if u.path == "/api/reports/dates":
-            self._json(200, {"dates": [ctx.date]})
+            if vq:
+                self._json(200, {"dates": [ctx.date]})
+            else:
+                dates = sorted({e["date"] for e in list_versions()
+                                if e["date"]})
+                self._json(200, {"dates": dates})
             return
         if u.path == "/api/stores":
-            self._json(200, {"stores": [ctx.store]})
+            date_q = qs.get("date")
+            if vq:
+                self._json(200, {"stores": [ctx.store]})
+            elif date_q:
+                stores = sorted({e["store"] for e in list_versions()
+                                 if e["date"] == date_q and e["store"]})
+                self._json(200, {"stores": stores})
+            else:
+                self._json(200, {"stores": [ctx.store]})
             return
         if u.path.startswith("/api/reports/") and u.path.endswith("/data"):
             date_str = u.path[len("/api/reports/"):-len("/data")]
@@ -1591,19 +1764,61 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self._detail(400, "Invalid date format. Use YYYY-MM-DD")
                 return
-            if date_str != ctx.date:
+            store_filter = qs.get("store_filter") or qs.get("store")
+            if vq:
+                # явная версия — исходный контракт (одна дата + магазин)
+                if date_str != ctx.date:
+                    self._detail(404, f"No report found for date {date_str}")
+                    return
+                dialogs = ctx.report_dialogs(store_filter)
+                self._json(200, {
+                    "date": date_str,
+                    "dialogs": dialogs,
+                    "stores": [ctx.store],
+                    "clients": sorted({d["client_id"] for d in dialogs}),
+                    "store_versions": {ctx.store: ctx.vid},
+                })
+                return
+            # дата-вью: все магазины даты — каноническая версия на магазин
+            # (последний run); каждая строка помечена _version (аудио/diar/
+            # комментарии/ручные диалоги — строго в контексте версии строки)
+            canon = canonical_versions_for_date(date_str)
+            if not canon:
                 self._detail(404, f"No report found for date {date_str}")
                 return
-            store_filter = qs.get("store_filter") or qs.get("store")
-            dialogs = ctx.report_dialogs(store_filter)
+            dialogs = []
+            for store, vid in sorted(canon.items()):
+                try:
+                    vctx = get_context(vid)
+                except KeyError:
+                    continue
+                except StartupError as e:
+                    log.warning("oad_viewer: каноническая версия %s "
+                                "(%s) не загрузилась: %s", vid, store, e)
+                    continue
+                for d in vctx.report_dialogs(store_filter):
+                    dd = dict(d)
+                    dd["_version"] = vid
+                    dialogs.append(dd)
+            dialogs.sort(key=lambda x: (x.get("start_time") or "",
+                                        x.get("store_id") or ""))
             self._json(200, {
                 "date": date_str,
                 "dialogs": dialogs,
-                "stores": [ctx.store],
+                "stores": sorted(canon.keys()),
                 "clients": sorted({d["client_id"] for d in dialogs}),
+                "store_versions": canon,
             })
             return
         if u.path == "/api/audio/boundaries":
+            if not vq:
+                # дата-вью без явной версии: каноническая версия
+                # (дата, магазин) из реестра
+                date_q, store_q = qs.get("date"), qs.get("store")
+                if date_q and store_q and date_q != ctx.date:
+                    cctx = self._canonical_ctx_for(date_q, store_q)
+                    if cctx is not None:
+                        ctx = cctx
             if qs.get("date") not in (None, ctx.date):
                 self._json(200, {"has_audio": False, "min_seconds": None,
                                  "max_seconds": None, "sessions": []})
@@ -1620,6 +1835,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self._detail(422, "Некорректный формат времени")
                 return
+            if not vq and store and st.date().isoformat() != ctx.date:
+                # дата-вью без явной версии: каноническая версия
+                # (дата, магазин) из реестра
+                cctx = self._canonical_ctx_for(st.date().isoformat(), store)
+                if cctx is not None:
+                    ctx = cctx
             if st.date().isoformat() != ctx.date:
                 self._detail(404, f"No report found for date {st.date().isoformat()}")
                 return
@@ -1654,6 +1875,17 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/diar":
             session_ids = (qs.get("session_ids") or "").split(",")
             session_ids = [s for s in session_ids if s] or None
+            if not vq and session_ids:
+                # дата-вью без явной версии: каноническая версия по
+                # первому session_id (<YYYYMMDD>-<HHMMSS>-<store>-<mic>-<uuid>)
+                parts = session_ids[0].split("-")
+                if len(parts) >= 3 and len(parts[0]) == 8:
+                    dstr = (f"{parts[0][:4]}-{parts[0][4:6]}-"
+                            f"{parts[0][6:8]}")
+                    if dstr != ctx.date:
+                        cctx = self._canonical_ctx_for(dstr, parts[2])
+                        if cctx is not None:
+                            ctx = cctx
             wall0 = wall1 = None
             if session_ids is None:
                 w0s, w1s = qs.get("start"), qs.get("end")
@@ -1695,14 +1927,40 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, _load_comments_store()["by_version"])
             return
         if u.path == "/api/manual-dialogs":
-            # ручные диалоги СТРОГО версии ctx (разрешена через ?version=)
-            dialogs = manual_dialogs_for_version(ctx.vid)
-            if qs.get("date"):
-                dialogs = [d for d in dialogs if d.get("date") == qs["date"]]
-            if qs.get("store"):
-                dialogs = [d for d in dialogs
-                           if d.get("store_id") == qs["store"]]
-            self._json(200, {"dialogs": dialogs})
+            if vq:
+                # ручные диалоги СТРОГО версии ctx (разрешена через ?version=)
+                dialogs = manual_dialogs_for_version(ctx.vid)
+                if qs.get("date"):
+                    dialogs = [d for d in dialogs
+                               if d.get("date") == qs["date"]]
+                if qs.get("store"):
+                    dialogs = [d for d in dialogs
+                               if d.get("store_id") == qs["store"]]
+                self._json(200, {"dialogs": dialogs})
+                return
+            # дата-вью (без версии): объединение ручных диалогов канонических
+            # версий даты; каждая запись помечена _version
+            date_q = qs.get("date")
+            if not date_q:
+                self._json(200, {"dialogs": []})
+                return
+            out = []
+            for vid in canonical_versions_for_date(date_q).values():
+                try:
+                    vctx = get_context(vid)
+                except (KeyError, StartupError):
+                    continue
+                for d in manual_dialogs_for_version(vid):
+                    if d.get("date") != date_q:
+                        continue
+                    if qs.get("store") and \
+                            not vctx.store_matches(d.get("store_id") or "",
+                                                   qs["store"]):
+                        continue
+                    dd = dict(d)
+                    dd["_version"] = vid
+                    out.append(dd)
+            self._json(200, {"dialogs": out})
             return
 
         # --- legacy (debug/верификация) ----------------------------------

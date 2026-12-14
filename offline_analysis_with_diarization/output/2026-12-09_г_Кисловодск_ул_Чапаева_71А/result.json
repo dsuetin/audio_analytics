@@ -1,0 +1,558 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Кисловодск_ул_Чапаева_71А/2026-12-09.json",
+    "sha256": "90f5d00be4c292c999852c63c34cea9b860bb34a05cbf475b2e23e8d7520b930",
+    "store": "г_Кисловодск_ул_Чапаева_71А",
+    "store31": "г_Кисловодск_ул_Чапаева_71А",
+    "date": "2026-12-09",
+    "status": "finalized",
+    "generated_at": "2026-12-14T13:41:56.357811+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 2,
+    "n_llm_calls": 16,
+    "duration_s": 69.4,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 871,
+    "total_words": 8471,
+    "unknown_share": 0.0492,
+    "n_sessions": 2
+  },
+  "dialogs": [
+    {
+      "id": "d12",
+      "start_ms": 1796796213600,
+      "end_ms": 1796796812720,
+      "start_at": "09:03:33",
+      "end_at": "09:13:32",
+      "duration_s": 599.1,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        52,
+        157
+      ],
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Клиент покупает аккумулятор (Nissan X-Trail), обсуждение цены, полярности, гарантии, обмен номером телефона, чек.",
+      "dialog_id": "d12",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент выбрал АКБ, названа итоговая сумма к оплате (7450), указан способ (наличные/карта), выдана гарантия, привязана к телефону. Покупка завершена.",
+      "speakers": {
+        "S4": 0.851,
+        "S6": 0.125,
+        "S?": 0.02,
+        "S7": 0.004
+      },
+      "n_utterances": 106,
+      "text_len": 7827
+    },
+    {
+      "id": "d16",
+      "start_ms": 1796798042120,
+      "end_ms": 1796798296160,
+      "start_at": "09:34:02",
+      "end_at": "09:38:16",
+      "duration_s": 254.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        275,
+        366
+      ],
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Клиент покупает аккумулятор (азиатский формат), обсуждение моделей, цены, рассрочки, обмен номером, договоренность о замене.",
+      "dialog_id": "d16",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.95,
+      "class_reason": "Клиент обсуждает выбор АКБ, называет цену и номер телефона, но в конце говорит, что поедет забрать старый АКБ и приедет позже для замены. Акт оплаты в текущем диалоге отсутствует.",
+      "speakers": {
+        "S12": 0.672,
+        "S11": 0.244,
+        "S?": 0.071,
+        "S4": 0.013
+      },
+      "n_utterances": 92,
+      "text_len": 3421
+    },
+    {
+      "id": "d19",
+      "start_ms": 1796798762000,
+      "end_ms": 1796798955360,
+      "start_at": "09:46:02",
+      "end_at": "09:49:15",
+      "duration_s": 193.4,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        378,
+        420
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Клиент просит проверить аккумулятор (ТО), диагностика, рекомендации по зарядке, проверка нагрузки.",
+      "dialog_id": "d19",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "dialog_type": "service",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент привез машину для диагностики АКБ. Продавец проверил батарею, сообщил, что она в норме, и посоветовал проверить стартер. Покупка нового товара не обсуждалась, акта оплаты нет.",
+      "speakers": {
+        "S12": 0.76,
+        "S13": 0.226,
+        "S?": 0.015
+      },
+      "n_utterances": 43,
+      "text_len": 1864
+    },
+    {
+      "id": "d22",
+      "start_ms": 1796800343360,
+      "end_ms": 1796801374320,
+      "start_at": "10:12:23",
+      "end_at": "10:29:34",
+      "duration_s": 1031.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        471,
+        870
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "merge",
+      "reason": "merge: Прямое продолжение разговора: в первом сегменте обсуждается цена и скидка, во втором — окончательный расчет, оплата картой и выдача чека. Разрыв 0 секунд.",
+      "dialog_id": "d22",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент (Ваня) сдал старые АКБ, выбрал новую модель, названа итоговая сумма к оплате (1500 руб.), указан способ оплаты (карта), передан терминал для оплаты.",
+      "speakers": {
+        "S12": 0.592,
+        "S15": 0.162,
+        "S16": 0.132,
+        "S?": 0.064,
+        "S13": 0.024,
+        "S17": 0.018,
+        "S11": 0.007,
+        "S18": 0.001
+      },
+      "n_utterances": 400,
+      "text_len": 13036
+    }
+  ],
+  "non_dialog": [
+    {
+      "id": "x01",
+      "start_ms": 1796790782920,
+      "end_ms": 1796791388280,
+      "start_at": "07:33:02",
+      "end_at": "07:43:08",
+      "duration_s": 605.4,
+      "sessions": [
+        1,
+        2
+      ],
+      "utterance_range": [
+        0,
+        1
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Приветствие консультанта и начало рабочего дня, счетчик/тест."
+    },
+    {
+      "id": "x02",
+      "start_ms": 1796791418240,
+      "end_ms": 1796791595920,
+      "start_at": "07:43:38",
+      "end_at": "07:46:35",
+      "duration_s": 177.7,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        2,
+        8
+      ],
+      "type": "background",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Шум, перечисление цифр, вероятно, фоновая речь или тест оборудования."
+    },
+    {
+      "id": "x03",
+      "start_ms": 1796791899960,
+      "end_ms": 1796791921640,
+      "start_at": "07:51:39",
+      "end_at": "07:52:01",
+      "duration_s": 21.7,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        9,
+        16
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Разговор сотрудников о личном (спущенное колесо, дорога на работу)."
+    },
+    {
+      "id": "x04",
+      "start_ms": 1796792540840,
+      "end_ms": 1796792565720,
+      "start_at": "08:02:20",
+      "end_at": "08:02:45",
+      "duration_s": 24.9,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        17,
+        18
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Указание по перемещению документов по рассрочке."
+    },
+    {
+      "id": "x05",
+      "start_ms": 1796794089560,
+      "end_ms": 1796794163560,
+      "start_at": "08:28:09",
+      "end_at": "08:29:23",
+      "duration_s": 74.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        19,
+        29
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Обсуждение заказов (Lemberg), звонки, рабочие вопросы."
+    },
+    {
+      "id": "x06",
+      "start_ms": 1796794213640,
+      "end_ms": 1796794235240,
+      "start_at": "08:30:13",
+      "end_at": "08:30:35",
+      "duration_s": 21.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        30,
+        30
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Повторение предыдущего разговора о колесе (возможно, запись дублируется или продолжение)."
+    },
+    {
+      "id": "x07",
+      "start_ms": 1796794242000,
+      "end_ms": 1796794256800,
+      "start_at": "08:30:42",
+      "end_at": "08:30:56",
+      "duration_s": 14.8,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        31,
+        31
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Информация о товарах (Ledy, Torus) для сотрудников."
+    },
+    {
+      "id": "x08",
+      "start_ms": 1796794355760,
+      "end_ms": 1796794699480,
+      "start_at": "08:32:35",
+      "end_at": "08:38:19",
+      "duration_s": 343.7,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        32,
+        41
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Вопрос шефу о сдаче аккумуляторов от родственника, обсуждение условий приема."
+    },
+    {
+      "id": "x09",
+      "start_ms": 1796795061280,
+      "end_ms": 1796795064560,
+      "start_at": "08:44:21",
+      "end_at": "08:44:24",
+      "duration_s": 3.3,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        42,
+        42
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Комментарий о заказе."
+    },
+    {
+      "id": "x10",
+      "start_ms": 1796795318560,
+      "end_ms": 1796795392480,
+      "start_at": "08:48:38",
+      "end_at": "08:49:52",
+      "duration_s": 73.9,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        43,
+        44
+      ],
+      "type": "background",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Короткие фразы, переход, неясный контекст."
+    },
+    {
+      "id": "x11",
+      "start_ms": 1796795677320,
+      "end_ms": 1796795705400,
+      "start_at": "08:54:37",
+      "end_at": "08:55:05",
+      "duration_s": 28.1,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        45,
+        51
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Разговор о погоде, еде, личные дела сотрудников."
+    },
+    {
+      "id": "x13",
+      "start_ms": 1796796821440,
+      "end_ms": 1796796824480,
+      "start_at": "09:13:41",
+      "end_at": "09:13:44",
+      "duration_s": 3.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        158,
+        158
+      ],
+      "type": "background",
+      "confidence": 0.5,
+      "source": "segmentation",
+      "reason": "Непонятный фрагмент (ASR ошибка/шум)."
+    },
+    {
+      "id": "x14",
+      "start_ms": 1796796888160,
+      "end_ms": 1796797797160,
+      "start_at": "09:14:48",
+      "end_at": "09:29:57",
+      "duration_s": 909.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        159,
+        273
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Внутренний созвон/обсуждение: камеры, перемещение товара, разбор продаж, мотивация, вопросы по документам."
+    },
+    {
+      "id": "x15",
+      "start_ms": 1796797978600,
+      "end_ms": 1796797993120,
+      "start_at": "09:32:58",
+      "end_at": "09:33:13",
+      "duration_s": 14.5,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        274,
+        274
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Сотрудник жалуется на болезнь."
+    },
+    {
+      "id": "x17",
+      "start_ms": 1796798303200,
+      "end_ms": 1796798464440,
+      "start_at": "09:38:23",
+      "end_at": "09:41:04",
+      "duration_s": 161.2,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        367,
+        374
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Разговор сотрудников о холоде, одежде, личных делах."
+    },
+    {
+      "id": "x18",
+      "start_ms": 1796798589680,
+      "end_ms": 1796798608640,
+      "start_at": "09:43:09",
+      "end_at": "09:43:28",
+      "duration_s": 19.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        375,
+        377
+      ],
+      "type": "background",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Перечисление цифр, шум."
+    },
+    {
+      "id": "x20",
+      "start_ms": 1796798990440,
+      "end_ms": 1796799088480,
+      "start_at": "09:49:50",
+      "end_at": "09:51:28",
+      "duration_s": 98.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        421,
+        431
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Звонок сотрудника, обсуждение личных проблем (холод, машина)."
+    },
+    {
+      "id": "x21",
+      "start_ms": 1796799375920,
+      "end_ms": 1796799713120,
+      "start_at": "09:56:15",
+      "end_at": "10:01:53",
+      "duration_s": 337.2,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        432,
+        470
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Долгий разговор сотрудников о погоде, обуви, графике работы, личных делах."
+    }
+  ],
+  "coverage": {
+    "total_utterances": 871,
+    "covered": 871,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      870
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 16,
+    "duration_s": 69.4,
+    "segmentation_chunks": 2,
+    "resplit": {
+      "candidates": 2,
+      "done": 1
+    },
+    "merge": {
+      "pairs_checked": 2,
+      "done": 2
+    },
+    "rescan": {
+      "blocks": 6,
+      "found": 0
+    },
+    "classified_dialogs": 4,
+    "errors": []
+  }
+}

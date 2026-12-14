@@ -39,6 +39,7 @@ from typing import Any, Dict, Optional
 from .config import Config
 from .db import DB
 from .sidutil import sid_day, sid_store
+from .store_assignment import TEST_STORES
 
 log = logging.getLogger("ld.kafka")
 
@@ -81,10 +82,15 @@ class KafkaProcessor:
         self.n_processed = 0
         self.n_dedup = 0
         self.n_skipped = 0
+        self.n_test_stores = 0      # события тестовых стендов (решение
+                                    # 2026-12-13): зафиксированы в
+                                    # kafka_events, в индекс НЕ попадают
         self.last_event_ts: Optional[float] = None
         self.last_session: Optional[str] = None
         self.last_error: Optional[str] = None
         self.connected_since: Optional[float] = None
+        # лог «первого события сессии тестового стенда» (ограничен)
+        self._test_logged: set = set()
 
     # ---------------- обработка ----------------
     def process_message(self, topic: str, partition: int, offset: int,
@@ -102,27 +108,33 @@ class KafkaProcessor:
         sid = ev["session_id"]
         etype = ev["type"]
 
+        store = sid_store(sid)
+        if store in TEST_STORES:
+            # Тестовые стенды (решение 2026-12-13: main_store и др. — не
+            # магазины, один физический микрофон/состояние приложения):
+            # событие ЗАФИКСИРОВАНО в kafka_events (аудит + дедуп), но
+            # строка vad_sessions НЕ создаётся — в индекс не попадает.
+            # Offset коммитится (обработка завершена, не ошибка).
+            first = self._record_kafka_event(topic, partition, offset, ev)
+            if not first:
+                return "dedup"
+            self.n_test_stores += 1
+            self.n_skipped += 1
+            if sid not in self._test_logged:
+                self._test_logged.add(sid)
+                if len(self._test_logged) > 8192:
+                    self._test_logged = set(
+                        list(self._test_logged)[-4096:])
+                log.info("kafka %s/%d@%d: тестовый стенд %s (sid=%s) — "
+                         "зафиксирован, не индексируется",
+                         topic, partition, offset, store, sid[:48])
+            self.last_event_ts = time.time()
+            self.last_session = sid
+            self.last_error = None
+            return "skipped"
+
         # дедупликация: PK (topic, partition, kafka_offset)
-        # Поля извлекаются в Python (payload уже распарсен parse_event):
-        # SQL-парсинг jsonb из текстового параметра падал с
-        # "operator is not unique: unknown ->> unknown".
-        pl = ev["payload"] or {}
-        try:
-            chunk_id = int(pl.get("chunk_id"))
-        except (TypeError, ValueError):
-            chunk_id = None
-        s3_key = pl.get("s3_key")
-        is_end = str(pl.get("is_end", "")).lower() in ("true", "1", "t")
-        rows = self.db.tx(
-            f"""INSERT INTO {self.db.s}.kafka_events
-                     (topic, partition, kafka_offset, event_type, session_id,
-                      chunk_id, s3_key, is_end, payload_ms)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                ON CONFLICT (topic, partition, kafka_offset) DO NOTHING
-                RETURNING 1""",
-            (topic, partition, offset, etype, sid,
-             chunk_id, s3_key, is_end, ev["timestamp_ms"]))
-        if not rows:
+        if not self._record_kafka_event(topic, partition, offset, ev):
             self.n_dedup += 1
             return "dedup"
 
@@ -137,6 +149,31 @@ class KafkaProcessor:
         self.last_session = sid
         self.last_error = None
         return "processed"
+
+    def _record_kafka_event(self, topic: str, partition: int, offset: int,
+                            ev: dict) -> bool:
+        """INSERT в kafka_events (дедуп: PK (topic, partition,
+        kafka_offset)). True — первая доставка, False — уже зафиксировано
+        (редоставка). Поля извлекаются в Python (payload уже распарсен
+        parse_event): SQL-парсинг jsonb из текстового параметра падал с
+        "operator is not unique: unknown ->> unknown"."""
+        pl = ev["payload"] or {}
+        try:
+            chunk_id = int(pl.get("chunk_id"))
+        except (TypeError, ValueError):
+            chunk_id = None
+        rows = self.db.tx(
+            f"""INSERT INTO {self.db.s}.kafka_events
+                     (topic, partition, kafka_offset, event_type, session_id,
+                      chunk_id, s3_key, is_end, payload_ms)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (topic, partition, kafka_offset) DO NOTHING
+                RETURNING 1""",
+            (topic, partition, offset, ev["type"], ev["session_id"],
+             chunk_id, pl.get("s3_key"),
+             str(pl.get("is_end", "")).lower() in ("true", "1", "t"),
+             ev["timestamp_ms"]))
+        return bool(rows)
 
     def _upsert_vad_session(self, sid: str, payload: dict) -> None:
         """Событие -> строка vad_sessions (state='listed', origin='kafka').
@@ -168,6 +205,7 @@ class KafkaProcessor:
             "n_processed": self.n_processed,
             "n_dedup": self.n_dedup,
             "n_skipped": self.n_skipped,
+            "n_test_stores": self.n_test_stores,
             "last_event_ts": self.last_event_ts,
             "last_session": self.last_session,
             "last_error": self.last_error,

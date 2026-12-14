@@ -30,7 +30,7 @@ from typing import List, Optional
 
 import numpy as np
 
-from .config import Config, retry_backoff
+from .config import Config, retry_backoff, today_day
 from .db import DB
 from .planner import frag_local2wall, one_shot_scope, _minute_identity
 from .spool import slice_session, verify
@@ -118,6 +118,15 @@ def process_one(db: DB, cfg: Config, client: ParakeetClient) -> bool:
     # магазине воркеры параллельно берут его минуты. Retry-backoff:
     # строки с next_retry_at в будущем не выбираются.
     # Дедупликация — атомарный claim-UPDATE ниже (status='pending' guard).
+    # Приоритет дня (регрессия 2026-12-09): ЖИВОЙ день (сегодня в
+    # LIVE_TIMEZONE) инференсится ПЕРВЫМ, прошлые дни — потом
+    # (хронологически). Без этого backfill старых дней (12-03..12-08,
+    # ~20 тыс. минут) стоял в голове очереди и голодал текущий день:
+    # 12-09 не успевал финализоваться днём (последний ASR 12-09 был
+    # 08:54, пока catch-up гонял 12-03). Спулинг старых дней
+    # (retention-защита) идёт в catch-up/ревизии независимо от
+    # инференс-порядка, поэтому retention не страдает.
+    live_day = today_day(cfg.tz)
     row = db.fetch_one(
         f"""SELECT q.item_id, q.store_id, q.day, q.session_seq,
                    q.minute_no, q.attempts
@@ -126,10 +135,21 @@ def process_one(db: DB, cfg: Config, client: ParakeetClient) -> bool:
               AND (q.next_retry_at IS NULL OR q.next_retry_at <= now())
               {scope}
             ORDER BY
+              -- Приоритеты (2026-12-09; окно 2026-12-13):
+              --   0 — живой день (и будущие: q.day >= live_day);
+              --   1 — окно [LIVE_PRIORITY_DAY, live_day):
+              --      2026-12-13: catch-up 12.11–12.12 (LIVE_PRIORITY_DAY
+              --      = 2026-12-11);
+              --   2 — остальные (старше priority): только после дренажа
+              --      целевых; новые задачи для них не ставятся
+              --      (discovery._priority_floor_day).
+              CASE WHEN q.day >= %s THEN 0
+                   WHEN q.day >= %s THEN 1
+                   ELSE 2 END ASC,
               (SELECT count(*) FROM {db.s}.q_asr a
                 WHERE a.status='active' AND a.store_id=q.store_id) ASC,
               q.day, q.session_seq, q.minute_no, q.item_id
-            LIMIT 1""", tuple(sparams))
+            LIMIT 1""", tuple(sparams) + (live_day, cfg.live_priority_day))
     if row is None:
         return False
     iid = int(row["item_id"])
@@ -259,7 +279,10 @@ def _requeue_stale(db: DB, cfg: Config, queue: str) -> None:
 
 def run_worker(db: DB, cfg: Config, stop) -> None:
     """Цикл воркера: claim -> inference -> commit; опрос q_asr."""
-    client = ParakeetClient(cfg.triton_http, cfg.parakeet_model,
+    # 2026-12-12: Parakeet — инстанс P (nemotron-triton-1), отдельный
+    # эндпоинт LIVE_PARAKEET_HTTP (cfg.parakeet_http; legacy-фолбэк —
+    # LIVE_TRITON_HTTP).
+    client = ParakeetClient(cfg.parakeet_http, cfg.parakeet_model,
                             cfg.triton_timeout_sec, cfg.max_retries)
     while not stop():
         try:

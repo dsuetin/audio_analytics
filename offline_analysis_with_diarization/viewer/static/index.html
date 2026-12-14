@@ -1038,6 +1038,10 @@
   var tableContainer = document.getElementById("table-container");
   var alertBox = document.getElementById("alert");
   var currentData = null;
+  // OAWD дата-вью: каноническая версия на магазин текущей даты
+  // (из ответа /api/reports/<date>/data: store_versions) — для
+  // ручных диалогов, предпросмотра аудио и ссылки «Скачать отчёт»
+  var dateStoreVersions = {};
   var sliderMinSeconds = 0;
   var sliderMaxSeconds = 86400;
   var isDragging = null;
@@ -1228,9 +1232,12 @@
        // OAWD: ключ комментария СТРОГО включает версию отчёта:
        // {date}_{store}_{version}_{client} — комментарии разных версий
        // не пересекаются и не переносятся автоматически.
+       // OAWD дата-вью: версия СТРОКИ (d._version — каноническая версия
+       // магазина строки); version-режим — текущая версия.
+       var rowVer = d._version || currentVersion;
        var commentKey = isManual && d.manual_id
-         ? dateStr + '_' + d.store_id + '_' + currentVersion + '_manual_' + d.manual_id
-         : dateStr + '_' + d.store_id + '_' + currentVersion + '_' + d.client_id;
+         ? dateStr + '_' + d.store_id + '_' + rowVer + '_manual_' + d.manual_id
+         : dateStr + '_' + d.store_id + '_' + rowVer + '_' + d.client_id;
        var existingComment = userComments[commentKey] || '';
        var existingCommentEscaped = escapeHtml(existingComment);
        
@@ -1259,9 +1266,9 @@
             '<td class="tooltip-cell" data-tooltip="' + reasoningEscaped + '">' + escapeHtml(dialogType) + '</td>' +
             '<td>' + escapeHtml(saleResult) + '</td>' +
             '<td style="width: 300px;">' +
-              '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" data-comment-version="' + escapeHtml(currentVersion || '') + '" />' +
+              '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" data-comment-version="' + escapeHtml(rowVer || '') + '" />' +
             '</td>' +
-             '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-store="' + escapeHtml(d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
+             '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-store="' + escapeHtml(d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '" data-version="' + escapeHtml(rowVer || '') + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
             '<td><div class="action-buttons">' +
               '<button class="edit-btn" data-manual-id="' + d.manual_id + '" onclick="editManualDialog(this.dataset.manualId || this.getAttribute(&quot;data-manual-id&quot;))" title="Изменить">✏️</button>' +
               '<button class="delete-btn" data-manual-id="' + d.manual_id + '" onclick="deleteManualDialog(this.dataset.manualId || this.getAttribute(&quot;data-manual-id&quot;))" title="Удалить">❌</button>' +
@@ -1292,9 +1299,9 @@
               '<td class="tooltip-cell" data-tooltip="' + reasoningEscaped + '">' + dialogType + '</td>' +
               '<td>' + saleResult + '</td>' +
               '<td style="width: 300px;">' +
-                '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" data-comment-version="' + escapeHtml(currentVersion || '') + '" />' +
+                '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" data-comment-version="' + escapeHtml(rowVer || '') + '" />' +
               '</td>' +
-                '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
+                '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '" data-version="' + escapeHtml(rowVer || '') + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
             '</tr>' +
            '</tbody></table>';
        }
@@ -1705,8 +1712,9 @@
           // в оригинале их в payload не было (аудио = полные VAD-окна)
           payload.start_time = audioData.start || '';
           payload.end_time = audioData.end || '';
-          // OAWD: версия отчёта (контекст версии, read-only, без пересчёта)
-          payload.version = currentVersion;
+          // OAWD: версия отчёта (контекст версии, read-only, без пересчёта).
+          // дата-вью: версия СТРОКИ (audioData.version); version-режим — текущая
+          payload.version = (audioData.version || currentVersion);
           if (audioData.sessionIds && audioData.sessionIds.trim() !== '') {
             payload.session_ids = audioData.sessionIds.split(',');
             console.log('[AUDIO] POST JSON с session_ids:', payload.session_ids.length, 'сессий, trim:', payload.start_time, '->', payload.end_time);
@@ -1921,7 +1929,10 @@
            var start = control.dataset.start;
            var end = control.dataset.end;
            var sessionIds = control.dataset.sessionIds || control.getAttribute('data-session-ids') || '';
-          
+           // OAWD дата-вью: версия СТРОКИ (аудио/diar — строго в её
+           // контексте); version-режим — текущая версия
+           var rowVersion = control.dataset.version || currentVersion || '';
+
           // Play/Pause button
           if (playPauseBtn) {
             playPauseBtn.addEventListener('click', function(e) {
@@ -1954,7 +1965,8 @@
                  sessionIds: sessionIds,
                  store: store,
                  start: start,
-                 end: end
+                 end: end,
+                 version: rowVersion
                };
                
                AudioController.play(dialogId, audioData);
@@ -2143,13 +2155,17 @@
 
   var userComments = {};
 
-  // OAWD: комментарии СТРОГО текущей версии: запрашиваем только
-  // ?version=currentVersion; ключ {date}_{store}_{version}_{client}.
-  // Переключение версии загружает только комментарии новой версии;
-  // комментарии других версий не отображаются и не переносятся.
+  // OAWD: version-режим — комментарии СТРОГО текущей версии (?version=);
+  // дата-вью — объединение всех версий: ключ
+  // {date}_{store}_{version}_{client} уже содержит версию, конфликтов нет;
+  // каждая строка читает только свой ключ (с версией строки).
   function loadComments() {
     userComments = {};  // сразу: старые (чужой версии) не показываем
-    return fetch('/api/comments?version=' + encodeURIComponent(currentVersion))
+    var url = "/api/comments";
+    if (currentVersion) {
+      url += "?version=" + encodeURIComponent(currentVersion);
+    }
+    return fetch(url)
       .then(function(r) { return r.json(); })
       .then(function(data) {
         userComments = data || {};
@@ -2162,12 +2178,15 @@
   function saveCommentInput(input) {
     var commentKey = input.dataset.commentKey;
     if (!commentKey) { return; }
+    // OAWD дата-вью: версия СТРОКИ (data-comment-version);
+    // version-режим — текущая версия
+    var rowVer = input.dataset.commentVersion || currentVersion;
     // OAWD: защита от устаревшего blur. При смене версии таблица
     // перерисовывается, и браузер шлёт blur на ОТРОВАННОЕ поле
     // (его data-comment-key — ключ прежней версии). Сохранять чужое
-    // значение в текущую версию нельзя — игнорируем.
-    if (input.dataset.commentVersion &&
-        input.dataset.commentVersion !== currentVersion) { return; }
+    // значение в текущую версию нельзя — игнорируем. (В дата-вью
+    // currentVersion = null — версия строки легитимна.)
+    if (currentVersion && rowVer && rowVer !== currentVersion) { return; }
     var comment = input.value.trim();
     // Без изменений (дубль blur / Enter+blur) — не шлём пустой POST
     if (comment && userComments[commentKey] === comment) { return; }
@@ -2179,7 +2198,7 @@
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({key: commentKey, comment: '',
-                                version: currentVersion})
+                                version: rowVer})
         }).then(function() {}).catch(function() {});
       }
       input.style.borderColor = '#e0e7ff';
@@ -2194,7 +2213,7 @@
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({key: commentKey, comment: comment,
-                            version: currentVersion})
+                            version: rowVer})
     }).then(function() {
       setTimeout(function() {
         input.style.borderColor = '#e0e7ff';
@@ -2226,6 +2245,9 @@
   }
 
   var editingDialogId = null;
+  // OAWD дата-вью: версия диалога, который создаётся/редактируется
+  // (каноническая версия магазина; version-режим — текущая версия)
+  var editingDialogVersion = null;
 
   function prepareModalForTimeSelection(dateStr, storeId, prevEnd, nextStart, startTime, endTime, isEdit) {
     // Calculate slider boundaries based on neighbors
@@ -2278,6 +2300,7 @@
     var storeId = storeSelect.value;
     
     if (dateStr && storeId && storeId !== 'all') {
+      editingDialogVersion = currentVersion || dateStoreVersions[storeId] || null;
       prepareModalForTimeSelection(dateStr, storeId, prevEnd, nextStart, null, null, false);
     }
   }
@@ -2335,6 +2358,9 @@
     
     // Set editing mode
     editingDialogId = dialogId;
+    // OAWD: версия редактируемого диалога (дата-вью — версия строки)
+    editingDialogVersion = dialogToEdit._version || currentVersion ||
+      dateStoreVersions[dialogToEdit.store_id] || null;
     document.querySelector('.modal h2').textContent = 'Редактировать диалог';
     
     modalOverlay.classList.add('active');
@@ -2480,9 +2506,12 @@
   }
 
   function loadAudioBoundaries(dateStr, storeId, callback) {
+    // OAWD: version-режим — текущая версия; дата-вью — каноническая
+    // версия магазина (dateStoreVersions)
+    var bVer = currentVersion || dateStoreVersions[storeId] || '';
     fetch('/api/audio/boundaries?date=' + encodeURIComponent(dateStr) +
           '&store=' + encodeURIComponent(storeId) +
-          '&version=' + encodeURIComponent(currentVersion))
+          '&version=' + encodeURIComponent(bVer))
       .then(function(response) {
         return response.json();
       })
@@ -2554,10 +2583,13 @@
     var startISO = dateStr + 'T' + startTime + (startParts.length === 2 ? ':00' : '');
     var endISO = dateStr + 'T' + endTime + (endParts.length === 2 ? ':00' : '');
     
+    // OAWD: version-режим — текущая версия; дата-вью — каноническая
+    // версия магазина (dateStoreVersions)
+    var pvVer = currentVersion || dateStoreVersions[storeId] || '';
     var url = '/audio/download?store=' + encodeURIComponent(storeId) +
               '&start_time=' + encodeURIComponent(startISO) +
               '&end_time=' + encodeURIComponent(endISO) +
-              '&version=' + encodeURIComponent(currentVersion);
+              '&version=' + encodeURIComponent(pvVer);
     
     // Прогрессбар предпросмотра: те же правила, что у основного плеера
     // (реальные байты; без Content-Length — indeterminate, без имитации %)
@@ -2708,7 +2740,8 @@
           seller_id: sellerId,
           dialog_type: dialogType,
           result: result,
-          version: currentVersion
+          version: (editingDialogVersion || currentVersion ||
+                    dateStoreVersions[storeId])
         })
       }).then(function(response) {
         return response.json().then(function(data) {
@@ -2737,7 +2770,8 @@
           seller_id: sellerId,
           dialog_type: dialogType,
           result: result,
-          version: currentVersion
+          version: (editingDialogVersion || currentVersion ||
+                    dateStoreVersions[storeId])
         })
       }).then(function(response) {
         return response.json().then(function(data) {
@@ -2776,9 +2810,19 @@
       console.log('[AUDIO] Все аудио остановлены');
     }
     
-    // OAWD: версия обязательна — удаляется только из текущей версии
+    // OAWD: версия обязательна — удаляется только из версии СТРОКИ
+    // (дата-вью: d._version; version-режим: текущая версия)
+    var delVer = currentVersion;
+    if (currentData && currentData.dialogs) {
+      for (var di = 0; di < currentData.dialogs.length; di++) {
+        if (currentData.dialogs[di].manual_id === dialogId) {
+          delVer = currentData.dialogs[di]._version || currentVersion;
+          break;
+        }
+      }
+    }
     fetch('/api/manual-dialogs/' + encodeURIComponent(dialogId) +
-          '?version=' + encodeURIComponent(currentVersion), {
+          '?version=' + encodeURIComponent(delVer), {
       method: 'DELETE'
     }).then(function(response) {
       return response.json();
@@ -2800,7 +2844,15 @@
   }
 
    function loadStores() {
-    return fetch("/api/stores")
+     // OAWD дата-вью: магазины ВЫБРАННОЙ ДАТЫ (объединение по версиям);
+     // версия закреплена (version-режим/EMBED) — магазин версии
+     var url = "/api/stores";
+     if (currentVersion) {
+       url += "?version=" + encodeURIComponent(currentVersion);
+     } else {
+       url += "?date=" + encodeURIComponent(dateSelect.value || "");
+     }
+     return fetch(url)
       .then(function(response) {
         if (!response.ok) {
           throw new Error("Failed to load stores");
@@ -2808,12 +2860,19 @@
         return response.json();
       })
       .then(function(data) {
+        var prev = storeSelect.value;
         storeSelect.innerHTML = '<option value="all">Все магазины</option>';
         for (var i = 0; i < data.stores.length; i++) {
           var option = document.createElement("option");
           option.value = data.stores[i];
           option.textContent = data.stores[i];
           storeSelect.appendChild(option);
+        }
+        // при смене даты остаёмся на том же магазине, если он есть
+        // и в этой дате (дата-вью)
+        if (prev && prev !== "all"
+            && storeSelect.querySelector("[value='" + prev + "']")) {
+          storeSelect.value = prev;
         }
       })
       .catch(function(error) {
@@ -2822,7 +2881,14 @@
   }
 
   function loadDates() {
-    return fetch("/api/reports/dates")
+    // OAWD дата-вью: без закреплённой версии — ВСЕ обработанные даты
+    // (реестр: как только за дату есть run с result.json, дата видна);
+    // версия закреплена (version-режим/EMBED) — только дата версии
+    var url = "/api/reports/dates";
+    if (currentVersion) {
+      url += "?version=" + encodeURIComponent(currentVersion);
+    }
+    return fetch(url)
       .then(function(response) {
         if (!response.ok) {
           throw new Error("Failed to load dates");
@@ -2830,12 +2896,21 @@
         return response.json();
       })
       .then(function(data) {
+        var prev = dateSelect.value;
         dateSelect.innerHTML = "";
         for (var i = 0; i < data.dates.length; i++) {
           var option = document.createElement("option");
           option.value = data.dates[i];
           option.textContent = data.dates[i].split("-").reverse().join(".");
           dateSelect.appendChild(option);
+        }
+        // при фоновом обновлении (poll/смена режима) текущий выбор
+        // сохраняем, если дата всё ещё есть в реестре
+        if (prev && dateSelect.querySelector("[value='" + prev + "']")) {
+          dateSelect.value = prev;
+        } else if (!prev && !EMBED && data.dates.length) {
+          // дата-вью: по умолчанию — САМАЯ НОВЯЯ обработанная дата
+          dateSelect.value = data.dates[data.dates.length - 1];
         }
       })
       .catch(function(error) {
@@ -2858,9 +2933,13 @@
       if (storeFilter) {
         url += "?store_filter=" + encodeURIComponent(storeFilter);
       }
-      // OAWD: данные СТРОГО активной версии (read-only, без пересчёта)
-      url += (url.indexOf("?") === -1 ? "?" : "&") +
-        "version=" + encodeURIComponent(currentVersion);
+      // OAWD: version-режим — данные СТРОГО активной версии; дата-вью —
+      // без version: все магазины даты (каноническая версия на магазин,
+      // read-only, без пересчёта)
+      if (currentVersion) {
+        url += (url.indexOf("?") === -1 ? "?" : "&") +
+          "version=" + encodeURIComponent(currentVersion);
+      }
 
       var response = await fetch(url);
       if (!response.ok) {
@@ -2869,6 +2948,8 @@
 
       var data = await response.json();
       currentData = data;
+      dateStoreVersions = data.store_versions || {};
+      updateReportXlsxLink();
       renderTable(data.dialogs);
       // OAWD_API: страница готова (первая полная загрузка отчёта)
       if (!_pageReady) {
@@ -2886,11 +2967,21 @@
 
   dateSelect.addEventListener("change", function () {
     if (!EMBED) { localStorage.setItem("audio_date", dateSelect.value); }
-    loadComments().then(function () { loadReportData(); });
+    // OAWD: ручная смена даты — выход из version-режима (дата-вью:
+    // все магазины новой даты по каноническим версиям)
+    if (currentVersion) {
+      currentVersion = null;
+      if (versionSelect) { versionSelect.value = ""; }
+    }
+    // сначала магазины новой даты, затем комментарии и отчёт
+    loadStores().then(function () {
+      loadComments().then(function () { loadReportData(); });
+    });
   });
 
   storeSelect.addEventListener("change", function () {
     if (!EMBED) { localStorage.setItem("audio_store", storeSelect.value); }
+    updateReportXlsxLink();
     loadComments().then(function () { loadReportData(); });
   });
 
@@ -2908,9 +2999,19 @@
 
   function updateReportXlsxLink() {
     var a = document.getElementById("report-xlsx-link");
-    if (a) {
-      a.href = currentVersion
-        ? "/report.xlsx?version=" + encodeURIComponent(currentVersion)
+    if (!a) { return; }
+    // version-режим — файл версии; дата-вью — отчёт выбранной даты:
+    // все магазины — склейка канонических версий, один магазин — файл
+    // его канонической версии
+    if (currentVersion) {
+      a.href = "/report.xlsx?version=" + encodeURIComponent(currentVersion);
+    } else {
+      var d = dateSelect ? dateSelect.value : "";
+      var s = storeSelect ? storeSelect.value : "";
+      a.href = d
+        ? "/report.xlsx?date=" + encodeURIComponent(d) +
+          (s && s !== "all"
+             ? "&store=" + encodeURIComponent(s) : "")
         : "/report.xlsx";
     }
   }
@@ -2942,23 +3043,40 @@
       if (!response.ok) { throw new Error("Failed to load versions"); }
       var data = await response.json();
       versionsList = data.versions || [];
-      var target = data.default;
+      var target = null;
       if (EMBED) {
         // панель /compare задаёт стартовую версию явно: ?version=
+        // (по умолчанию — версия стенда)
+        target = data.default;
         try {
           var qv = new URLSearchParams(location.search).get("version");
           if (qv) { target = qv; }
+        } catch (e) {}
+      } else {
+        // OAWD дата-вью (главная страница): версия по умолчанию НЕ
+        // закреплена — все даты/магазины реестра; явный ?version= —
+        // version-режим (глубокая ссылка)
+        try {
+          var qv2 = new URLSearchParams(location.search).get("version");
+          if (qv2) { target = qv2; }
         } catch (e) {}
       }
       var known = false;
       for (var i = 0; i < versionsList.length; i++) {
         if (versionsList[i].id === target) { known = true; break; }
       }
-      if (!known) {
+      if (target && !known) { target = null; }
+      if (!target && EMBED) {
         target = versionsList.length ? versionsList[0].id : null;
       }
       if (versionSelect) {
         versionSelect.innerHTML = "";
+        if (!EMBED) {
+          var autoOpt = document.createElement("option");
+          autoOpt.value = "";
+          autoOpt.textContent = "— дата-вью (все магазины выбранной даты) —";
+          versionSelect.appendChild(autoOpt);
+        }
         for (var j = 0; j < versionsList.length; j++) {
           var v = versionsList[j];
           var opt = document.createElement("option");
@@ -2969,7 +3087,7 @@
             (v.n_dialogs ? " (" + v.n_dialogs + " диалогов)" : "");
           versionSelect.appendChild(opt);
         }
-        if (target) { versionSelect.value = target; }
+        versionSelect.value = target || "";
       }
       currentVersion = target;
       updateReportXlsxLink();
@@ -2979,7 +3097,18 @@
   }
 
   function setVersion(vid) {
-    if (!vid || vid === currentVersion) { return; }
+    if (!vid) {
+      // возврат в дата-вью (позиция «дата-вью» в селекторе версий)
+      if (!currentVersion) { return; }
+      currentVersion = null;
+      if (versionSelect) { versionSelect.value = ""; }
+      updateReportXlsxLink();
+      Promise.all([loadDates(), loadStores()]).then(function () {
+        loadComments().then(function () { loadReportData(); });
+      });
+      return;
+    }
+    if (vid === currentVersion) { return; }
     var known = false;
     for (var i = 0; i < versionsList.length; i++) {
       if (versionsList[i].id === vid) { known = true; break; }
@@ -2991,8 +3120,13 @@
     currentVersion = vid;
     if (versionSelect) { versionSelect.value = vid; }
     updateReportXlsxLink();
-    // комментарии ТОЛЬКО новой версии, затем отчёт новой версии
-    loadComments().then(function () { loadReportData(); });
+    // OAWD: дата и магазины ВЫБРАННОЙ версии (каждый run = одна дата +
+    // один магазин) — сначала перестраиваем селекторы, затем
+    // комментарии и отчёт новой версии (иначе отчёт уходит на старую
+    // дату и получает 404)
+    Promise.all([loadDates(), loadStores()]).then(function () {
+      loadComments().then(function () { loadReportData(); });
+    });
     notifyEmbed('version-changed', {version: currentVersion});
   }
 
@@ -3001,6 +3135,74 @@
       setVersion(versionSelect.value);
     });
   }
+
+  // OAWD: фоновое обновление реестра версий (раз в 60 с). Новые прогоны
+  // (батч) появляются в селекторе БЕЗ перезагрузки страницы — как только
+  // за дата есть обработанный result.json. Текущий выбор и данные
+  // отчёта НЕ меняются; текущая версия не исчезает (реестр append-only).
+  (function () {
+    var lastIds = null;
+    function renderVersions(versions, keepId) {
+      versionsList = versions;
+      if (!versionSelect) { return; }
+      versionSelect.innerHTML = "";
+      if (!EMBED) {
+        var autoOpt = document.createElement("option");
+        autoOpt.value = "";
+        autoOpt.textContent = "— дата-вью (все магазины выбранной даты) —";
+        versionSelect.appendChild(autoOpt);
+      }
+      for (var i = 0; i < versions.length; i++) {
+        var v = versions[i];
+        var opt = document.createElement("option");
+        opt.value = v.id;
+        opt.textContent = v.label || v.id;
+        opt.title = (v.label || v.id) +
+          (v.description ? " — " + v.description : "") +
+          (v.n_dialogs ? " (" + v.n_dialogs + " диалогов)" : "");
+        versionSelect.appendChild(opt);
+      }
+      var known = false;
+      for (var j = 0; j < versions.length; j++) {
+        if (versions[j].id === keepId) { known = true; break; }
+      }
+      if (known) {
+        versionSelect.value = keepId;
+      } else if (currentVersion && versions.length) {
+        // version-режим: выбранная версия не найдена (реестр append-only —
+        // аномалия) — откат на первую
+        currentVersion = versions[0].id;
+        versionSelect.value = currentVersion;
+      } else if (!currentVersion) {
+        // дата-вью: выбор остаётся на позиции «дата-вью»
+        versionSelect.value = "";
+      }
+    }
+    setInterval(function () {
+      fetch("/api/versions")
+        .then(function (r) {
+          if (!r.ok) { throw new Error("bad status"); }
+          return r.json();
+        })
+        .then(function (data) {
+          var versions = data.versions || [];
+          var ids = "";
+          for (var i = 0; i < versions.length; i++) { ids += versions[i].id + ","; }
+          if (lastIds === null) { lastIds = ids; return; }
+          if (ids === lastIds) { return; }
+          lastIds = ids;
+          renderVersions(versions, currentVersion);
+          // OAWD дата-вью: новый run батча может добавить дату/магазин —
+          // обновляем селекторы БЕЗ перезагрузки страницы и БЕЗ смены
+          // текущего выбора (loadDates/loadStores сохраняют выбор, если
+          // значение ещё есть в реестре)
+          if (!currentVersion) {
+            loadDates().then(function () { return loadStores(); });
+          }
+        })
+        .catch(function () {});
+    }, 60000);
+  })();
 
   // ================================================================
   // OAWD_API — интерфейс для встраивающей страницы (панели /compare):
@@ -3049,21 +3251,26 @@
   };
 
   async function initPage() {
-    // OAWD: версия СНАЧАЛА — все последующие запросы (отчёт, комментарии,
-    // ручные диалоги, аудио) — строго для текущей версии (read-only)
+    // OAWD: реестр версий СНАЧАЛА. Главная страница (без EMBED и без
+    // ?version=) — дата-вью: currentVersion=null, все даты/магазины
+    // реестра; EMBED/?version= — version-режим (исходный контракт)
     await loadVersions();
-    await loadStores();
     await loadDates();
     initModal();
 
-    // Restore saved date and store (в embed-режиме — НЕТ: панели
+    // Restore saved date (в embed-режиме — НЕТ: панели
     // /compare не должны делить localStorage друг с другом)
     if (!EMBED) {
       var savedDate = localStorage.getItem("audio_date");
-      var savedStore = localStorage.getItem("audio_store");
       if (savedDate && dateSelect.querySelector("[value='" + savedDate + "']")) {
         dateSelect.value = savedDate;
       }
+    }
+    await loadStores();
+
+    // Restore saved store — ПОСЛЕ списка магазинов выбранной даты
+    if (!EMBED) {
+      var savedStore = localStorage.getItem("audio_store");
       if (savedStore && storeSelect.querySelector("[value='" + savedStore + "']")) {
         storeSelect.value = savedStore;
       }
@@ -3498,16 +3705,18 @@
       var de = control.getAttribute('data-end') || '';
       phraseStartHms = ds;   // OAWD: границы фразы для шкалы/подписи
       phraseEndHms = de;
-      // OAWD: версия отчёта (read-only; сейчас daily-источник общий
-      // для всех версий, но запрос ведётся строго в контексте версии)
+      // OAWD: версия отчёта (read-only; запрос ведётся строго в контексте
+      // версии СТРОКИ — дата-вью: версия магазина строки; version-режим:
+      // текущая версия)
+      var diarVer = control.getAttribute('data-version') || currentVersion || '';
       var url = sids
         ? '/api/diar?session_ids=' + encodeURIComponent(sids) +
           '&start=' + encodeURIComponent(ds) +
           '&end=' + encodeURIComponent(de) +
-          '&version=' + encodeURIComponent(currentVersion)
+          '&version=' + encodeURIComponent(diarVer)
         : '/api/diar?start=' + encodeURIComponent(ds) +
           '&end=' + encodeURIComponent(de) +
-          '&version=' + encodeURIComponent(currentVersion);
+          '&version=' + encodeURIComponent(diarVer);
       var token = ++fetchToken;
       fetch(url).then(function (r) {
         if (!r.ok) { throw new Error('HTTP ' + r.status); }

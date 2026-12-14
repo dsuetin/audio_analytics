@@ -37,6 +37,12 @@ def _client(endpoint: str, key: str, secret: str):
             s3={"addressing_style": "path"},
             connect_timeout=10,
             read_timeout=120,
+            # пул соединений 10 -> 50: несколько потоков discovery
+            # (catch-up, периодическая ревизия, основной цикл) + по 8
+            # download-воркеров на сессию делят ОДИН клиент; дефолтный
+            # пул 10 даёт «pool full, discarding connection» и лишние
+            # TCP-хендшейки (регрессия 2026-12-09: медленный catch-up).
+            max_pool_connections=50,
         ),
     )
 

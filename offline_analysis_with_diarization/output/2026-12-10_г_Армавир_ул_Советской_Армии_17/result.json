@@ -1,0 +1,182 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Армавир_ул_Советской_Армии_17/2026-12-10.json",
+    "sha256": "5fb098389b6abe8fe2dc3f89cc6cf8a77b68a6bbea757c89cd212410cc1f0907",
+    "store": "г_Армавир_ул_Советской_Армии_177",
+    "store31": "г_Армавир_ул_Советской_Армии_17",
+    "date": "2026-12-10",
+    "status": "finalized",
+    "generated_at": "2026-12-14T16:03:25.927414+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 1,
+    "n_llm_calls": 6,
+    "duration_s": 11.1,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 60,
+    "total_words": 189,
+    "unknown_share": 0.1746,
+    "n_sessions": 1
+  },
+  "dialogs": [
+    {
+      "id": "d04",
+      "start_ms": 1796881320560,
+      "end_ms": 1796881373400,
+      "start_at": "08:42:00",
+      "end_at": "08:42:53",
+      "duration_s": 52.8,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        31,
+        41
+      ],
+      "type": "dialog",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "S3 задает вопрос о подаче электричества/обмене (контекст автосервиса), S2/S3 обсуждают детали, есть признаки взаимодействия с клиентом.",
+      "dialog_id": "d04",
+      "role": "unknown",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.3,
+      "class_reason": "Фрагмент очень короткий и искаженный ASR. Текст не содержит четких признаков клиентского обращения (вопросов о товаре, цены) или служебного разговора. Смысл реплик неясен.",
+      "speakers": {
+        "S3": 0.75,
+        "S2": 0.15,
+        "S?": 0.1
+      },
+      "n_utterances": 11,
+      "text_len": 286
+    }
+  ],
+  "non_dialog": [
+    {
+      "id": "x01",
+      "start_ms": 1796878784920,
+      "end_ms": 1796880670640,
+      "start_at": "07:59:44",
+      "end_at": "08:31:10",
+      "duration_s": 1885.7,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        0,
+        1
+      ],
+      "type": "background",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Фоновые обрывки речи (английские фразы, не относящиеся к обслуживанию), длинные паузы."
+    },
+    {
+      "id": "x02",
+      "start_ms": 1796880743840,
+      "end_ms": 1796880961600,
+      "start_at": "08:32:23",
+      "end_at": "08:36:01",
+      "duration_s": 217.8,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        2,
+        14
+      ],
+      "type": "unknown",
+      "confidence": 0.4,
+      "source": "segmentation",
+      "reason": "Шумный ASR, смешение языков (литовский/английский/русский), нет явных признаков клиентского диалога или работы сотрудников."
+    },
+    {
+      "id": "x03",
+      "start_ms": 1796881020240,
+      "end_ms": 1796881161800,
+      "start_at": "08:37:00",
+      "end_at": "08:39:21",
+      "duration_s": 141.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        15,
+        30
+      ],
+      "type": "unknown",
+      "confidence": 0.4,
+      "source": "segmentation",
+      "reason": "Фрагментарная речь, смешение языков, нет четкой структуры диалога с клиентом или между сотрудниками."
+    },
+    {
+      "id": "x05",
+      "start_ms": 1796882972280,
+      "end_ms": 1796918184400,
+      "start_at": "09:09:32",
+      "end_at": "18:56:24",
+      "duration_s": 35212.1,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        42,
+        59
+      ],
+      "type": "background",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Повторяющиеся автоматические сообщения 'Пройдите, пожалуйста, опрос' с большими паузами, фоновый шум."
+    }
+  ],
+  "coverage": {
+    "total_utterances": 60,
+    "covered": 60,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      59
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 6,
+    "duration_s": 11.1,
+    "segmentation_chunks": 1,
+    "resplit": {
+      "candidates": 0,
+      "done": 0
+    },
+    "merge": {
+      "pairs_checked": 0,
+      "done": 0
+    },
+    "rescan": {
+      "blocks": 4,
+      "found": 0
+    },
+    "classified_dialogs": 1,
+    "errors": []
+  }
+}

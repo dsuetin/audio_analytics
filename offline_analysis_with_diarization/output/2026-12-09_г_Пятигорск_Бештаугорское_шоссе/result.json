@@ -1,0 +1,90 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Пятигорск_Бештаугорское_шоссе/2026-12-09.json",
+    "sha256": "bc26365ecd5ab698697ad9c66648423b82eb0eee3e537395c43f27bcb2061292",
+    "store": "г_Пятигорск_Бештаугорское_шоссе_4",
+    "store31": "г_Пятигорск_Бештаугорское_шоссе",
+    "date": "2026-12-09",
+    "status": "finalized",
+    "generated_at": "2026-12-14T15:06:32.944622+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 1,
+    "n_llm_calls": 1,
+    "duration_s": 2.7,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 7,
+    "total_words": 30,
+    "unknown_share": 0.0,
+    "n_sessions": 1
+  },
+  "dialogs": [],
+  "non_dialog": [
+    {
+      "id": "x01",
+      "start_ms": 1796791398160,
+      "end_ms": 1796791457720,
+      "start_at": "07:43:18",
+      "end_at": "07:44:17",
+      "duration_s": 59.6,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        0,
+        6
+      ],
+      "type": "employee",
+      "confidence": 0.85,
+      "source": "segmentation",
+      "reason": "Разговор сотрудников между собой: обсуждение регистрации, жалобы на банк, внутренние вопросы. Нет признаков клиентского обращения (вопросов о товаре, цены, покупки)."
+    }
+  ],
+  "coverage": {
+    "total_utterances": 7,
+    "covered": 7,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      6
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 1,
+    "duration_s": 2.7,
+    "segmentation_chunks": 1,
+    "resplit": {
+      "candidates": 0,
+      "done": 0
+    },
+    "merge": {
+      "pairs_checked": 0,
+      "done": 0
+    },
+    "rescan": {
+      "blocks": 0,
+      "found": 0
+    },
+    "classified_dialogs": 0,
+    "errors": []
+  }
+}

@@ -9,9 +9,23 @@ Viewer-совместимые daily JSON.
   ASR_WORKER_ENABLED / DIARIZATION_WORKER_ENABLED — вкл. контуров;
   ASR_INTERVAL_SECONDS (60) — длительность ASR-минуты (Parakeet);
   DIARIZATION_INTERVAL_SECONDS (3600) — размер блока Nemotron (мс = *1000);
-  DIARIZATION_WORKERS (4) — параллельные воркеры Nemotron (изоляция
-    per store+date, локальность: воркеры продолжают «свой» магазин);
   ASR_WORKERS (1) — параллельные воркеры Parakeet;
+  2026-12-12: DIARIZATION_WORKERS УБРАН — параллельных запусков Nemotron
+    нет: один накопительный поток на ВСЕ магазины (блоки по мере закрытия,
+    dispatch на 4 инстанса GPU1 по одному блоку на инстанс);
+  LIVE_PARAKEET_HTTP — инстанс Parakeet (P, default 172.18.0.1:18203);
+  LIVE_NEMOTRON_ENDPOINTS — 4 инстанса Nemotron через запятую
+    (default 172.18.0.1:18203/18206/18209/18212);
+  LIVE_STORE_ASSIGNMENT_YAML (2026-12-13) — фиксированное закрепление
+    20 магазинов за 4 инстансами (5 на инстанс; гейт старта: файл
+    не найден/невалиден — обработка не запускается);
+  LIVE_DAY_HARD_END_HOUR (2026-12-13) — абсолютный конец дня (час
+    LIVE_TIMEZONE, default 20 = 20:00 MSK): принудительная финализация
+    дневных сессий; сервис не останавливается;
+  LIVE_NEMOTRON_SEQUENCE_PARAMS (1) — sequence-batching headers
+    (sequence_id/sequence_start/sequence_end), обязательны для
+    sequence_batching-конфига nemotron_diarization (Triton 2.75 без них —
+    400 «must specify a non-zero or non-empty correlation ID»);
   S3_RECONCILE_INTERVAL_SECONDS (300) — периодическая S3-ревизия
     (источник правды: восстановление пропущенных Kafka-событий,
     авто-детект магазинов, обработка существующих записей);
@@ -34,7 +48,35 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from .store_assignment import (StoreAssignment, StoreAssignmentError,
+                               load_store_assignment)
+
+
+def _assignment_path() -> str:
+    """Путь к файлу закрепления магазинов (2026-12-13).
+
+    Приоритет:
+      1. LIVE_STORE_ASSIGNMENT_YAML (явный);
+      2. /app/config/live_diarization/store_assignment.yaml — контейнер
+         (bind-маунт ./config);
+      3. <repo>/config/live_diarization/store_assignment.yaml —
+         dev-окружение (код bind-маунтится из репозитория).
+    Ни одного нет — возвращаем production-путь: гейт (load_store_
+    assignment) отклонит старт с понятной ошибкой."""
+    p = _s("LIVE_STORE_ASSIGNMENT_YAML")
+    if p:
+        return p
+    for cand in (
+        "/app/config/live_diarization/store_assignment.yaml",
+        str(Path(__file__).resolve().parents[2]
+            / "config" / "live_diarization" / "store_assignment.yaml"),
+    ):
+        if os.path.isfile(cand):
+            return cand
+    return "/app/config/live_diarization/store_assignment.yaml"
 
 
 def _s(name: str, default: str | None = None) -> str | None:
@@ -84,6 +126,16 @@ def day_end_ms(day: str, tz: ZoneInfo) -> int:
     return int(d.timestamp() * 1000)
 
 
+def day_hard_end_ms(day: str, tz: ZoneInfo, hour: int) -> int:
+    """Абсолютный конец дня: HH:00 в LIVE_TIMEZONE (2026-12-13: 20:00
+    MSK). В этот момент дневные сессии завершаются ПРИНУДИТЕЛЬНО
+    (sequence_end/JSON/checkpoint), независимо от idle-правила; сервис
+    НЕ останавливается, следующий день — автоматически."""
+    d = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=tz) + \
+        timedelta(hours=hour)
+    return int(d.timestamp() * 1000)
+
+
 @dataclass(frozen=True)
 class Config:
     # --- режим ---
@@ -94,21 +146,48 @@ class Config:
                                        # уже финализированных store+day (без
                                        # inference; JSON строится из БД)
     tz: ZoneInfo                      # LIVE_TIMEZONE
+    live_priority_day: str | None     # LIVE_PRIORITY_DAY: ВТОРОЙ приоритет
+                                       # в claim (после живого дня) и нижняя
+                                       # грань планирования/ревизии: reconcile
+                                       # не ставит задачи дням младше
+                                       # min(live_day, live_priority_day)
 
     # --- вкл. контуров (ТЗ) ---
     asr_worker_enabled: bool          # ASR_WORKER_ENABLED
     diarization_worker_enabled: bool  # DIARIZATION_WORKER_ENABLED
     kafka_consumer_enabled: bool      # KAFKA_CONSUMER_ENABLED
     asr_workers: int                  # ASR_WORKERS
-    diarization_workers: int          # DIARIZATION_WORKERS
+    # 2026-12-12: DIARIZATION_WORKERS УБРАН — параллельных воркеров
+    # Nemotron нет: ОДИН накопительный поток на ВСЕ магазины (блоки
+    # берутся по мере закрытия; см. nem_worker.NemotronPool).
+
+    # --- закрепление магазинов (задача 2026-12-13, гейт старта) ---
+    store_assignment: StoreAssignment  # LIVE_STORE_ASSIGNMENT_YAML:
+                                       # 20 магазинов x 4 инстанса (по 5),
+                                       # фиксированное (не меняется после
+                                       # рестарта); при нарушении —
+                                       # StoreAssignmentError, обработка
+                                       # НЕ запускается
 
     # --- правила (зафиксированные) ---
     gap_threshold_ms: int             # > 5000 => новая Nemotron-сессия
     day_idle_ms: int                  # 30 мин тишины => конец дня
+    day_hard_end_h: int               # LIVE_DAY_HARD_END_HOUR: абсолютный
+                                       # конец дня (час LIVE_TIMEZONE,
+                                       # 2026-12-13: 20:00 MSK) —
+                                       # принудительная финализация
+                                       # дневных сессий; сервис не
+                                       # останавливается
     block_cap_ms: int                 # DIARIZATION_INTERVAL_SECONDS*1000
     frag_s: int                       # ASR_INTERVAL_SECONDS — ASR-минута
-    nem_request_s: float              # 60.0 — размер Nemotron-запроса (модель)
-    nem_chunk_s: float                # 2.0 — внутренний чанк модели
+    nem_request_s: float              # 60.0 — ОКНО стриминг-запроса Nemotron:
+                                       # размер ОДНОГО запроса внутри 60-минутного
+                                       # блока (stateful-сессия per блок, segments
+                                       # кумулятивны, is_last на границе блока).
+                                       # НЕ длительность блока — та в block_cap_ms
+                                       # (DIARIZATION_INTERVAL_SECONDS*1000).
+    nem_chunk_s: float                # 2.0 — внутренний чанк модели Nemotron
+                                       # (сторона Triton; не настраивается воркером)
     vad_session_max_ms: int           # ~30 с — максимум длины VAD-сессии
     latest_close_ms: int              # newest-сессия закрыта через N ms
     corrupt_grace_ms: int             # несовместные чанки: ждём, потом corrupt
@@ -146,8 +225,19 @@ class Config:
     pg_db: str                        # live_dd
     pg_schema: str                    # live
 
-    # --- Triton (существующий triton-audio-ai, HTTP binary) ---
-    triton_http: str
+    # --- Triton (HTTP binary) ---
+    # 2026-12-12: архитектура 4 инстансов GPU1 (1+3: P+N+N+N;
+    # benchmark/nemotron_3replicas_2026-12-11/docker-compose.nemotron3.yml;
+    # порты 18203/18206/18209/18212; из контейнера — через gateway
+    # сети speech 172.18.0.1, как и LLM 172.18.0.1:11434).
+    triton_http: str                  # legacy LIVE_TRITON_HTTP (фолбэк)
+    parakeet_http: str                # LIVE_PARAKEET_HTTP (Parakeet —
+                                       # инстанс P, nemotron-triton-1)
+    nemotron_endpoints: tuple         # LIVE_NEMOTRON_ENDPOINTS
+                                       # (4 инстанса Nemotron, запятая)
+    nemotron_sequence_params: bool    # LIVE_NEMOTRON_SEQUENCE_PARAMS
+                                       # (1 — sequence-batching headers;
+                                       # обязательны для sequence_batching)
     parakeet_model: str
     nemotron_model: str
     triton_timeout_sec: float
@@ -164,6 +254,8 @@ class Config:
 
     # --- S3-загрузка чанков (spool) ---
     spool_download_workers: int       # ограниченный пул параллельных GET
+    discovery_store_workers: int      # параллельное планирование по магазинам
+    spool_gc_interval_sec: float      # GC кэша spool (finalized-дни)
 
     # --- пути/порты ---
     spool_dir: str
@@ -200,19 +292,36 @@ def retry_backoff(attempts: int, base_sec: float, cap_sec: float) -> float:
 def from_env() -> Config:
     asr_interval_sec = _i("ASR_INTERVAL_SECONDS", 60)
     diarization_interval_sec = _i("DIARIZATION_INTERVAL_SECONDS", 3600)
+    nemotron_endpoints = tuple(
+        e.strip() for e in (
+            _s("LIVE_NEMOTRON_ENDPOINTS")
+            or "http://172.18.0.1:18203,http://172.18.0.1:18206,"
+               "http://172.18.0.1:18209,http://172.18.0.1:18212"
+        ).split(",") if e.strip())
+    # ГЕЙТ СТАРТА (задача 2026-12-13): фиксированное закрепление 20
+    # магазинов за 4 инстансами. Файл не найден/невалиден/число инстансов
+    # != числу endpoints — StoreAssignmentError, обработка не запускается.
+    store_assignment = load_store_assignment(_assignment_path())
+    if len(store_assignment.instance_stores) != len(nemotron_endpoints):
+        raise StoreAssignmentError(
+            f"закрепление: инстансов {len(store_assignment.instance_stores)}, "
+            f"LIVE_NEMOTRON_ENDPOINTS — {len(nemotron_endpoints)} "
+            f"(индекс инстанса == индекс endpoint'а)")
     return Config(
         one_shot=_b("LIVE_ONE_SHOT", False),
         target_day=_s("LIVE_TARGET_DATE"),
         target_store=_s("LIVE_TARGET_STORE"),
         force_refinalize=_b("LIVE_FORCE_REFINALIZE", False),
         tz=ZoneInfo(_s("LIVE_TIMEZONE", "Europe/Moscow")),
+        live_priority_day=_s("LIVE_PRIORITY_DAY"),
         asr_worker_enabled=_b("ASR_WORKER_ENABLED", True),
         diarization_worker_enabled=_b("DIARIZATION_WORKER_ENABLED", True),
         kafka_consumer_enabled=_b("KAFKA_CONSUMER_ENABLED", True),
         asr_workers=max(1, _i("ASR_WORKERS", 1)),
-        diarization_workers=max(1, _i("DIARIZATION_WORKERS", 4)),
+        store_assignment=store_assignment,
         gap_threshold_ms=_i("LIVE_GAP_THRESHOLD_MS", 5000),
         day_idle_ms=_i("LIVE_DAY_IDLE_MS", 30 * 60 * 1000),
+        day_hard_end_h=max(0, min(23, _i("LIVE_DAY_HARD_END_HOUR", 20))),
         block_cap_ms=max(1000, diarization_interval_sec * 1000),
         frag_s=max(1, asr_interval_sec),
         nem_request_s=_f("LIVE_NEMOTRON_REQUEST_SEC", 60.0),
@@ -245,7 +354,12 @@ def from_env() -> Config:
         pg_password=_s("LIVE_PG_PASSWORD", "speech"),
         pg_db=_s("LIVE_PG_DATABASE", "live_dd"),
         pg_schema=_s("LIVE_PG_SCHEMA", "live"),
-        triton_http=_s("LIVE_TRITON_HTTP", "http://triton-audio-ai:8000"),
+        triton_http=_s("LIVE_TRITON_HTTP") or "",
+        parakeet_http=(_s("LIVE_PARAKEET_HTTP")
+                       or _s("LIVE_TRITON_HTTP")
+                       or "http://172.18.0.1:18203"),
+        nemotron_endpoints=nemotron_endpoints,
+        nemotron_sequence_params=_b("LIVE_NEMOTRON_SEQUENCE_PARAMS", True),
         parakeet_model=_s("LIVE_PARAKEET_MODEL", "parakeet_ultra"),
         nemotron_model=_s("LIVE_NEMOTRON_MODEL", "nemotron_diarization"),
         triton_timeout_sec=_f("LIVE_TRITON_TIMEOUT_SEC", 120.0),
@@ -258,6 +372,8 @@ def from_env() -> Config:
         merge_poll_sec=_f("LIVE_MERGE_POLL_SEC", 10.0),
         finalize_poll_sec=_f("LIVE_FINALIZE_POLL_SEC", 30.0),
         spool_download_workers=_i("LIVE_SPOOL_DOWNLOAD_WORKERS", 8),
+        discovery_store_workers=_i("LIVE_DISCOVERY_STORE_WORKERS", 6),
+        spool_gc_interval_sec=_f("LIVE_SPOOL_GC_INTERVAL_SEC", 600.0),
         spool_dir=_s("LIVE_SPOOL_DIR", "/spool"),
         metrics_dir=_s("LIVE_METRICS_DIR", "/live_metrics"),
         reports_dir=_s("DIARIZATION_REPORTS_DIR", "/app/reports"),

@@ -16,9 +16,11 @@
 # магазинов, обработка существующих записей при старте.
 #
 # Только CPU-процессы. Модели — 4 независимых Triton на GPU1 (HTTP binary;
-# benchmark/nemotron_3replicas_2026-12-11/docker-compose.nemotron3.yml;
+# services nemotron-triton-1..4 production docker-compose.yml (с 2026-12-13;
+# ранее benchmark/nemotron_3replicas_2026-12-11, проект nemotron3);
 # LIVE_PARAKEET_HTTP + LIVE_NEMOTRON_ENDPOINTS), без нового Triton/контейнеров/
-# копий моделей.
+# копий моделей. Закрепление магазинов — config/live_diarization/
+# store_assignment.yaml (гейт старта).
 #
 # Код подключается bind-маунтом ./live-diarization:/app (основной
 # docker-compose.yml) — правка Python без пересборки. COPY ниже — фолбэк.

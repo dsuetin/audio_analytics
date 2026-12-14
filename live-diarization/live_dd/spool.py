@@ -59,6 +59,30 @@ def _sid_lock(sid: str) -> threading.RLock:
         return lk
 
 
+# Долгоживущий общий пул download-воркеров (один на процесс).
+# Регрессия 2026-12-09: прежний ThreadPoolExecutor(8) СОЗДАВАЛСЯ НА
+# КАЖДУЮ сессию — при catch-up ~100-140 сессий/мин = 800-1200 потоков/мин
+# (churn стеков и, через дефект кэша DB-коннектов, соединений). Общий пул:
+# потоки переиспользуются, суммарная конкурентность GET ограничена
+# (<= пул S3-клиента, max_pool_connections=50). Размер =
+# LIVE_SPOOL_DOWNLOAD_WORKERS * LIVE_DISCOVERY_STORE_WORKERS (пик
+# прежней схемы: 6 магазинов * 8 = 48), кап 64.
+_DL_POOL: Optional[ThreadPoolExecutor] = None
+_DL_POOL_LOCK = threading.Lock()
+
+
+def _download_pool(cfg: Config) -> ThreadPoolExecutor:
+    global _DL_POOL
+    with _DL_POOL_LOCK:
+        if _DL_POOL is None:
+            size = min(64, max(1, int(cfg.spool_download_workers))
+                       * max(1, int(cfg.discovery_store_workers)))
+            _DL_POOL = ThreadPoolExecutor(max_workers=size,
+                                          thread_name_prefix="spool-dl")
+            log.info("spool: общий download-пул workers=%d", size)
+        return _DL_POOL
+
+
 def store31(store: str) -> str:
     return store[:31]
 
@@ -138,18 +162,18 @@ def spool_session(cfg: Config, s3: S3IO, store: str, day: str, sid: str,
                 got += int(dl)
                 parts.append(parse_wav_pcm(data))
         else:
-            # ОГРАНИЧЕННЫЙ пул (LIVE_SPOOL_DOWNLOAD_WORKERS): чанки сессии
-            # независимы (разные файлы chunk_NNNNNN.wav), поэтому GET идут
-            # параллельно; порядок `parts` = порядок chunks (chunk_id),
-            # как и раньше. Результат (pcm.wav, meta, pcm_sha256)
-            # побайтово идентичен серийной загрузке.
-            with ThreadPoolExecutor(max_workers=n_workers) as ex:
-                futs = [ex.submit(_fetch_chunk, cfg, s3, store, day, sid, c)
-                        for c in chunks]
-                for f in futs:
-                    data, dl = f.result()
-                    got += int(dl)
-                    parts.append(parse_wav_pcm(data))
+            # ОГРАНИЧЕННЫЙ ОБЩИЙ пул (долгоживущий, регрессия 2026-12-09):
+            # чанки сессии независимы (разные файлы chunk_NNNNNN.wav),
+            # поэтому GET идут параллельно; порядок `parts` = порядок
+            # chunks (chunk_id), как и раньше. Результат (pcm.wav, meta,
+            # pcm_sha256) побайтово идентичен серийной загрузке.
+            ex = _download_pool(cfg)
+            futs = [ex.submit(_fetch_chunk, cfg, s3, store, day, sid, c)
+                    for c in chunks]
+            for f in futs:
+                data, dl = f.result()
+                got += int(dl)
+                parts.append(parse_wav_pcm(data))
         dl_sec = time.monotonic() - t_dl
         pcm = np.concatenate(parts)
         total_pcm = int(pcm.size * 2)

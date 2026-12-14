@@ -202,10 +202,17 @@ def merge_poll(db: DB, cfg: Config) -> int:
                     spk_offset += int(r["m"]) if r and r["m"] is not None \
                         else 0
                     continue
-                if b["status"] in ("planned", "merged"):
+                if b["status"] == "planned":
+                    # open-блок — всегда последний в сессии
                     continue
+                # Регрессия 2026-12-09 (speaker offset): раньше блок
+                # merge-ился даже тогда, когда ПРЕДЫДУЩИЙ блок той же
+                # сессии ещё не был смержен (нем/минуты pending) — вклад
+                # предшественника выпадал из OFFSET, и глобальные
+                # speaker_id всех следующих блоков сдвигались. Теперь
+                # порядок строгий по block_seq: ждём предшественника.
                 if not _block_ready(db, store, day, seq, blk):
-                    continue
+                    break
                 add = merge_block(db, store, day, seq, blk, spk_offset)
                 spk_offset += add
                 n += 1

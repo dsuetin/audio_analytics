@@ -1,0 +1,126 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Армавир_ул_Советской_Армии_17/2026-12-09.json",
+    "sha256": "471b5cf0be45ce11f27da0a2120e1c23281b658838e789f00e39390ac10c8e9f",
+    "store": "г_Армавир_ул_Советской_Армии_177",
+    "store31": "г_Армавир_ул_Советской_Армии_17",
+    "date": "2026-12-09",
+    "status": "finalized",
+    "generated_at": "2026-12-14T12:53:20.072320+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 1,
+    "n_llm_calls": 4,
+    "duration_s": 14.4,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "metrics": {
+    "n_llm_calls": 4,
+    "duration_s": 14.4,
+    "segmentation_chunks": 1,
+    "resplit": {
+      "candidates": 0,
+      "done": 0
+    },
+    "merge": {
+      "pairs_checked": 0,
+      "done": 0
+    },
+    "rescan": {
+      "blocks": 2,
+      "found": 0
+    },
+    "classified_dialogs": 1,
+    "errors": []
+  },
+  "errors": [],
+  "segments": [
+    {
+      "start": 0,
+      "end": 4,
+      "type": "background",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Фоновые звуки/шум в начале записи, нет связного диалога.",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 5,
+      "end": 136,
+      "type": "employee",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Внутренний созвон/обсуждение сотрудников: разбор ошибок, чек-листы, дисциплина, обсуждение работы магазинов. Клиентов нет.",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 137,
+      "end": 139,
+      "type": "unknown",
+      "confidence": 0.4,
+      "source": "segmentation",
+      "reason": "Обрывки речи после длинной паузы, ASR сильно искажен, контекст неясен (возможно, продолжение внутреннего разговора или фоновый шум).",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 140,
+      "end": 146,
+      "type": "background",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Фоновые обрывки речи и шум в течение длительного времени, нет явного диалога.",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 147,
+      "end": 148,
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Продавец обращается к клиенту (или группе) с просьбой пройти опрос и информацией о сервисном обслуживании.",
+      "role": "employee",
+      "mission": "unknown",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Один спикер, монолог продавца с приглашением на опрос и сервис. Отсутствуют реплики клиента, признаки взаимодействия или завершения сделки. Это фоновая речь сотрудника."
+    }
+  ]
+}

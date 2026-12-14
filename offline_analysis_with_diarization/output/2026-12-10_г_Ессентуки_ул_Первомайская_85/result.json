@@ -1,0 +1,1399 @@
+{
+  "meta": {
+    "source_file": "reports/diarization_daily/г_Ессентуки_ул_Первомайская_85/2026-12-10.json",
+    "sha256": "f9d9584856e7aac13c7601b87412efb3cbfa0fd0b2883e1a1701d14c021fb6fc",
+    "store": "г_Ессентуки_ул_Первомайская_85",
+    "store31": "г_Ессентуки_ул_Первомайская_85",
+    "date": "2026-12-10",
+    "status": "finalized",
+    "generated_at": "2026-12-14T16:11:34.632336+00:00",
+    "llm_host": "http://localhost:8081/v1",
+    "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+    "params": {
+      "num_ctx": 131072,
+      "num_predict": 128000,
+      "seed": 42,
+      "temperature": 0.0,
+      "retries": 2,
+      "confidence_min": 0.6,
+      "chunk_tokens": 32000,
+      "pause_ms": 1500,
+      "gap_hint_ms": 5000,
+      "steps": {
+        "resplit": true,
+        "merge": true,
+        "rescan": true
+      },
+      "prompt_version": "63b36f73e584ae27"
+    },
+    "chunk_count": 4,
+    "n_llm_calls": 70,
+    "duration_s": 258.9,
+    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+  },
+  "utterance_stats": {
+    "total_utterances": 3025,
+    "total_words": 20013,
+    "unknown_share": 0.1262,
+    "n_sessions": 5
+  },
+  "dialogs": [
+    {
+      "id": "d01",
+      "start_ms": 1796890622640,
+      "end_ms": 1796890735800,
+      "start_at": "11:17:02",
+      "end_at": "11:18:55",
+      "duration_s": 113.2,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        0,
+        24
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Завершение сделки: оплата картой/QR, обсуждение гарантии, начисление бонусов, прощание.",
+      "dialog_id": "d01",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Присутствуют явные акты оплаты (сумма 6950, QR-код), обсуждение сдачи старого АКБ, выдача гарантии и просьба оценить работу продавца, что подтверждает завершение сделки.",
+      "speakers": {
+        "S1": 0.65,
+        "S2": 0.3,
+        "S?": 0.033,
+        "S3": 0.017
+      },
+      "n_utterances": 25,
+      "text_len": 720
+    },
+    {
+      "id": "d03",
+      "start_ms": 1796890849600,
+      "end_ms": 1796891022320,
+      "start_at": "11:20:49",
+      "end_at": "11:23:42",
+      "duration_s": 172.7,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        33,
+        41
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "merge",
+      "reason": "merge: Сегмент 1 — приветствие, сегмент 2 — продолжение разговора с тем же клиентом (Алексей) о заказе и чеке. Пауза 2 мин допустима, контекст непрерывен.",
+      "dialog_id": "d03",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Телефонный разговор сотрудника с удалённым клиентом (отправка кода, договорённость о самовывозе). Клиент физически отсутствует в магазине, что соответствует правилу 6.",
+      "speakers": {
+        "S1": 0.802,
+        "S?": 0.125,
+        "S4": 0.073
+      },
+      "n_utterances": 9,
+      "text_len": 541
+    },
+    {
+      "id": "d04",
+      "start_ms": 1796891187880,
+      "end_ms": 1796891733360,
+      "start_at": "11:26:27",
+      "end_at": "11:35:33",
+      "duration_s": 545.5,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        42,
+        61
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Обработка заказа: подтверждение кода из СМС, печать чека, обсуждение времени забора товара, прощание.",
+      "dialog_id": "d04",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Телефонный разговор сотрудника с удалённым клиентом (отправка кода, диктовка номера, договорённость о заборе товара). Клиент физически не присутствует в магазине, что соответствует правилу 6.",
+      "speakers": {
+        "S3": 0.655,
+        "S2": 0.253,
+        "S1": 0.057,
+        "S?": 0.034
+      },
+      "n_utterances": 20,
+      "text_len": 552
+    },
+    {
+      "id": "d06",
+      "start_ms": 1796892201200,
+      "end_ms": 1796893015320,
+      "start_at": "11:43:21",
+      "end_at": "11:56:55",
+      "duration_s": 814.1,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        75,
+        229
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Длинный диалог с клиентом (Артём): подбор АКБ, проверка старого, обсуждение бонусов/сим-карты, оплата, сдача старого АКБ.",
+      "dialog_id": "d06",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.95,
+      "class_reason": "Клиент выбрал АКБ, но не смог завершить сделку из-за неактивной SIM-карты для бонусов. Получил деньги за старый АКБ наличными и уехал восстанавливать связь, договорившись вернуться позже.",
+      "speakers": {
+        "S3": 0.65,
+        "S4": 0.331,
+        "S?": 0.015,
+        "S5": 0.003
+      },
+      "n_utterances": 155,
+      "text_len": 6623
+    },
+    {
+      "id": "d11",
+      "start_ms": 1796895542520,
+      "end_ms": 1796895930440,
+      "start_at": "12:39:02",
+      "end_at": "12:45:30",
+      "duration_s": 387.9,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        323,
+        412
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Диалог с клиентом (S7) по гарантии: проблема с АКБ, диагностика, рекомендации по зарядке, обсуждение гарантии.",
+      "dialog_id": "d11",
+      "role": "customer",
+      "mission": "Рекламация",
+      "dialog_type": "complaint",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент сообщает о неисправности АКБ, купленного ранее (март), упоминает гарантийный талон и чек. Обсуждается диагностика и возможная замена по гарантии. Это классическая рекламация.",
+      "speakers": {
+        "S6": 0.626,
+        "S7": 0.333,
+        "S?": 0.041
+      },
+      "n_utterances": 90,
+      "text_len": 4776
+    },
+    {
+      "id": "d15",
+      "start_ms": 1796897829400,
+      "end_ms": 1796897896000,
+      "start_at": "13:17:09",
+      "end_at": "13:18:16",
+      "duration_s": 66.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        462,
+        474
+      ],
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Короткое взаимодействие с клиентом: проверка АКБ после зарядки, обсуждение состояния.",
+      "dialog_id": "d15",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Разговор сотрудников с грубой лексикой и обсценной бранью, отсутствие клиентского контекста (вопросов о товаре, цены, обслуживания).",
+      "speakers": {
+        "S6": 0.879,
+        "S?": 0.121
+      },
+      "n_utterances": 13,
+      "text_len": 206
+    },
+    {
+      "id": "d16",
+      "start_ms": 1796897956200,
+      "end_ms": 1796898147360,
+      "start_at": "13:19:16",
+      "end_at": "13:22:27",
+      "duration_s": 191.2,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        475,
+        508
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "merge",
+      "reason": "merge: Непрерывный процесс: обсуждение замены АКБ в сегменте 1 переходит в тестирование/запуск и обсуждение гарантии в сегменте 2. Короткая пауза, логическая связь действий.",
+      "dialog_id": "d16",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "dialog_type": "service",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Клиент (S9) спрашивает об обязанности платить за обслуживание. Продавец (S6) подтверждает, что сервис (проверка/обслуживание) бесплатный независимо от происхождения АКБ. Это типичный диалог БСО.",
+      "speakers": {
+        "S6": 0.518,
+        "S11": 0.226,
+        "S9": 0.19,
+        "S?": 0.066
+      },
+      "n_utterances": 34,
+      "text_len": 783
+    },
+    {
+      "id": "d17",
+      "start_ms": 1796898182000,
+      "end_ms": 1796899381520,
+      "start_at": "13:23:02",
+      "end_at": "13:43:01",
+      "duration_s": 1199.5,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        509,
+        684
+      ],
+      "type": "dialog",
+      "confidence": 0.8,
+      "source": "merge",
+      "reason": "merge: Непрерывный процесс установки аккумулятора: в первом сегменте обсуждают клеммы и крепление, во втором — подбирают и закручивают гайки, клиент тот же (S13), разрыв минимальный.",
+      "dialog_id": "d17",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент покупает АКБ Lemberg Premium. Есть акт оплаты (сумма 10850, карта, QR-код), сдача старого АКБ, установка нового, прощание.",
+      "speakers": {
+        "S12": 0.637,
+        "S13": 0.163,
+        "S6": 0.142,
+        "S?": 0.025,
+        "S11": 0.02,
+        "S15": 0.01,
+        "S14": 0.003
+      },
+      "n_utterances": 176,
+      "text_len": 5095
+    },
+    {
+      "id": "d22",
+      "start_ms": 1796901428000,
+      "end_ms": 1796901753920,
+      "start_at": "14:17:08",
+      "end_at": "14:22:33",
+      "duration_s": 325.9,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        791,
+        848
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Диалог с клиентом (S13/S17): диагностика АКБ и генератора, проверка нагрузкой, заключение о состоянии.",
+      "dialog_id": "d22",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "dialog_type": "service",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент (S13/S17) просит диагностику АКБ. Продавец (S12) проводит замер, сообщает, что АКБ в порядке, а проблема в генераторе. Упоминается, что диагностика бесплатная. Покупки нет.",
+      "speakers": {
+        "S12": 0.781,
+        "S17": 0.108,
+        "S?": 0.056,
+        "S13": 0.038,
+        "S15": 0.016
+      },
+      "n_utterances": 58,
+      "text_len": 2512
+    },
+    {
+      "id": "d25",
+      "start_ms": 1796902197160,
+      "end_ms": 1796903090800,
+      "start_at": "14:29:57",
+      "end_at": "14:44:50",
+      "duration_s": 893.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        875,
+        1114
+      ],
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Клиент (S21) с автомобилем, проверка АКБ, покупка нового (Lemberg), оплата картой, бонусы, установка, завершение 'отличного дня'.",
+      "dialog_id": "d25",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.98,
+      "class_reason": "Клиент диагностировал АКБ, выбрал новую модель (Lemberg 62), согласовал итоговую сумму 8150 руб. с учетом бонусов и сдачи старого, оплатил картой и наличными, получил чек и гарантию.",
+      "speakers": {
+        "S21": 0.52,
+        "S22": 0.445,
+        "S?": 0.033,
+        "S23": 0.001,
+        "S20": 0.001
+      },
+      "n_utterances": 240,
+      "text_len": 7829
+    },
+    {
+      "id": "d28",
+      "start_ms": 1796903940680,
+      "end_ms": 1796904054480,
+      "start_at": "14:59:00",
+      "end_at": "15:00:54",
+      "duration_s": 113.8,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1157,
+        1187
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Телефонный звонок клиента (S24/S?), уточнение наличия АКБ, оставленного ранее, договоренность о приезде.",
+      "dialog_id": "d28",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Телефонный разговор с удалённым клиентом (упоминание 'Алло', 'мы с утра были', договорённость о визите завтра). В магазине нет присутствующего клиента, это рабочий звонок сотрудника.",
+      "speakers": {
+        "S22": 0.393,
+        "S?": 0.317,
+        "S21": 0.152,
+        "S24": 0.138
+      },
+      "n_utterances": 31,
+      "text_len": 774
+    },
+    {
+      "id": "d31",
+      "start_ms": 1796905224320,
+      "end_ms": 1796905558880,
+      "start_at": "15:20:24",
+      "end_at": "15:25:58",
+      "duration_s": 334.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1248,
+        1323
+      ],
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Клиент (S25) с автомобилем, диагностика АКБ и генератора, проверка плотности, заключение что АКБ в порядке, благодарность.",
+      "dialog_id": "d31",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "dialog_type": "service",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент привез машину для диагностики АКБ и генератора. Проведены замеры, выявлена проблема с генератором, АКБ в порядке. Обслуживание бесплатное, покупка не совершалась.",
+      "speakers": {
+        "S25": 0.616,
+        "S22": 0.302,
+        "S?": 0.053,
+        "S21": 0.023,
+        "S26": 0.006
+      },
+      "n_utterances": 76,
+      "text_len": 3037
+    },
+    {
+      "id": "d32",
+      "start_ms": 1796905567440,
+      "end_ms": 1796905612680,
+      "start_at": "15:26:07",
+      "end_at": "15:26:52",
+      "duration_s": 45.2,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1324,
+        1334
+      ],
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Короткое взаимодействие с клиентом (S27), обсуждение товара/работы, прощание. Текст шумный, но есть признаки диалога.",
+      "dialog_id": "d32",
+      "role": "employee",
+      "mission": "unknown",
+      "dialog_type": "other",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Разговор сотрудников о работе и планах ('работа прям прт', 'идем', 'удачно'). Нет признаков присутствия клиента, вопросов о товаре или обслуживания.",
+      "speakers": {
+        "S27": 0.596,
+        "S28": 0.368,
+        "S?": 0.035
+      },
+      "n_utterances": 11,
+      "text_len": 330
+    },
+    {
+      "id": "d40",
+      "start_ms": 1796907700200,
+      "end_ms": 1796907902960,
+      "start_at": "16:01:40",
+      "end_at": "16:05:02",
+      "duration_s": 202.8,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        1571,
+        1610
+      ],
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Клиент (S5) покупает простой АКБ для Нивы, оплата картой, бонусы, гарантия, прощание.",
+      "dialog_id": "d40",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент выбрал АКБ для Нивы, назван итог 3500, указан способ оплаты (карта), выдана гарантия, запрошена обратная связь. Все признаки завершённой сделки.",
+      "speakers": {
+        "S1": 0.695,
+        "S5": 0.276,
+        "S?": 0.016,
+        "S6": 0.012
+      },
+      "n_utterances": 40,
+      "text_len": 1457
+    },
+    {
+      "id": "d42",
+      "start_ms": 1796907959440,
+      "end_ms": 1796909282320,
+      "start_at": "16:05:59",
+      "end_at": "16:28:02",
+      "duration_s": 1322.9,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        1612,
+        1944
+      ],
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "merge",
+      "reason": "merge: Прямое продолжение: в конце сегмента 1 клиент диктует телефон, в начале сегмента 2 сотрудник проверяет дисконтную карту по этому номеру. Далее идет оформление покупки того же аккумулятора.",
+      "dialog_id": "d42",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.98,
+      "class_reason": "Клиентка заменила АКБ. Есть акт оплаты: сумма 7950, оплата картой, PIN-код, выдача чека и гарантийного талона, прощание.",
+      "speakers": {
+        "S6": 0.479,
+        "S1": 0.392,
+        "S?": 0.101,
+        "S7": 0.025,
+        "S2": 0.002,
+        "S3": 0.001
+      },
+      "n_utterances": 333,
+      "text_len": 8671
+    },
+    {
+      "id": "d43",
+      "start_ms": 1796909294080,
+      "end_ms": 1796910532600,
+      "start_at": "16:28:14",
+      "end_at": "16:48:52",
+      "duration_s": 1238.5,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        1945,
+        2352
+      ],
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "merge",
+      "reason": "merge: Непрерывный процесс проверки одного аккумулятора: в первом сегменте начат тест, во втором продолжается диагностика, обсуждение гарантии и конфликт с тем же клиентом (S8/S10).",
+      "dialog_id": "d43",
+      "role": "customer",
+      "mission": "Рекламация",
+      "dialog_type": "complaint",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент принес АКБ с жалобой на неисправность (не заводится, замерз), требует гарантийного обслуживания. Продавец проводит диагностику, обсуждает гарантийный случай и создает заявку. Покупка нового товара не состоялась.",
+      "speakers": {
+        "S1": 0.351,
+        "S8": 0.279,
+        "S?": 0.1,
+        "S9": 0.092,
+        "S10": 0.068,
+        "S5": 0.053,
+        "S11": 0.034,
+        "S3": 0.009,
+        "S4": 0.006,
+        "S2": 0.006
+      },
+      "n_utterances": 408,
+      "text_len": 12742
+    },
+    {
+      "id": "d45",
+      "start_ms": 1796910659800,
+      "end_ms": 1796911406640,
+      "start_at": "16:50:59",
+      "end_at": "17:03:26",
+      "duration_s": 746.8,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2365,
+        2530
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "merge",
+      "reason": "merge: Непрерывный процесс оформления покупки: в первом сегменте обсуждают карту и цену, во втором сразу создают карту, принимают оплату и устанавливают аккумулятор. Пауза 9 сек, контекст и спикеры совпадают.",
+      "dialog_id": "d45",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент покупает АКБ: названа итоговая сумма к оплате (3990), указан способ оплаты (карта/терминал), проведена установка, выдана гарантия, запрошена оценка работы.",
+      "speakers": {
+        "S9": 0.655,
+        "S12": 0.191,
+        "S10": 0.074,
+        "S?": 0.047,
+        "S11": 0.031,
+        "S13": 0.003
+      },
+      "n_utterances": 166,
+      "text_len": 6058
+    },
+    {
+      "id": "d47",
+      "start_ms": 1796911612440,
+      "end_ms": 1796913075600,
+      "start_at": "17:06:52",
+      "end_at": "17:31:15",
+      "duration_s": 1463.2,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2558,
+        2931
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "merge",
+      "reason": "merge: Непрерывный диалог с одним клиентом (Евгений/Дмитрий). В первом сегменте обсуждают подмену аккумулятора и выбор нового, во втором — продолжают проверку, оформление покупки и тест генератора. Пауза 19 сек, контекст и участники совпадают.",
+      "dialog_id": "d47",
+      "role": "customer",
+      "mission": "Купить",
+      "dialog_type": "buy",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент (Евгений) приехал с проблемой АКБ, выбрал новую модель (75 Ач), согласована цена с учетом сдачи старого (7890 руб.), распечатан чек и гарантийный талон, проведена проверка генератора. Присутствуют все признаки завершённой сделки.",
+      "speakers": {
+        "S10": 0.438,
+        "S15": 0.311,
+        "S9": 0.15,
+        "S?": 0.077,
+        "S12": 0.02,
+        "S11": 0.001,
+        "S16": 0.001,
+        "S14": 0.001
+      },
+      "n_utterances": 374,
+      "text_len": 11282
+    },
+    {
+      "id": "d51",
+      "start_ms": 1796916182840,
+      "end_ms": 1796916197480,
+      "start_at": "18:23:02",
+      "end_at": "18:23:17",
+      "duration_s": 14.6,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2972,
+        2976
+      ],
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Короткое обращение клиента по гарантии (Ledum, сотка), выдача чеков, прощание.",
+      "dialog_id": "d51",
+      "role": "customer",
+      "mission": "Рекламация",
+      "dialog_type": "complaint",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Клиент сообщает о неисправности АКБ («попал»), продавец уточняет модель и просит чек для гарантийного обслуживания. Это типичный сценарий рекламации/гарантийного случая.",
+      "speakers": {
+        "S17": 0.846,
+        "S?": 0.154
+      },
+      "n_utterances": 5,
+      "text_len": 166
+    }
+  ],
+  "non_dialog": [
+    {
+      "id": "x02",
+      "start_ms": 1796890747560,
+      "end_ms": 1796890823520,
+      "start_at": "11:19:07",
+      "end_at": "11:20:23",
+      "duration_s": 76.0,
+      "sessions": [
+        1
+      ],
+      "utterance_range": [
+        25,
+        32
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудник (S1) работает с документами/заявками, диктует номера телефонов и данные по клиенту (Казаров)."
+    },
+    {
+      "id": "x05",
+      "start_ms": 1796891972080,
+      "end_ms": 1796892195040,
+      "start_at": "11:39:32",
+      "end_at": "11:43:15",
+      "duration_s": 223.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        62,
+        74
+      ],
+      "type": "background",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Фоновый шум, обрывки речи, английский текст, не связанный с обслуживанием."
+    },
+    {
+      "id": "x07",
+      "start_ms": 1796893028560,
+      "end_ms": 1796893209360,
+      "start_at": "11:57:08",
+      "end_at": "12:00:09",
+      "duration_s": 180.8,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        230,
+        263
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Разговор сотрудников (S3 и S2) о работе, перемещении товара, проблемах с зарплатой/системой, личные жалобы."
+    },
+    {
+      "id": "x08",
+      "start_ms": 1796893233920,
+      "end_ms": 1796894288480,
+      "start_at": "12:00:33",
+      "end_at": "12:18:08",
+      "duration_s": 1054.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        264,
+        312
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Сотрудник (S3) инвентаризует/пересчитывает товар, бормочет названия АКБ, фоновый шум."
+    },
+    {
+      "id": "x09",
+      "start_ms": 1796894698880,
+      "end_ms": 1796894991640,
+      "start_at": "12:24:58",
+      "end_at": "12:29:51",
+      "duration_s": 292.8,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        313,
+        318
+      ],
+      "type": "background",
+      "confidence": 0.5,
+      "source": "segmentation",
+      "reason": "Короткие обрывки речи, шум, неясный контекст."
+    },
+    {
+      "id": "x10",
+      "start_ms": 1796895418680,
+      "end_ms": 1796895489440,
+      "start_at": "12:36:58",
+      "end_at": "12:38:09",
+      "duration_s": 70.8,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        319,
+        322
+      ],
+      "type": "background",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Английский фоновый текст/шум, не относящийся к диалогу с клиентом."
+    },
+    {
+      "id": "x12",
+      "start_ms": 1796896780880,
+      "end_ms": 1796896807480,
+      "start_at": "12:59:40",
+      "end_at": "13:00:07",
+      "duration_s": 26.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        413,
+        420
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Разговор сотрудников (S6 и S8) о перемещении товара и работе."
+    },
+    {
+      "id": "x13",
+      "start_ms": 1796896873160,
+      "end_ms": 1796897487840,
+      "start_at": "13:01:13",
+      "end_at": "13:11:27",
+      "duration_s": 614.7,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        421,
+        450
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Сотрудник (S6) пересчитывает деньги/товар, бормочет цифры, фоновый шум, личные комментарии."
+    },
+    {
+      "id": "x14",
+      "start_ms": 1796897690240,
+      "end_ms": 1796897821520,
+      "start_at": "13:14:50",
+      "end_at": "13:17:01",
+      "duration_s": 131.3,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        451,
+        461
+      ],
+      "type": "employee",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Короткие реплики сотрудников, поиск предмета, шум."
+    },
+    {
+      "id": "x18",
+      "start_ms": 1796899391280,
+      "end_ms": 1796900040960,
+      "start_at": "13:43:11",
+      "end_at": "13:54:00",
+      "duration_s": 649.7,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        685,
+        709
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Разговор сотрудников, личные жалобы, фоновый шум, обсуждение работы."
+    },
+    {
+      "id": "x19",
+      "start_ms": 1796900381920,
+      "end_ms": 1796900721480,
+      "start_at": "13:59:41",
+      "end_at": "14:05:21",
+      "duration_s": 339.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        710,
+        741
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудник (S12) пересчитывает кассу, ведет отчетность, обсуждает документы."
+    },
+    {
+      "id": "x20",
+      "start_ms": 1796900788600,
+      "end_ms": 1796901340000,
+      "start_at": "14:06:28",
+      "end_at": "14:15:40",
+      "duration_s": 551.4,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        742,
+        786
+      ],
+      "type": "background",
+      "confidence": 0.6,
+      "source": "segmentation",
+      "reason": "Фоновый шум, видео/аудио контент (истории, новости), не связанный с обслуживанием."
+    },
+    {
+      "id": "x21",
+      "start_ms": 1796901375000,
+      "end_ms": 1796901420120,
+      "start_at": "14:16:15",
+      "end_at": "14:17:00",
+      "duration_s": 45.1,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        787,
+        790
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Сотрудник (S12) обсуждает наличие товара/акции."
+    },
+    {
+      "id": "x23",
+      "start_ms": 1796901779440,
+      "end_ms": 1796901810440,
+      "start_at": "14:22:59",
+      "end_at": "14:23:30",
+      "duration_s": 31.0,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        849,
+        853
+      ],
+      "type": "employee",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Сотрудник (S12) пересчитывает товар/деньги, бормочет цифры."
+    },
+    {
+      "id": "x24",
+      "start_ms": 1796901811080,
+      "end_ms": 1796902185240,
+      "start_at": "14:23:31",
+      "end_at": "14:29:45",
+      "duration_s": 374.2,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        854,
+        874
+      ],
+      "type": "background",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Фоновый шум, счет, обрывки фраз, начало фонового видео/музыки (упоминание 'Флэш', 'Zoom'), нет клиентского контекста."
+    },
+    {
+      "id": "x26",
+      "start_ms": 1796903098160,
+      "end_ms": 1796903126520,
+      "start_at": "14:44:58",
+      "end_at": "14:45:26",
+      "duration_s": 28.4,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1115,
+        1117
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Комментарий продавца о клиенте ('мужик здравый') и личные жалобы сотрудников ('жрать хочу')."
+    },
+    {
+      "id": "x27",
+      "start_ms": 1796903210280,
+      "end_ms": 1796903910800,
+      "start_at": "14:46:50",
+      "end_at": "14:58:30",
+      "duration_s": 700.5,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1118,
+        1156
+      ],
+      "type": "background",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Длинный фрагмент фонового видео/сериала (The Flash), диалог персонажей, не относящийся к магазину."
+    },
+    {
+      "id": "x29",
+      "start_ms": 1796904058000,
+      "end_ms": 1796904478920,
+      "start_at": "15:00:58",
+      "end_at": "15:07:58",
+      "duration_s": 420.9,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1188,
+        1243
+      ],
+      "type": "background",
+      "confidence": 0.95,
+      "source": "segmentation",
+      "reason": "Продолжение фонового видео/сериала (The Flash), длинные паузы, диалог персонажей."
+    },
+    {
+      "id": "x30",
+      "start_ms": 1796905149600,
+      "end_ms": 1796905224000,
+      "start_at": "15:19:09",
+      "end_at": "15:20:24",
+      "duration_s": 74.4,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1244,
+        1247
+      ],
+      "type": "employee",
+      "confidence": 0.85,
+      "source": "segmentation",
+      "reason": "Обсуждение сотрудниками проблемы с клиентом, который ушел за промокодом с Авито, спор о чеке."
+    },
+    {
+      "id": "x33",
+      "start_ms": 1796905633520,
+      "end_ms": 1796905715080,
+      "start_at": "15:27:13",
+      "end_at": "15:28:35",
+      "duration_s": 81.6,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1335,
+        1336
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Инструктаж сотрудников по актам коммунальных услуг и запрос информации по бракованному товару."
+    },
+    {
+      "id": "x34",
+      "start_ms": 1796905892640,
+      "end_ms": 1796906099760,
+      "start_at": "15:31:32",
+      "end_at": "15:34:59",
+      "duration_s": 207.1,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1337,
+        1350
+      ],
+      "type": "background",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Счет чисел, вероятно, фоновый шум или тест микрофона/звонка, нет смыслового диалога."
+    },
+    {
+      "id": "x35",
+      "start_ms": 1796906108800,
+      "end_ms": 1796906316520,
+      "start_at": "15:35:08",
+      "end_at": "15:38:36",
+      "duration_s": 207.7,
+      "sessions": [
+        2
+      ],
+      "utterance_range": [
+        1351,
+        1416
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Обсуждение сотрудниками негативного отзыва (двойка) за старый АКБ, споры о продажах, обсуждение работы других магазинов."
+    },
+    {
+      "id": "x36",
+      "start_ms": 1796906316520,
+      "end_ms": 1796906461360,
+      "start_at": "15:38:36",
+      "end_at": "15:41:01",
+      "duration_s": 144.8,
+      "sessions": [
+        2,
+        3
+      ],
+      "utterance_range": [
+        1417,
+        1481
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Внутренний разговор сотрудников (сессия 3): обсуждение зарядок, рассрочек, проблем со светом, планов продаж."
+    },
+    {
+      "id": "x37",
+      "start_ms": 1796906461520,
+      "end_ms": 1796906673120,
+      "start_at": "15:41:01",
+      "end_at": "15:44:33",
+      "duration_s": 211.6,
+      "sessions": [
+        3,
+        4
+      ],
+      "utterance_range": [
+        1482,
+        1541
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Внутренний разговор сотрудников (сессия 4): обсуждение конкретных АКБ (Lemberg, Crossgate), проблем с качеством, планов на утро."
+    },
+    {
+      "id": "x38",
+      "start_ms": 1796906673440,
+      "end_ms": 1796906805960,
+      "start_at": "15:44:33",
+      "end_at": "15:46:45",
+      "duration_s": 132.5,
+      "sessions": [
+        4,
+        5
+      ],
+      "utterance_range": [
+        1542,
+        1568
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Продолжение внутреннего разговора (сессия 5): прощание, обсуждение непройденных курсов, планы."
+    },
+    {
+      "id": "x39",
+      "start_ms": 1796906897800,
+      "end_ms": 1796906943400,
+      "start_at": "15:48:17",
+      "end_at": "15:49:03",
+      "duration_s": 45.6,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        1569,
+        1570
+      ],
+      "type": "background",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Счет чисел, фоновый шум или тест, длинная пауза."
+    },
+    {
+      "id": "x41",
+      "start_ms": 1796907906800,
+      "end_ms": 1796907908400,
+      "start_at": "16:05:06",
+      "end_at": "16:05:08",
+      "duration_s": 1.6,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        1611,
+        1611
+      ],
+      "type": "unknown",
+      "confidence": 0.5,
+      "source": "segmentation",
+      "reason": "Одиночная фраза 'Что такое пибиби?', контекст неясен, возможно, вопрос к коллеге или клиенту, но изолирована."
+    },
+    {
+      "id": "x44",
+      "start_ms": 1796910561600,
+      "end_ms": 1796910652480,
+      "start_at": "16:49:21",
+      "end_at": "16:50:52",
+      "duration_s": 90.9,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2353,
+        2364
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Сотрудник (S9) звонит руководителю, описывая ситуацию с агрессивным клиентом ('пьяный', 'мозги выедает'). Внутренняя коммуникация."
+    },
+    {
+      "id": "x46",
+      "start_ms": 1796911425760,
+      "end_ms": 1796911604760,
+      "start_at": "17:03:45",
+      "end_at": "17:06:44",
+      "duration_s": 179.0,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2531,
+        2557
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Сотрудники обсуждают сложную ситуацию с клиентом-агрессором, звонки руководству, эмоциональные высказывания о работе."
+    },
+    {
+      "id": "x48",
+      "start_ms": 1796913077120,
+      "end_ms": 1796913125400,
+      "start_at": "17:31:17",
+      "end_at": "17:32:05",
+      "duration_s": 48.3,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2932,
+        2946
+      ],
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Разговор сотрудников после ухода клиента (обсуждение ситуации, внутренние комментарии, 'блять, это вот я тоже не летел')."
+    },
+    {
+      "id": "x49",
+      "start_ms": 1796913431800,
+      "end_ms": 1796913518640,
+      "start_at": "17:37:11",
+      "end_at": "17:38:38",
+      "duration_s": 86.8,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2947,
+        2951
+      ],
+      "type": "employee",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Внутреннее сообщение/брифинг сотрудников о правилах работы с Avito и штрафах за нарушения."
+    },
+    {
+      "id": "x50",
+      "start_ms": 1796913680960,
+      "end_ms": 1796916102280,
+      "start_at": "17:41:20",
+      "end_at": "18:21:42",
+      "duration_s": 2421.3,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2952,
+        2971
+      ],
+      "type": "background",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Фоновый шум, обрывки речи, счеты, не связанные с обслуживанием клиентов или работой магазина."
+    },
+    {
+      "id": "x52",
+      "start_ms": 1796916303840,
+      "end_ms": 1796916387440,
+      "start_at": "18:25:03",
+      "end_at": "18:26:27",
+      "duration_s": 83.6,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2977,
+        2980
+      ],
+      "type": "background",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудник считает что-то (возможно, товар или время), фоновая активность без диалога с клиентом."
+    },
+    {
+      "id": "x53",
+      "start_ms": 1796917002120,
+      "end_ms": 1796917441840,
+      "start_at": "18:36:42",
+      "end_at": "18:44:01",
+      "duration_s": 439.7,
+      "sessions": [
+        5
+      ],
+      "utterance_range": [
+        2981,
+        3024
+      ],
+      "type": "background",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Фоновое видео/аудио (Minecraft, новости про Илона Маска, GTA 6, шутки), посторонние разговоры не по теме магазина."
+    }
+  ],
+  "coverage": {
+    "total_utterances": 3025,
+    "covered": 3025,
+    "unassigned": 0,
+    "index_range": [
+      0,
+      3024
+    ]
+  },
+  "metrics": {
+    "n_llm_calls": 70,
+    "duration_s": 258.9,
+    "segmentation_chunks": 4,
+    "resplit": {
+      "candidates": 7,
+      "done": 4
+    },
+    "merge": {
+      "pairs_checked": 20,
+      "done": 10
+    },
+    "rescan": {
+      "blocks": 20,
+      "found": 0
+    },
+    "classified_dialogs": 19,
+    "errors": []
+  }
+}

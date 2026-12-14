@@ -7,9 +7,11 @@
       восстановление пропущенных Kafka-событий, авто-детект магазинов,
       обработка существующих записей (при старте — все дни S3);
   discovery (LIVE_DISCOVERY_POLL_SEC) — текущий день;
-  planner -> q_asr / q_nemotron -> воркеры (Parakeet x ASR_WORKERS,
-      Nemotron x DIARIZATION_WORKERS, изоляция per store+date,
-      retry/backoff, store-баланс) -> merge -> finalize -> daily JSON
+  planner -> q_asr / q_nemotron -> воркеры (Parakeet x ASR_WORKERS;
+      Nemotron — ОДИН накопительный поток на ВСЕ магазины,
+      DIARIZATION_WORKERS убран 2026-12-12; dispatch на 4 инстанса
+      GPU1 по одному блоку на инстанс, sequence-batching headers;
+      retry/backoff) -> merge -> finalize -> daily JSON
       (DIARIZATION_REPORTS_DIR, Viewer-совместимый).
 
 Надёжность (ТЗ): рестарт/крэш (crash-recovery + stale-claims),
@@ -34,6 +36,7 @@ from typing import Callable
 from . import __version__
 from .asr_worker import run_worker as run_asr
 from .config import Config, from_env, today_day
+from .store_assignment import StoreAssignmentError, TEST_STORES
 from .db import DB, ensure_database
 from .discovery import discover_day, reconcile
 from .finalize import finalize_poll, finalize_store_day
@@ -43,6 +46,7 @@ from .merge import run_merge
 from .metrics import Metrics
 from .nem_worker import run_worker as run_nem
 from .s3io import S3IO
+from .spool_gc import spool_gc_poll
 
 log = logging.getLogger("ld.main")
 
@@ -136,11 +140,19 @@ def make_state_fn(db: DB, cfg: Config, mode: str, started: float,
             "diarization_worker_enabled": cfg.diarization_worker_enabled,
             "kafka_consumer_enabled": cfg.kafka_consumer_enabled,
             "asr_workers": cfg.asr_workers,
-            "diarization_workers": cfg.diarization_workers,
+            # 2026-12-12: DIARIZATION_WORKERS убран — единый накопительный
+            # поток + пул 4 инстансов (endpoints/sequence-params в /health)
+            "nemotron_stream": "accumulator",
+            "nemotron_endpoints": list(cfg.nemotron_endpoints),
+            "nemotron_sequence_params": cfg.nemotron_sequence_params,
+            "parakeet_http": cfg.parakeet_http,
             "asr_interval_s": cfg.frag_s,
-            "diarization_interval_s": cfg.block_cap_ms,
+            "block_cap_ms": cfg.block_cap_ms,
             "s3_reconcile_interval_s": cfg.s3_reconcile_interval_sec,
             "pg_db": cfg.pg_db, "pg_schema": cfg.pg_schema,
+            # регрессия 2026-12-09: счётчик живых thread-local соединений
+            # (должен быть ~постоянным, = числу потоков; рост = утечка)
+            "db_open_conns": db.open_connections(),
         }
         if kafka_state is not None:
             try:
@@ -224,49 +236,138 @@ def _sleep(stop: threading.Event, sec: float) -> bool:
 
 def run_24x7(db: DB, cfg: Config, s3: S3IO, metrics: Metrics,
              stop: threading.Event, last_reconcile: list) -> int:
-    """24/7-цикл: discovery текущего дня + периодическая S3-ревизия +
-    finalize. Воркеры/Kafka — в потоках (запущены до вызова).
+    """24/7-цикл: discovery текущего дня + finalize + периодическая
+    S3-ревизия последних LIVE_RECONCILE_DAYS дней. Воркеры/Kafka — в
+    потоках (запущены до вызова).
 
-    При старте — ПОЛНАЯ S3-ревизия (все дни): обработка существующих
-    записей, авто-детект магазинов, восстановление сессий без
-    Kafka-событий (ТЗ)."""
-    # --- startup: обработка существующих записей (все дни S3) ---
+    При старте (ТЗ: обработка существующих записей, авто-детект
+    магазинов) — ПОЛНАЯ S3-ревизия ВСЕХ ДНЕЙ.
+
+    Регрессия 2026-12-09: прежний БЛОКИРУЮЩИЙ startup-реконсил всех
+    дней выполнялся в основном потоке ДО цикла (30+ часов: на 12-09
+    07:06 всё ещё планировался 12-03) — цикл так и не стартовал:
+    discovery текущего дня, finalize_poll и периодическая ревизия не
+    работали, 12-08/12-09 не обрабатывались, пока S3-retention не стёр
+    11-30/12-01. Теперь:
+      * catch-up всех ПРОШЛЫХ дней — фоновый демон, ХРОНОЛОГИЧЕСКИЙ
+        порядок (сначала СТАРЫЕ дни): retention стирает S3 от старых
+        к новым (11-30/12-01 уже стёрты, 12-02 стирается), поэтому
+        под угрозой именно старые неспуленные дни — их спулим первыми;
+        12-07/12-08 (самые новые) retention достигает последними и
+        добираются в том же catch-up + периодической ревизией;
+      * периодическая S3-ревизия — ОТДЕЛЬНЫЙ фоновый поток (не в
+        основном: тяжёлый первый проход по вчерашнему дню не должен
+        голодать discovery/finalize текущего дня);
+      * каждый день обрабатывает ТОЛЬКО один поток (атомарный claim
+        через busy_days) — двойное планирование одного дня
+        небезопасно (listed->closed не атомарно); сегодняшний день
+        принадлежит основному циклу (skip_live_day).
+    Воркеры/merge/Kafka уже работают (запущены до вызова), поэтому
+    во время catch-up инференс текущих очередей идёт параллельно."""
+    busy_days: set = set()   # дни, которые сейчас обрабатываются
     if cfg.startup_reconcile_all:
-        log.info("24x7: startup reconcile — ПОЛНАЯ инвентаризация S3 "
-                 "(все дни/магазины; обработка существующих записей)")
-        try:
-            st = reconcile(s3, db, cfg, all_days=True)
-            last_reconcile[0] = st
-        except Exception as e:  # noqa: BLE001 — не роняем сервис
-            log.warning("24x7: startup reconcile: %s", e)
-            db.event("reconcile_error", None, None,
-                     error=str(e)[:500], all_days=True)
-    elif not cfg.one_shot:
-        st = reconcile(s3, db, cfg, all_days=False)
-        last_reconcile[0] = st
-
-    next_reconcile = time.monotonic() + cfg.s3_reconcile_interval_sec
-    while not stop.is_set():
-        day = today_day(cfg.tz)
-        t0 = time.monotonic()
-        try:
-            discover_day(s3, db, cfg, day)
-            for _sd in finalize_poll(db, cfg, s3):
-                pass
-        except Exception as e:  # noqa: BLE001
-            log.warning("24x7: %s", e)
-            db.event("poll_error", None, day, error=str(e)[:500])
-        metrics.stage("discovery_poll", time.monotonic() - t0, entity=day)
-        # --- периодическая S3-ревизия (источник правды) ---
-        if time.monotonic() >= next_reconcile:
+        def _catch_up() -> None:
+            log.info("24x7: startup catch-up (фоновый поток): ПОЛНАЯ "
+                     "инвентаризация S3, ХРОНОЛОГИЧЕСКИЙ порядок "
+                     "(сначала старые дни — retention стирает от "
+                     "старых к новым), дни старше сегодня")
             try:
-                st = reconcile(s3, db, cfg, all_days=False)
+                st = reconcile(s3, db, cfg, all_days=True, reverse=False,
+                               skip_live_day=True, busy=busy_days)
+                last_reconcile[0] = st
+            except Exception as e:  # noqa: BLE001 — не роняем сервис
+                log.warning("24x7: catch-up reconcile: %s", e)
+                try:
+                    db.event("reconcile_error", None, None,
+                             error=str(e)[:500], all_days=True)
+                except Exception:  # noqa: BLE001
+                    pass
+        threading.Thread(target=_catch_up, name="startup-catchup",
+                         daemon=True).start()
+    # (startup_reconcile_all=0: блокирующего startup-реконсила нет —
+    #  первая периодическая ревизия отработает через
+    #  S3_RECONCILE_INTERVAL_SECONDS в фоновом потоке ниже)
+
+    def _periodic_reconcile() -> None:
+        """Периодическая S3-ревизия (источник правды) — фоновый поток:
+        каждые S3_RECONCILE_INTERVAL_SECONDS — последние
+        LIVE_RECONCILE_DAYS дней БЕЗ сегодняшнего (ему владеет
+        основной цикл). Тяжёлый первый проход (вчерашний день с
+        неспуленными сессиями) не блокирует основной цикл
+        (регрессия 2026-12-09: блокирующая ревизия в основном потоке
+        не пускала discovery/finalize 30+ часов)."""
+        next_due = time.monotonic() + cfg.s3_reconcile_interval_sec
+        while not stop.is_set():
+            if _sleep(stop, max(1.0, next_due - time.monotonic())):
+                return
+            try:
+                st = reconcile(s3, db, cfg, all_days=False,
+                               skip_live_day=True, busy=busy_days)
                 last_reconcile[0] = st
             except Exception as e:  # noqa: BLE001
                 log.warning("24x7: reconcile: %s", e)
-                db.event("reconcile_error", None, None, error=str(e)[:500])
-            next_reconcile = time.monotonic() + \
-                cfg.s3_reconcile_interval_sec
+                try:
+                    db.event("reconcile_error", None, None,
+                             error=str(e)[:500])
+                except Exception:  # noqa: BLE001
+                    pass
+            next_due = time.monotonic() + cfg.s3_reconcile_interval_sec
+    threading.Thread(target=_periodic_reconcile, name="s3-reconcile",
+                     daemon=True).start()
+
+    def _spool_gc_loop() -> None:
+        """GC кэша spool (finalized store-дни, день < живой): без него
+        спул (~40 ГБ/день) заполнит том за ~неделю и discovery сломается
+        (регрессия 2026-12-09: спул 303 ГБ без механизма очистки)."""
+        next_due = time.monotonic() + cfg.spool_gc_interval_sec
+        while not stop.is_set():
+            if _sleep(stop, max(1.0, next_due - time.monotonic())):
+                return
+            try:
+                st = spool_gc_poll(db, cfg, s3)
+                if st["removed"]:
+                    log.info("24x7: spool_gc: %s", st)
+            except Exception as e:  # noqa: BLE001
+                log.warning("24x7: spool_gc: %s", e)
+            next_due = time.monotonic() + cfg.spool_gc_interval_sec
+    threading.Thread(target=_spool_gc_loop, name="spool-gc",
+                     daemon=True).start()
+
+    while not stop.is_set():
+        day = None
+        # Регрессия 2026-12-09: ЛЮБОЕ исключение итерации — не смерть
+        # процесса (до фикса: db.event("poll_error") в обработчике падало
+        # тем же EADDRNOTAVAIL -> exception уходил из run_24x7 -> main()
+        # -> exit -> контейнер рестартит раз в ~9 минут).
+        try:
+            day = today_day(cfg.tz)
+            busy_days.add(day)  # сегодняшний день — за основным циклом
+            t0 = time.monotonic()
+            try:
+                discover_day(s3, db, cfg, day)
+            except Exception as e:  # noqa: BLE001
+                log.warning("24x7: discovery %s: %s", day, e)
+                db.event("poll_error", None, day, error=str(e)[:500])
+            # Регрессия 2026-12-09 (minutes_pkey): планирование сегодня
+            # за этот проход кончилось — отпускаем день ДО finalize_poll
+            # (иначе finalize либо вечно пропускал бы сегодняшний день,
+            # либо, без busy-фильтра, гонялся бы с catch-up за днями).
+            # finalize_poll сам пропускает дни из busy_days (catch-up/
+            # reconcile), за которые планирование идёт параллельно.
+            busy_days.discard(day)
+            try:
+                for _sd in finalize_poll(db, cfg, s3, busy=busy_days):
+                    pass
+            except Exception as e:  # noqa: BLE001
+                log.warning("24x7: finalize_poll: %s", e)
+                db.event("poll_error", None, day, error=str(e)[:500])
+            metrics.stage("discovery_poll", time.monotonic() - t0,
+                          entity=day)
+        except Exception as e:  # noqa: BLE001 — страховка: цикл живёт
+            log.error("24x7: ошибка основной итерации: %s", e)
+        finally:
+            if day is not None:
+                busy_days.discard(day)
         if _sleep(stop, cfg.discovery_poll_sec):
             break
     return 0
@@ -360,11 +461,23 @@ def run_one_shot(db: DB, cfg: Config, s3: S3IO, metrics: Metrics,
 
 
 def main(argv=None) -> int:
-    cfg = from_env()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
         stream=sys.stdout)
+    # ГЕЙТ СТАРТА (задача 2026-12-13): фиксированное закрепление 20
+    # магазинов за 4 инстансами (store_assignment.yaml). Файл не найден
+    # / невалиден / инстансов != endpoints — обработка НЕ запускается.
+    try:
+        cfg = from_env()
+    except StoreAssignmentError as e:
+        log.error("гейт старта (store-assignment): %s — обработка НЕ "
+                  "запускается. Исправьте %s (или "
+                  "LIVE_STORE_ASSIGNMENT_YAML)",
+                  e, os.environ.get(
+                      "LIVE_STORE_ASSIGNMENT_YAML")
+                  or "/app/config/live_diarization/store_assignment.yaml")
+        return 2
 
     # --- СОБСТВЕННАЯ БД (изолирована от всех других БД) ---
     ensure_database(cfg)
@@ -414,23 +527,35 @@ def main(argv=None) -> int:
                     "holder": _kstate_holder},
             name="kafka-consumer", daemon=True).start()
     n_asr = cfg.asr_workers if cfg.asr_worker_enabled else 0
-    n_nem = cfg.diarization_workers if cfg.diarization_worker_enabled else 0
+    # 2026-12-12: DIARIZATION_WORKERS убран — ЕДИНЫЙ накопительный поток
+    # Nemotron на ВСЕ магазины (блоки по мере закрытия; dispatch на 4
+    # инстанса GPU1 внутри nem_worker.NemotronPool).
+    n_nem = 1 if cfg.diarization_worker_enabled else 0
     for i in range(n_asr):
         threading.Thread(target=run_asr, args=(db, cfg, stop.is_set),
                          name=f"asr-worker-{i}", daemon=True).start()
     for i in range(n_nem):
         threading.Thread(target=run_nem, args=(db, cfg, stop.is_set),
-                         name=f"nem-worker-{i}", daemon=True).start()
+                         name="nem-accumulator", daemon=True).start()
     threading.Thread(target=run_merge, args=(db, cfg, stop.is_set),
                      name="merge", daemon=True).start()
-    log.info("live-diarization v%s: %s (kafka=%s group=%s, asr=%dx%d, "
-             "nem=%dx%d, asr_interval=%ds, diar_interval=%ds, "
-             "reconcile=%.0fs, gap>%d ms, idle=%d ms, db=%s/%s)",
+    log.info("live-diarization v%s: %s (kafka=%s group=%s, asr=%dx%ds, "
+             "nem=%dx%ds (endpoints=%d seq=%s), asr_interval=%ds, "
+             "diar_interval=%ds, reconcile=%.0fs, gap>%d ms, idle=%d ms, "
+             "db=%s/%s)",
              __version__, mode, cfg.kafka_consumer_enabled,
              cfg.kafka_group_id, n_asr, cfg.frag_s, n_nem,
-             cfg.block_cap_ms, cfg.frag_s, cfg.block_cap_ms // 1000,
+             cfg.block_cap_ms // 1000, len(cfg.nemotron_endpoints),
+             cfg.nemotron_sequence_params, cfg.frag_s,
+             cfg.block_cap_ms // 1000,
              cfg.s3_reconcile_interval_sec, cfg.gap_threshold_ms,
              cfg.day_idle_ms, cfg.pg_db, cfg.pg_schema)
+    log.info("store-assignment: %d магазинов x %d инстансов (sha256=%s), "
+             "day_hard_end=%d:00 %s; test-stands (не индексируются): %s",
+             len(cfg.store_assignment.store_to_inst),
+             len(cfg.store_assignment.instance_stores),
+             cfg.store_assignment.sha256[:12], cfg.day_hard_end_h,
+             cfg.tz.key, ", ".join(sorted(TEST_STORES)))
 
     try:
         if cfg.one_shot:

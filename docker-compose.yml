@@ -2,6 +2,66 @@ networks:
   speech:
     # external: true
 
+# Nemotron diarization — общие условия 4 инстансов GPU1 (production,
+# 2026-12-13). Мигрировано из benchmark/nemotron_3replicas_2026-12-11
+# (проект nemotron3, EXPERIMENT, restart: "no") в production: теперь
+# restart: unless-stopped + healthcheck + в depends_on у live-diarization.
+# Архитектура 1+3 (VRAM-аудит docs/nemotron_multi_container_vram_audit_
+# 2026-12-11.md): P = nemotron_diarization + parakeet_ultra (:18203);
+# N x3 = nemotron_diarization (:18206/:18209/:18212).
+# Конфиг nemotron_diarization — sequence_batching (pinned sequences по
+# sequence_id): ВСЕ клиенты обязаны слать sequence-заголовки (Triton 2.75
+# без них — 400 "correlation ID"); динамический батчинг запрещён.
+# GPU1 только (фиксированный UUID); GPU0 не трогаем.
+# Закрепление магазинов: config/live_diarization/store_assignment.yaml
+# (20 магазинов, 5 на инстанс; гейт старта live-diarization).
+x-nemotron-prod: &nemotron-prod
+  image: triton-audio-ai-stack:1.0
+  command:
+    - tritonserver
+    - --model-control-mode=explicit
+    - --load-model=nemotron_diarization
+    - --model-repository=/opt/model_repository
+    - --http-port=8000
+    - --grpc-port=8001
+    - --metrics-port=8002
+    - --log-verbose=1
+    - --allow-metrics=true
+  environment:
+    NVIDIA_VISIBLE_DEVICES: "GPU-f56e8753-2ccb-3e94-8251-e1a2072186a8"
+    NVIDIA_DISABLE_REQUIRE: "1"
+    OMP_NUM_THREADS: "4"
+    MKL_NUM_THREADS: "4"
+    OPENBLAS_NUM_THREADS: "4"
+  volumes:
+    # ОДИН общий read-only model_repository (как в nemotron3; отдельных
+    # копий весов нет)
+    - /home/developer/devbox/triton-audio-ai-stack/model_repository:/opt/model_repository:ro
+  networks:
+    - speech
+  ulimits:
+    memlock: -1
+    stack: -1
+  restart: unless-stopped
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - "curl -fsS -m 5 http://127.0.0.1:8000/v2/health/live >/dev/null && curl -fsS -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/nemotron_diarization/ready | grep -q '^200$'"
+    interval: 10s
+    timeout: 8s
+    retries: 60
+    start_period: 240s
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            device_ids: ["GPU-f56e8753-2ccb-3e94-8251-e1a2072186a8"]
+            capabilities: [gpu]
+      limits:
+        memory: 16G
+  memswap_limit: 16G
+
 # LLM services configuration (llama.cpp servers with GPU)
 x-llama-server: &llama-server
   build:
@@ -892,12 +952,16 @@ services:
   #  (./reports/diarization_daily/<store31>/<day>.json — тот же корень,
   #  что и у Viewer 8025; НЕ запускать одновременно с daily-diarization
   #  для тех же store+day).
-  #  Инференс — 4 независимых Triton на GPU1 (собственный compose-проект
-  #  nemotron3: benchmark/nemotron_3replicas_2026-12-11/
-  #  docker-compose.nemotron3.yml; порты 18203/18206/18209/18212; из
+  #  Инференс — 4 независимых Triton на GPU1 (services nemotron-triton-
+  #  1..4 ЭТОГО ФАЙЛА, production с 2026-12-13; ранее — экспериментальный
+  #  compose-проект nemotron3; порты 18203/18206/18209/18212; из
   #  контейнера — через gateway сети speech 172.18.0.1, как LLM
   #  172.18.0.1:11434). Старый triton-audio-ai (18200–18202) — Exited,
   #  НЕ используется (depends_on на него снят 2026-12-12).
+  #  Закрепление магазинов: config/live_diarization/store_assignment.yaml
+  #  (20 x 4 инстанса по 5; гейт старта — LIVE_STORE_ASSIGNMENT_YAML).
+  #  Конец дня: LIVE_DAY_IDLE_MS (30 мин тишины) ИЛИ 20:00 MSK
+  #  (LIVE_DAY_HARD_END_HOUR) — принудительно; сервис не останавливается.
   live-diarization:
     build:
       context: ./live-diarization
@@ -911,12 +975,18 @@ services:
       - minio
       - postgres
       - redpanda
-      # 2026-12-12: triton-audio-ai (Exited) — НЕ зависит; инференс —
-      # 4 инстанса nemotron3 (другой compose-проект, доступен через
-      # 172.18.0.1:18203/18206/18209/18212).
+      # Инференс — 4 инстанса Nemotron GPU1 (этот же файл; sequence_
+      # batching; закреплены по магазинам — store_assignment.yaml).
+      - nemotron-triton-1
+      - nemotron-triton-2
+      - nemotron-triton-3
+      - nemotron-triton-4
     volumes:
       # код — bind-маунт (правка/отладка без пересборки образа)
       - ./live-diarization:/app
+      # закрепление магазинов (гейт старта; read-only):
+      # config/live_diarization/store_assignment.yaml (20 x 4 инстанса)
+      - ./config:/app/config:ro
       - live_dd_spool:/spool
       - live_dd_metrics:/live_metrics
       # daily JSON — persistent, Viewer-совместимый корень
@@ -938,10 +1008,12 @@ services:
       S3_RECONCILE_INTERVAL_SECONDS: "300"  # периодическая ревизия
       LIVE_RECONCILE_DAYS: "2"              # охват периодической ревизии
       LIVE_STARTUP_RECONCILE_ALL: "1"       # при старте — ВСЕ дни S3
-      # (задача 2026-12-09) второй приоритет после live-дня (claim) и
-      # нижняя грань ревизии/планирования: 03–07.12 не ставят новые
-      # задачи и не конкурируют за ASR/Nemotron, пока есть очередь 08/09.12
-      LIVE_PRIORITY_DAY: "2026-12-08"
+      # (задача 2026-12-13) окно catch-up 12.11–12.12: второй приоритет
+      # после live-дня (claim) и нижняя грань ревизии/планирования —
+      # дни старше 12.11 (бэклог 12.04–12.10 в q_asr/q_nemotron) не
+      # ставят новые задачи и не конкурируют за ASR/Nemotron, пока
+      # есть очередь 12.11/12.12.
+      LIVE_PRIORITY_DAY: "2026-12-11"
       # --- Kafka (быстрый путь; собственная группа) ---
       KAFKA_BOOTSTRAP_SERVERS: "redpanda:9092"
       KAFKA_EVENTS_TOPIC: "audio_events"
@@ -1003,6 +1075,14 @@ services:
       LIVE_TIMEZONE: "Europe/Moscow"
       LIVE_GAP_THRESHOLD_MS: "5000"
       LIVE_DAY_IDLE_MS: "1800000"
+      # 2026-12-13: абсолютный конец дня — 20:00 MSK (час LIVE_TIMEZONE):
+      # принудительная финализация дневных сессий (sequence_end/JSON/
+      # checkpoint); сервис НЕ останавливается, следующий день — авто.
+      LIVE_DAY_HARD_END_HOUR: "20"
+      # 2026-12-13: фиксированное закрепление 20 магазинов за 4
+      # инстансами (5 на инстанс) — гейт старта (не найден/невалиден —
+      # обработка не запускается). Read-only bind-маунт ./config.
+      LIVE_STORE_ASSIGNMENT_YAML: "/app/config/live_diarization/store_assignment.yaml"
       LIVE_VAD_SESSION_MAX_MS: "30000"
       LIVE_LATEST_CLOSE_MS: "120000"
       LIVE_CORRUPT_GRACE_MS: "300000"
@@ -1025,6 +1105,71 @@ services:
         max-size: "50m"
         max-file: "5"
     restart: unless-stopped
+
+  # ============================================================================
+  # Nemotron diarization — 4 инстанса GPU1 (production, 2026-12-13).
+  # Архитектура 1+3: P (nemotron+parakeet, :18203) + 3xN (nemotron,
+  # :18206/:18209/:18212); общее — якорь x-nemotron-prod (см. начало
+  # файла). Мигрировано из benchmark/nemotron_3replicas_2026-12-11
+  # (проект nemotron3, EXPERIMENT) в production: restart: unless-stopped,
+  # healthcheck, в depends_on у live-diarization.
+  # ============================================================================
+  nemotron-triton-1:
+    <<: *nemotron-prod
+    container_name: nemotron-triton-1
+    # P: «жирный» контейнер — nemotron + parakeet (Parakeet ровно 1 раз)
+    command:
+      - tritonserver
+      - --model-control-mode=explicit
+      - --load-model=parakeet_ultra
+      - --load-model=nemotron_diarization
+      - --model-repository=/opt/model_repository
+      - --http-port=8000
+      - --grpc-port=8001
+      - --metrics-port=8002
+      - --log-verbose=1
+      - --allow-metrics=true
+    # Readiness = готовность ОБОИХ моделей.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "curl -fsS -m 5 http://127.0.0.1:8000/v2/health/live >/dev/null && curl -fsS -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/parakeet_ultra/ready | grep -q '^200$' && curl -fsS -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/v2/models/nemotron_diarization/ready | grep -q '^200$'"
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 300s
+    ports:
+      - "18203:8000"   # HTTP
+      - "18204:8001"   # gRPC
+      - "18205:8002"   # metrics
+    cpuset: "0,1,8,9"
+
+  nemotron-triton-2:
+    <<: *nemotron-prod
+    container_name: nemotron-triton-2
+    ports:
+      - "18206:8000"   # HTTP
+      - "18207:8001"   # gRPC
+      - "18208:8002"   # metrics
+    cpuset: "2,3,10,11"
+
+  nemotron-triton-3:
+    <<: *nemotron-prod
+    container_name: nemotron-triton-3
+    ports:
+      - "18209:8000"   # HTTP
+      - "18210:8001"   # gRPC
+      - "18211:8002"   # metrics
+    cpuset: "4,5,12,13"
+
+  nemotron-triton-4:
+    <<: *nemotron-prod
+    container_name: nemotron-triton-4
+    ports:
+      - "18212:8000"   # HTTP
+      - "18213:8001"   # gRPC
+      - "18214:8002"   # metrics
+    cpuset: "6,7,14,15"
 
   # speaker-similarity (2026-12-12): Speaker Similarity (WavLM-Large +
   #  ECAPA-TDNN, 256-d embedding) — CPU-only сервис. Модель и веса —

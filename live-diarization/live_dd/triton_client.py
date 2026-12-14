@@ -11,11 +11,16 @@ EXP_PIPELINE_REPORT_2026-12-01.md).
   parakeet_ultra       — WAV 16k mono (0.1..60 s) -> text + words JSON;
   nemotron_diarization — сырой PCM INT16 + session_id/is_first/is_last/
                          t_start/mode -> segments (кумулятивные) + state.
+                         2026-12-12: 4 инстанса GPU1 (sequence_batching) —
+                         request-level sequence_id/sequence_start/
+                         sequence_end ОБЯЗАТЕЛЬНЫ (Triton 2.75 без них —
+                         400), см. NemotronClient/NemotronPool.
 Валидация на каждый вызов SE/Moss: error_code==0, out==in по длине,
 16k mono s16. Retry с backoff, без silent fallback.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -38,12 +43,21 @@ class ModelOutputError(ModelError):
 
 
 def _post_binary(base_url: str, model: str, inputs: list, outputs: list,
-                 raw: bytes, timeout: float):
+                 raw: bytes, timeout: float,
+                 params: Optional[dict] = None):
     body = {
         "model_name": model,
         "inputs": inputs,
         "outputs": outputs,
     }
+    # request-level parameters (sequence_id/sequence_start/sequence_end для
+    # sequence-batching моделей). Точный механизм — проверен на
+    # nemotron_diarization по 4 инстансам GPU1 (2026-12-10/11: parallel daily
+    # 4 магазина exit=0; T0-контрольный запрос 2026-12-10). Моделям БЕЗ
+    # sequence_batching параметры НЕ передаются — сервер может отклонить
+    # неизвестные request parameters.
+    if params:
+        body["parameters"] = params
     hjson = json.dumps(body).encode()
     # binary_data: сырые байты следуют сразу после JSON (протокол Triton HTTP)
     payload = hjson + raw
@@ -286,15 +300,42 @@ class NemotronClient:
     Протокол — точная копия daily_diarization/nemotron.py. Сессия модели:
     is_first создаёт/сбрасывает, is_last закрывает; segments — КУМУЛЯТИВНО;
     гэпы до max_gap_sec zero-pad'ятся (timeline == wall).
+
+    2026-12-12 (архитектура 4 инстанса GPU1, sequence_batching):
+    nemotron_diarization развёрнут в 4 инстансах (1+3: P+N+N+N, см.
+    benchmark/nemotron_3replicas_2026-12-11/docker-compose.nemotron3.yml)
+    в конфиге sequence_batching. Triton 2.75 ОТКЛАНИВАЕТ запрос без
+    sequence-заголовков: 400 «must specify a non-zero or non-empty
+    correlation ID». Поэтому sequence_params=True ПО УМОЛЧАНИЮ: каждый
+    запрос несёт request-level parameters sequence_id/sequence_start/
+    sequence_end (см. _post_binary). sequence_id — детерминированный
+    63-bit от session_id (sha256): повторный claim того же блока получает
+    тот же id, и батчер корректно сбрасывает sequence на новом
+    sequence_start. SEMANTICS не меняются: sequence_start == is_first,
+    sequence_end == is_last. sequence_params=False — исходный запрос без
+    параметров (только для моделей без sequence_batching).
     """
 
     def __init__(self, base_url: str, model: str, timeout: float,
-                 retries: int):
+                 retries: int, sequence_params: bool = True):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
         self.retries = max(1, retries)
+        self.sequence_params = bool(sequence_params)
         self.s = requests.Session()
+
+    @staticmethod
+    def _sequence_id(session_id: str) -> str:
+        """Детерминированный 63-bit id (первая половина sha256).
+
+        63 bit (знаковый бит 0): Triton требует не-отрицательный sequence
+        id; строковое представление — безопасный JSON/HTTP формат.
+        (Точная копия проверенной реализации
+        daily_diarization/triton_client.py, 2026-12-10.)"""
+        return str(int(
+            hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16], 16)
+            & 0x7FFFFFFFFFFFFFFF)
 
     def live(self) -> bool:
         try:
@@ -324,6 +365,18 @@ class NemotronClient:
         Возвращает {segments, stream_state, wall_s, n}."""
         pcm_arr = np.ascontiguousarray(pcm, dtype=np.int16)
         raw = pcm_arr.tobytes()
+        # sequence batching (4 инстанса GPU1): пиннинг запросов блока на
+        # ОДИН инстанс. sequence_start/sequence_end = is_first/is_last —
+        # семантика модели не меняется. Только при sequence_params=True;
+        # иначе — исходный запрос без request parameters.
+        if self.sequence_params:
+            seq_params = {
+                "sequence_id": self._sequence_id(session_id),
+                "sequence_start": bool(is_first),
+                "sequence_end": bool(is_last),
+            }
+        else:
+            seq_params = None
         inputs = [
             {"name": "pcm", "shape": [1, int(pcm_arr.size)],
              "datatype": "INT16",
@@ -348,7 +401,8 @@ class NemotronClient:
         for attempt in range(1, self.retries + 1):
             try:
                 res = _post_binary(self.base_url, self.model, inputs,
-                                   outputs, raw, self.timeout)
+                                   outputs, raw, self.timeout,
+                                   params=seq_params)
                 by = {o["name"]: o for o in res["outputs"]}
                 err = by["error"]["data"][0] \
                     if "error" in by and by["error"]["data"] else ""
@@ -376,3 +430,98 @@ class NemotronClient:
                             wait)
                 time.sleep(wait)
         raise ModelError(f"nemotron: {self.retries} попыток: {last_err}")
+
+
+class NemotronPool:
+    """Пул из 4 инстансов Nemotron (архитектура 1+3, GPU1, 2026-12-12).
+
+    Инстансы — 4 независимых Triton-сервиса production docker-compose.yml
+    (немotron-triton-1..4; порты 18203/18206/18209/18212; каждый —
+    sequence_batching, KIND_GPU, pinned sequences по sequence_id).
+
+    Правила роутинга (зафиксированы; 2026-12-13 — закрепление по
+    МАГАЗИНУ, см. store_assignment.py):
+      * магазин закреплён за ОДНИМ инстансом ФИКСИРОВАННО
+        (config/live_diarization/store_assignment.yaml: 20 магазинов,
+        5 на инстанс; файл — единственный источник правды, закрепление
+        не меняется после рестарта); магазин не обрабатывается двумя
+        инстансами;
+      * ОДИН блок (stateful-сессия модели) живёт на ОДНОМ инстансе:
+        ВСЕ запросы блока (60 по 60 c) идут на тот же инстанс.
+        Сессия НЕ мигрирует между инстансами в полёте — батчинг и
+        пиннинг sequences — обязанность сервера (sequence batcher),
+        клиент только не смешивает запросы одной сессии по инстансам;
+      * привязка блока к инстансу — через магазин: ДЕТЕРМИНИРОВАНА и
+        одинакова для всех дней/блоки магазина: повторный claim того же
+        блока (retry после крэша/ошибки) идёт на тот же инстанс — там же
+        sequence_id, батчер корректно сбрасывает sequence на новом
+        sequence_start;
+      * failover: если закреплённый инстанс down — блок (целиком, с
+        начала — stateful-состояние переносу не подлежит) уходит на
+        другой ГОТОВЫЙ инстанс; это НОВАЯ сессия на том инстансе, а не
+        миграция;
+      * параллельной ДИСПЕТЧЕРИЗАЦИИ (несколько воркеров per store) НЕТ:
+        единственный накопительный поток берёт блоки всех магазинов
+        по мере закрытия (см. nem_worker) — 4 инстанса используются
+        последовательно, по одному блоку на инстанс за раз.
+    """
+
+    def __init__(self, endpoints, model: str, timeout: float, retries: int,
+                 sequence_params: bool = True,
+                 store_to_inst: "Optional[dict]" = None):
+        self.endpoints = tuple(e.rstrip("/") for e in endpoints if e)
+        if not self.endpoints:
+            raise ValueError("NemotronPool: пустой список endpoints")
+        self.model = model
+        self.sequence_params = bool(sequence_params)
+        # Фиксированное закрепление магазинов (store_assignment.yaml):
+        # магазин -> индекс инстанса. Магазина нет в закреплении —
+        # детерминированный hash-fallback (не должно происходить:
+        # в обработку попадают только канонические 20 магазинов).
+        self.store_to_inst = dict(store_to_inst or {})
+        self.clients = [
+            NemotronClient(ep, model, timeout, retries,
+                           sequence_params=sequence_params)
+            for ep in self.endpoints
+        ]
+
+    def _pinned_index(self, store: str) -> int:
+        inst = self.store_to_inst.get(store)
+        if inst is not None and 0 <= int(inst) < len(self.clients):
+            return int(inst)
+        return (int(hashlib.sha256(store.encode("utf-8")).hexdigest()[:16],
+                    16) % len(self.clients))
+
+    def pick(self, store: str) -> NemotronClient:
+        """Закреплённый за магазином инстанс (фиксированное
+        закрепление из store_assignment.yaml)."""
+        return self.clients[self._pinned_index(store)]
+
+    def pick_ready(self, store: str,
+                   exclude=()) -> "Optional[NemotronClient]":
+        """Готовый инстанс для блока магазина: сначала закреплённый,
+        затем остальные (failover). None — если ни один не live+ready."""
+        n = len(self.clients)
+        start = self._pinned_index(store)
+        excluded = {self.clients.index(c) for c in exclude}
+        for off in range(n):
+            idx = (start + off) % n
+            c = self.clients[idx]
+            if idx in excluded:
+                continue
+            try:
+                if c.live() and c.ready():
+                    return c
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+
+    def n_ready(self) -> int:
+        n = 0
+        for c in self.clients:
+            try:
+                if c.live() and c.ready():
+                    n += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return n
