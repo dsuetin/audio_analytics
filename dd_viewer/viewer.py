@@ -71,6 +71,8 @@ import json
 import logging
 import os
 import re
+import struct
+import tempfile
 import threading
 import time
 import wave
@@ -217,26 +219,104 @@ def add_root(path_str: str, scan_bases: list[Path]) -> Path:
     return rp
 
 
+_s3_key_locks: dict = {}          # hash ключа объекта -> threading.Lock
+_s3_key_locks_guard = threading.Lock()
+
+
+def _s3_key_lock(h: str) -> threading.Lock:
+    """Per-key lock: на один S3-объект — один GET, остальные ждут и
+    берут готовый кэш победителя (фикс 500-гонки 2026-12-16)."""
+    with _s3_key_locks_guard:
+        lk = _s3_key_locks.get(h)
+        if lk is None:
+            lk = threading.Lock()
+            _s3_key_locks[h] = lk
+        return lk
+
+
+def _wav_cache_ok(path: Path) -> bool:
+    """Кэш-файл валиден: size > 44, RIFF/WAVE, declared size == фактический.
+    Защита от урезанных файлов, которые могли остаться от старых
+    гонных версий (size > 44, но с обрезанным хвостом)."""
+    try:
+        size = path.stat().st_size
+        if size <= 44:
+            return False
+        with open(path, "rb") as fh:
+            head = fh.read(12)
+        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            return False
+        declared = struct.unpack_from("<I", head, 4)[0] + 8
+        return declared == size
+    except OSError:
+        return False
+
+
 def fetch_s3_object(bucket: str, key: str) -> bytes:
-    """Оригинальный объект src-бакета (read-only) с кэшем на диске."""
+    """Оригинальный объект src-бакета (read-only) с кэшем на диске.
+
+    Race-safe для ThreadingHTTPServer (фикс 2026-12-16: параллельные
+    запросы одного холодного S3-объекта давали 500 — общий tmp-файл
+    `{h}.wav.tmp` затирали друг друга, проигравший replace получал
+    FileNotFoundError):
+      * per-key lock — параллельные запросы одного объекта
+        сериализуются: один делает GET, остальные читают кэш победителя;
+      * tmp-файл УНИКАЛЕН на запрос (tempfile.mkstemp) — даже при
+        обходе lock чужой tmp не затирается;
+      * если replace не нашёл tmp (кто-то заменил кэш раньше) —
+        читаем готовый файл победителя, а не 500;
+      * битый/урезанный кэш (RIFF/declared-size) удаляется и
+        перескачивается — самовосстановление.
+    """
     h = hashlib.sha256(f"{bucket}/{key}".encode()).hexdigest()[:24]
     cached = CACHE_DIR / f"{h}.wav"
-    if cached.is_file() and cached.stat().st_size > 44:
-        return cached.read_bytes()
-    try:
-        s3 = _s3()
-        obj = s3.get_object(Bucket=bucket, Key=key)
-        data = obj["Body"].read()
-    except Exception as e:  # noqa: BLE001
-        raise RuntimeError(f"S3: {bucket}/{key}: {str(e)[:300]}") from e
-    if len(data) < 44:
-        raise RuntimeError(
-            f"S3: {bucket}/{key}: объект короче WAV-заголовка ({len(data)} b)")
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CACHE_DIR / f"{h}.wav.tmp"
-    tmp.write_bytes(data)
-    tmp.replace(cached)
-    return data
+    if cached.is_file():
+        if _wav_cache_ok(cached):
+            return cached.read_bytes()
+        try:
+            cached.unlink()  # урезанный/битый кэш — перескачиваем
+        except OSError:
+            pass
+    with _s3_key_lock(h):
+        # конкурент мог заполнить кэш, пока мы ждали lock
+        if cached.is_file():
+            if _wav_cache_ok(cached):
+                return cached.read_bytes()
+            try:
+                cached.unlink()
+            except OSError:
+                pass
+        try:
+            s3 = _s3()
+            obj = s3.get_object(Bucket=bucket, Key=key)
+            data = obj["Body"].read()
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"S3: {bucket}/{key}: {str(e)[:300]}") from e
+        if len(data) < 44:
+            raise RuntimeError(
+                f"S3: {bucket}/{key}: объект короче WAV-заголовка "
+                f"({len(data)} b)")
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f"{h}.", suffix=".wav.tmp", dir=str(CACHE_DIR))
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            try:
+                tmp.replace(cached)
+            except FileNotFoundError:
+                # tmp исчез до replace (конкурент/внешний процесс
+                # заменил кэш первым) — берём готовый файл победителя
+                if cached.is_file() and _wav_cache_ok(cached):
+                    return cached.read_bytes()
+                raise
+        finally:
+            try:
+                tmp.unlink()  # только СВОЙ tmp
+            except OSError:
+                pass
+        return data
 
 
 # ---------------------------------------------------------------------------
@@ -691,6 +771,14 @@ def main() -> int:
     roots = [Path(r) for r in args.roots.split(":") if r] or DEFAULT_ROOTS
     scan_bases = ([Path(r) for r in args.scan_bases.split(":") if r]
                   or DEFAULT_SCAN_BASES)
+    # гигиена: tmp-файлы кэша от убитых прошлых сессий (имена уникальные,
+    # unlink в finally — остаются только после SIGKILL процесса)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    for stale in CACHE_DIR.glob("*.wav.tmp"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
     ThreadingHTTPServer.daemon_threads = True
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     httpd.roots = list(roots)  # type: ignore[attr-defined]
