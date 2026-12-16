@@ -1566,18 +1566,25 @@ function persistState(root,store,date){
     if([...rootSel.options].some(o=>o.value===restored.root))
       rootSel.value=restored.root;
   }
-  // восстановление store/date: до loadList — loadList/fillDates сохраняют
-  // текущие значения селекторов (prevStore/prevDate), если они есть в
-  // списке; неизвестные значения корректно откатываются на первый магазин
-  // и последнюю дату
-  if(restored.store)
-    document.getElementById("storeSel").value=restored.store;
-  if(restored.date)
-    document.getElementById("dateSel").value=restored.date;
   try{ await loadList(); }
   catch(e){
     document.getElementById("metaLine").textContent=
       "ошибка загрузки списка: "+((e&&e.message)||e);
+  }
+  // восстановление store/date — ПОСЛЕ loadList: до неё storeSel/dateSel
+  // пустые и .value=X молча не действует (баг 2026-12-16: URL-параметры
+  // ?store=&date= игнорировались, всегда грузился первый магазин).
+  // loadList уже выбрал первый магазин и последнюю дату, поэтому
+  // неизвестные значения корректно откатываются.
+  const storeSel=document.getElementById("storeSel");
+  if(restored.store &&
+     [...storeSel.options].some(o=>o.value===restored.store)){
+    storeSel.value=restored.store;
+    fillDates(restored.store, restored.date||null);
+  }else if(restored.date){
+    const dateSel=document.getElementById("dateSel");
+    if([...dateSel.options].some(o=>o.value===restored.date))
+      dateSel.value=restored.date;
   }
   if(loadList._files&&loadList._files.length) loadFile();
   // debug-хук для функциональных проверок (Playwright/DOM)

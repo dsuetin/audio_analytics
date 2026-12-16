@@ -576,7 +576,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/":
                 body = (Path(__file__).parent / "viewer.html").read_bytes()
-                self._send(200, body, "text/html; charset=utf-8")
+                # no-store: браузер не кэширует HTML (JS встроен в него),
+                # иначе после фикса пользователь долго работает со старым
+                # кодом (симптом: «ничего не исправилось»)
+                self._send(200, body, "text/html; charset=utf-8",
+                           {"Cache-Control": "no-store, max-age=0",
+                            "Pragma": "no-cache"})
             elif u.path == "/health":
                 self._json(200, {"ok": True, "service": "dd-viewer"})
             elif u.path == "/api/list":
