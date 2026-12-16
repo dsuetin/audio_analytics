@@ -549,15 +549,19 @@ function whenMeta(){
   });
 }
 async function ensureWindow(t,forceStart){
+  // договор: возвращает seq, которому доверяет вызывающий, —
+  //  seq (ничего не запрашивали, окно уже подходит) |
+  //  myseq (наша загрузка дошла и остаётся последней) |
+  //  null (запрос заменён более поздним — продолжать нельзя)
   let s=winStart;
   if(forceStart || t<s+2000 || t>=winEnd-LEAD_MS || !ready)
     s=Math.round(Math.max(0,Math.min(TOTAL-WIN_MS,t)));
-  if(s===winStart && ready) return;
+  if(s===winStart && ready) return seq;
   const e=Math.round(Math.min(TOTAL,s+WIN_MS));
   const myseq=++seq;
   setTrackNote("загрузка "+fmtStream(s)+"–"+fmtStream(e)+"…");
   const r=await fetch(audioUrl(s,e),{cache:"no-store"});
-  if(myseq!==seq) return;
+  if(myseq!==seq) return null;
   if(!r.ok){
     let msg="HTTP "+r.status; try{ msg=(await r.json()).error||msg; }catch(_){}
     // явная немедленная ошибка: останавливаем воспроизведение (продолжать
@@ -566,20 +570,25 @@ async function ensureWindow(t,forceStart){
     setTrackNote("ОШИБКА ЗАГРУЗКИ: "+msg,true); throw new Error(msg);
   }
   const blob=await r.blob();
-  if(myseq!==seq) return;
+  if(myseq!==seq) return null;
   if(url) URL.revokeObjectURL(url);
   url=URL.createObjectURL(blob);
   winStart=s; winEnd=e;
   player.src=url;
   await whenMeta();
-  if(myseq!==seq) return;
+  if(myseq!==seq) return null;
   ready=true;
   setTrackNote("дорожка: оригинальный S3 (audio-sessions)");
+  return myseq;
 }
 async function playAt(t){
   if(!TOTAL) return;
   t=Math.max(0,Math.min(TOTAL,t));
-  try{ await ensureWindow(t, player.ended||!ready); }catch(e){ return; }
+  try{
+    const r=await ensureWindow(t, player.ended||!ready);
+    if(r===null) return; // запрос заменён — новым окном уже управляет
+    // более поздний вызов; дописывать currentTime в чужое окно нельзя
+  }catch(e){ return; }
   player.currentTime=Math.max(0,(t-winStart)/1000);
   try{ await player.play(); playing=true; playhead=t; syncPlayBtn(); }
   catch(e){ setTrackNote("браузер: "+e.message,true); return; }
@@ -601,7 +610,11 @@ function seekTo(t,force){
     player.currentTime=(t-winStart)/1000;
   } else {
     const was=playing;
-    ensureWindow(t,true).then(()=>{
+    // ensureWindow вернёт null, если запрос заменили, — тогда не трогаем
+    // окно, которым уже управляет более поздний вызов (симптом:
+    // «перемотка всегда стартует с одного и того же места»)
+    ensureWindow(t,true).then(r=>{
+      if(r===null) return;
       if(ready){ player.currentTime=Math.max(0,(t-winStart)/1000);
         if(was) player.play().catch(()=>{}); }
     }).catch(()=>{});
@@ -618,16 +631,19 @@ player.addEventListener("timeupdate",()=>{
     const s=Math.max(0,Math.min(TOTAL-WIN_MS,t));
     const tAtSwap=t;
     const t0=performance.now();
-    ensureWindow(s,true).then(()=>{
+    const myseq=seq; // для catch: throw означает «мы ещё последние»
+    ensureWindow(s,true).then(r=>{
       // ВАЖНО: смена player.src ОСТАНАВЛИВАЕТ элемент (paused=true всегда
       // после src), поэтому player.paused здесь не индикатор намерения —
       // индикатор это собственный флаг playing (ставится play/pause-событиями)
+      if(r===null){ swap=false; return; } // заменена — снять флаг,
+      // иначе автоматическая смена окна больше никогда не сработает
       if(!playing){ swap=false; return; }
       const elapsed=performance.now()-t0;
       player.currentTime=Math.max(0,(tAtSwap+elapsed-s)/1000);
       player.play().catch(()=>{ playing=false; syncPlayBtn(); });
       swap=false;
-    }).catch(()=>{ swap=false; });
+    }).catch(()=>{ if(myseq===seq) swap=false; });
   }
 });
 player.addEventListener("play",()=>{ playing=true; syncPlayBtn(); });
@@ -1022,7 +1038,16 @@ function trBuildLine(i){
   html+=`</span></div>`;
   el.innerHTML=html;
   el.querySelectorAll(".trWord").forEach(sp=>{
-    sp.onclick=()=>playAt(+sp.dataset.w0);
+    sp.onclick=()=>{
+      const w0=+sp.dataset.w0;
+      if(w0<0){ // слово в разрыве записи (t0=-1): аудио отсутствует,
+        // перемотка невозможна — раньше -1 кlamp-ился в 0 и играли
+        // с начала дня
+        setTrackNote("слово в разрыве записи — аудио отсутствует",true);
+        return;
+      }
+      playAt(w0);
+    };
   });
   el.querySelectorAll(".trTime,.trSpk").forEach(e2=>{
     e2.onclick=()=>{ if(ln.t0>=0) seekTo(ln.t0); };
@@ -1429,6 +1454,9 @@ async function loadFile(){
     renderFileNote();
     showBlock(0,true);
     setTrackNote("загружено: "+r.data.date+" · оригинальный S3-аудио · inference=0");
+    persistState(document.getElementById("rootSel").value,
+      document.getElementById("storeSel").value,
+      document.getElementById("dateSel").value);
   }catch(e){
     if(mySeq!==LOAD_SEQ) return;
     document.getElementById("metaLine").textContent=
@@ -1441,9 +1469,16 @@ document.getElementById("btnLoad").onclick=loadFile;
 // кнопка «Загрузить» (+ автозагрузка при первом открытии страницы)
 document.getElementById("storeSel").onchange=()=>{
   fillDates(document.getElementById("storeSel").value,null);
+  persistState(document.getElementById("rootSel").value,
+    document.getElementById("storeSel").value,
+    document.getElementById("dateSel").value);
 };
 document.getElementById("rootSel").onchange=()=>{
-  loadList().catch(e=>{
+  loadList().then(()=>{
+    persistState(document.getElementById("rootSel").value,
+      document.getElementById("storeSel").value,
+      document.getElementById("dateSel").value);
+  }).catch(e=>{
     document.getElementById("rootNote").textContent=
       "ошибка перечитания списка: "+((e&&e.message)||e);
     document.getElementById("rootNote").style.color="#b91c1c";
@@ -1468,6 +1503,9 @@ document.getElementById("btnAddRoot").onclick=async ()=>{
     await loadRoots();
     await loadList();
     document.getElementById("rootSel").value=path;
+    persistState(document.getElementById("rootSel").value,
+      document.getElementById("storeSel").value,
+      document.getElementById("dateSel").value);
     note.textContent="папка добавлена и просканирована";
     note.style.color="#15803d";
   }catch(e){
@@ -1476,13 +1514,66 @@ document.getElementById("btnAddRoot").onclick=async ()=>{
   }
 };
 
+/* ================= сохранение состояния (root/store/date) =================
+   После обновления страницы загруженное остаётся доступным: корневая
+   папка, магазин и дата восстанавливаются из URL (?root=&store=&date=),
+   а при его отсутствии — из localStorage. Сохраняется при смене
+   селекторов и при успешной загрузке файла. Позиция воспроизведения
+   при этом НЕ возобновляется — файл открывается с playhead=0. */
+function savedState(){
+  let root="",store="",date="";
+  try{
+    const q=new URLSearchParams(location.search);
+    if(q.get("root")) root=q.get("root");
+    if(q.get("store")) store=q.get("store");
+    if(q.get("date")) date=q.get("date");
+  }catch(_){}
+  if(!root||!store||!date){
+    try{
+      const s=JSON.parse(localStorage.getItem("dd8025.state")||"null");
+      if(s){
+        root=root||s.root||""; store=store||s.store||""; date=date||s.date||"";
+      }
+    }catch(_){}
+  }
+  return {root,store,date};
+}
+function persistState(root,store,date){
+  try{ localStorage.setItem("dd8025.state",
+    JSON.stringify({root,store,date})); }catch(_){}
+  try{
+    const q=new URLSearchParams(location.search);
+    if(root) q.set("root",root); else q.delete("root");
+    if(store) q.set("store",store); else q.delete("store");
+    if(date) q.set("date",date); else q.delete("date");
+    const qs=q.toString();
+    history.replaceState(null,"", qs?location.pathname+"?"+qs
+      :location.pathname);
+  }catch(_){}
+}
 /* ================= init ================= */
 (async function init(){
+  const restored=savedState();
   try{ await loadRoots(); }
   catch(e){
     document.getElementById("metaLine").textContent=
       "ошибка загрузки списка папок: "+((e&&e.message)||e);
   }
+  // восстановление root из URL/localStorage: до loadList, т.к. loadList
+  // фильтрует файлы по выбранному rootSel
+  if(restored.root){
+    const rootSel=document.getElementById("rootSel");
+    if([...rootSel.options].some(o=>o.value===restored.root))
+      rootSel.value=restored.root;
+  }
+  // восстановление store/date: до loadList — loadList/fillDates сохраняют
+  // текущие значения селекторов (prevStore/prevDate), если они есть в
+  // списке; неизвестные значения корректно откатываются на первый магазин
+  // и последнюю дату
+  if(restored.store)
+    document.getElementById("storeSel").value=restored.store;
+  if(restored.date)
+    document.getElementById("dateSel").value=restored.date;
   try{ await loadList(); }
   catch(e){
     document.getElementById("metaLine").textContent=
@@ -1504,7 +1595,7 @@ document.getElementById("btnAddRoot").onclick=async ()=>{
         rendered:trRendered.size, lines:linesAll.length,
         words:words.length, totalH:trPrefix[linesAll.length]};},
     playAt, seekTo, toggle, wallOf, wallToStream, loadFile, showBlock,
-    blockAt, stepBlock, trScrollToLine, trLineAt,
+    blockAt, stepBlock, trScrollToLine, trLineAt, trBuildLine,
   };
   requestAnimationFrame(tick);
 })();
