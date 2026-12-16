@@ -76,6 +76,7 @@ import tempfile
 import threading
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote
@@ -320,6 +321,37 @@ def fetch_s3_object(bucket: str, key: str) -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Параллельная загрузка чанков окна (200–350 S3-объектов на окно).
+# fetch_s3_object thread-safe (per-key lock, уникальный tmp, диск-кэш),
+# поэтому общий пул безопасен: холодное окно идёт не последовательно
+# ~350×1.5ms ≈ 0.5s, а 8 потоками ≈ 0.06s (померено 2026-12-16).
+# ---------------------------------------------------------------------------
+_fetch_pool = ThreadPoolExecutor(max_workers=8,
+                                 thread_name_prefix="chunk-fetch")
+
+
+def _fetch_parallel(items) -> dict:
+    """[(bucket, key), …] -> {(bucket, key): bytes} параллельно (8 потоков).
+
+    Исключения (RuntimeError от fetch_s3_object, PieceError) пробрасываются
+    без изменений — поведение эквивалентно последовательной версии
+    (те же исключения, те же коды 500/502 на стороне обработчика)."""
+    if not items:
+        return {}
+    pending = {_fetch_pool.submit(fetch_s3_object, b, k): (b, k)
+               for b, k in items}
+    out = {}
+    try:
+        for fut in as_completed(pending):
+            out[pending[fut]] = fut.result()
+    except BaseException:
+        for f in pending:
+            f.cancel()
+        raise
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Оконный оригинальный S3-аудио (копия механики 8024 exp_ctrl_stand):
 # абсолютный wall-окно [a, b) -> конкатенация audio_pieces daily JSON
 # (реальные чанки audio-sessions). Тишина НЕ вставляется: непокрытое окно
@@ -386,7 +418,8 @@ def _coverage_summary(pieces: list) -> str:
 def build_daily_window(path: Path, a: int, b: int) -> bytes:
     """Склеивает [a, b) абсолютных wall (epoch ms) из реальных объектов
     (без тишины, без дублей, без обрезки внутри чанков). Диапазон должен
-    быть покрыт ЧАСТИЧНО целиком; любое непокрытие — PieceError."""
+    быть покрыт ЧАСТИЧНО целиком; любое непокрытие — PieceError.
+    Чанки скачиваются параллельно (_fetch_parallel, 8 потоков)."""
     data = load_json_cached(path)
     pieces = sorted(
         ({"p0": int(p["wall_start_ms"]), "dur": int(p["dur_ms"]),
@@ -394,7 +427,7 @@ def build_daily_window(path: Path, a: int, b: int) -> bytes:
           "bucket": p.get("bucket") or "audio-sessions"}
          for p in (data.get("audio_pieces") or [])),
         key=lambda p: (p["p0"], p["key"]))
-    out = bytearray()
+    sel = []          # (p, x, y) — отобранные чанки с оффсетами среза
     covered_until = None
     for p in pieces:
         p_end = p["p0"] + p["dur"]
@@ -412,10 +445,9 @@ def build_daily_window(path: Path, a: int, b: int) -> bytes:
                 f"daily: разрыв покрытия {covered_until}..{p['p0']} ms "
                 f"внутри окна {a}..{b} ms ({_coverage_summary(pieces)}) — "
                 "тишину не вставляем")
-        pcm = parse_wav_pcm(fetch_s3_object(p["bucket"], p["key"]))
         x = max(a, p["p0"]) - p["p0"]
         y = min(b, p_end) - p["p0"]
-        out += pcm[int(x) * PCM_BYTES_PER_MS:int(y) * PCM_BYTES_PER_MS]
+        sel.append((p, int(x), int(y)))
         covered_until = max(covered_until or 0, p_end)
     if covered_until is None:
         raise PieceError(
@@ -426,6 +458,13 @@ def build_daily_window(path: Path, a: int, b: int) -> bytes:
             f"daily: хвост окна {covered_until}..{b} ms не покрыт "
             f"({_coverage_summary(pieces)}) — тишину не вставляем, "
             "тихой обрезки нет")
+    # покрытие проверено — теперь все чанки параллельно, склейка по порядку
+    data_map = _fetch_parallel(
+        {(p["bucket"], p["key"]) for p, _, _ in sel})
+    out = bytearray()
+    for p, x, y in sel:
+        pcm = parse_wav_pcm(data_map[(p["bucket"], p["key"])])
+        out += pcm[x * PCM_BYTES_PER_MS:y * PCM_BYTES_PER_MS]
     return pcm_to_wav_bytes(bytes(out))
 
 
@@ -501,7 +540,8 @@ def build_stream_window(path: Path, t0: int, t1: int) -> bytes:
     """Склеивает [t0, t1) дневного потока из реальных объектов S3
     (без тишины, без дублей). Потоковая шкала непрерывна (VAD-сессии
     идут одна за другой), поэтому любое корректное окно покрывается;
-    непокрытие — явная PieceError."""
+    непокрытие — явная PieceError.
+    Чанки скачиваются параллельно (_fetch_parallel, 8 потоков)."""
     m = get_stream_map(path)
     vads = m["vads"]
     total = m["total"]
@@ -511,7 +551,7 @@ def build_stream_window(path: Path, t0: int, t1: int) -> bytes:
         raise PieceError(f"daily: пустое окно {t0}..{t1} ms")
     starts = [v["t0"] for v in vads]
     i = max(0, bisect.bisect_right(starts, t0) - 1)
-    out = bytearray()
+    need = []  # (bucket, key, a, c) — чанки, накрывающие [t0, t1)
     for v in vads[i:]:
         if v["t0"] >= t1:
             break
@@ -535,14 +575,18 @@ def build_stream_window(path: Path, t0: int, t1: int) -> bytes:
             if c > a:
                 # смещение В КОНЦЕ — относительно куска (чанка), а не VAD:
                 # кусок начинается в p0, его PCM-нуль — в начале файла
-                pcm = parse_wav_pcm(fetch_s3_object(bucket, key))
-                out += pcm[(a - p0) * PCM_BYTES_PER_MS:
-                           (c - p0) * PCM_BYTES_PER_MS]
+                need.append((bucket, key, a - p0, c - p0))
             k += 1
-    if not out:
+    if not need:
         raise PieceError(
             f"daily: в потоковом окне {t0}..{t1} ms нет аудио "
             f"(весь поток {total} ms)")
+    # все чанки параллельно, склейка — в порядке потока
+    data_map = _fetch_parallel({(b, k) for b, k, _, _ in need})
+    out = bytearray()
+    for bucket, key, a, c in need:
+        pcm = parse_wav_pcm(data_map[(bucket, key)])
+        out += pcm[a * PCM_BYTES_PER_MS:c * PCM_BYTES_PER_MS]
     return pcm_to_wav_bytes(bytes(out))
 
 
@@ -646,9 +690,18 @@ class Handler(BaseHTTPRequestHandler):
                                          f"окно {wb - wa} ms > макс "
                                          f"{WIN_MAX_MS} ms"})
                         return
+                    # тот же HTTP-кэш окна: v=sha12 JSON в URL, ETag = v-a-b
+                    etag = '"%s-%d-%d"' % (qs.get("v") or "0", wa, wb)
+                    if self.headers.get("If-None-Match") == etag:
+                        self._send(304, b"", "audio/wav",
+                                   {"Cache-Control":
+                                    "public, max-age=86400",
+                                    "ETag": etag})
+                        return
                     wav = build_daily_window(p, wa, wb)
                     self._send(200, wav, "audio/wav",
-                               {"Cache-Control": "no-store"})
+                               {"Cache-Control": "public, max-age=86400",
+                                "ETag": etag})
                 except PieceError as e:
                     self._json(502, {"ok": False, "error": str(e),
                                      "hint":
@@ -684,9 +737,22 @@ class Handler(BaseHTTPRequestHandler):
                                          f"окно {t1 - t0} ms > макс "
                                          f"{STREAM_WIN_MAX_MS} ms"})
                         return
+                    # HTTP-кэш окна в браузере: контент — детерминированная
+                    # функция (содержимое JSON, t0, t1); v=sha12 JSON-файла
+                    # передаёт клиент в URL — пересчёт файла = новый sha =
+                    # новый URL = промах кэша. ETag валидирует окно при
+                    # повторном запросе (If-None-Match) после max-age.
+                    etag = '"%s-%d-%d"' % (qs.get("v") or "0", t0, t1)
+                    if self.headers.get("If-None-Match") == etag:
+                        self._send(304, b"", "audio/wav",
+                                   {"Cache-Control":
+                                    "public, max-age=86400",
+                                    "ETag": etag})
+                        return
                     wav = build_stream_window(p, t0, t1)
                     self._send(200, wav, "audio/wav",
-                               {"Cache-Control": "no-store"})
+                               {"Cache-Control": "public, max-age=86400",
+                                "ETag": etag})
                 except PieceError as e:
                     self._json(502, {"ok": False, "error": str(e),
                                      "hint":
