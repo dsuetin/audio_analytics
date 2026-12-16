@@ -645,21 +645,32 @@ async function ensureWindow(t,forceStart,auto){
     return myseq;
   }
   setTrackNote("загрузка "+fmtStream(s)+"–"+fmtStream(e)+"…");
-  // force-cache: повторное окно после перезагрузки вкладки берётся из
-  // HTTP-кэша браузера (ETag/304), а не скачивается заново
-  const r=await fetch(audioUrl(s,e),{cache:"force-cache"});
-  if(myseq!==seq) return null;
-  if(!r.ok){
-    let msg="HTTP "+r.status; try{ msg=(await r.json()).error||msg; }catch(_){}
-    // явная немедленная ошибка: останавливаем воспроизведение (продолжать
-    // старый фрагмент, показывая ошибку на табло, — вводит в заблуждение)
+  // единая точка срыва загрузки (HTTP-ошибка ИЛИ сетевой reject fetch/blob):
+  // останавливаем воспроизведение, СБРАСЫВАЕМ флаги, красное табло. Без
+  // сброса «⏳ Загрузка…» остаётся навсегда (seekTo .catch(()=>{}) глотает
+  // throw, а флаги winLoading/inflightSeq/pinT остаются «зависшими»)
+  const failLoad=(msg)=>{
     player.pause(); playing=false;
     inflightSeq=0;
     if(!auto){ pinT=null; winLoading=false; }
     syncPlayBtn();
     setTrackNote("ОШИБКА ЗАГРУЗКИ: "+msg,true); throw new Error(msg);
+  };
+  // force-cache: повторное окно после перезагрузки вкладки берётся из
+  // HTTP-кэша браузера (ETag/304), а не скачивается заново
+  let r;
+  try{ r=await fetch(audioUrl(s,e),{cache:"force-cache"}); }
+  catch(e){ if(myseq!==seq) return null;
+    failLoad("сеть: "+((e&&e.message)||String(e))); }
+  if(myseq!==seq) return null;
+  if(!r.ok){
+    let msg="HTTP "+r.status; try{ msg=(await r.json()).error||msg; }catch(_){}
+    failLoad(msg);
   }
-  const blob=await r.blob();
+  let blob;
+  try{ blob=await r.blob(); }
+  catch(e){ if(myseq!==seq) return null;
+    failLoad("сеть (тело ответа): "+((e&&e.message)||String(e))); }
   if(myseq!==seq) return null;
   // старый url не ревакируем: он может жить в кэше — revoke только
   // при вытеснении/clear (winCachePut/winCacheClear)
