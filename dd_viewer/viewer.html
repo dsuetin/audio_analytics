@@ -268,6 +268,14 @@ let lastLane=-1, lastSegKey=null, lastSegEl=null;
 /* аудио-окно (300 s + prefetch 60 s, бесшовная смена) — механика 8024 */
 const WIN_MS=300000, LEAD_MS=60000;
 let winStart=0, winEnd=0, url=null, seq=0, ready=false, swap=false;
+// «клик = переход» (2026-12-16, механика 8026): ручная перемотка/пуск с
+// загрузкой окна сразу останавливает старое место, закреплает курсор на
+// точке клика и показывает «⏳ Загрузка…» до прихода окна (раньше старое
+// место продолжало играть, а курсор «возвращался» в старое место).
+// inflightSeq — myseq in-flight запроса окна (0 — нет); winLoading — идёт
+// ручная загрузка (кнопка-статус, автосмена окна отключена); pinT — точка,
+// на которую закреплён курсор (tick() не ведёт его за старым плеером)
+let inflightSeq=0, winLoading=false, pinT=null;
 /* in-memory кэш аудио-окон (LRU): возврат туда, где уже слушали, —
    без повторного скачивания 9.6 МБ (фикс «загрузка заново», 2026-12-16).
    key = путь файла + sha JSON + границы окна; Map держит порядок
@@ -574,8 +582,14 @@ function setTrackNote(msg,isErr){
 function syncPlayBtn(){
   document.querySelector("#player").style.opacity=playing?"1":".96";
   const b=document.getElementById("btnStopNear");
-  if(b){ b.textContent=playing?"⏸ Пауза":"▶ Играть";
-         b.classList.toggle("on",playing); }
+  if(b){
+    if(winLoading){ // окно грузится: статус виден прямо на кнопке
+      b.textContent="⏳ Загрузка…"; b.classList.remove("on");
+    } else {
+      b.textContent=playing?"⏸ Пауза":"▶ Играть";
+      b.classList.toggle("on",playing);
+    }
+  }
 }
 /* ждать готовности metadata после смены src (иначе currentTime бросит
    InvalidStateError в некоторых браузерах) */
@@ -589,22 +603,33 @@ function whenMeta(){
     setTimeout(f,5000); // страховка
   });
 }
-async function ensureWindow(t,forceStart){
+async function ensureWindow(t,forceStart,auto){
   // договор: возвращает seq, которому доверяет вызывающий, —
   //  seq (ничего не запрашивали, окно уже подходит) |
   //  myseq (наша загрузка дошла и остаётся последней) |
   //  null (запрос заменён более поздним — продолжать нельзя)
+  // auto=true — автосмена окна при доигрывании (бесшовно: без паузы и
+  // без pin-курсора). Ручной вызов (клик/перемотка/пуск): старое место
+  // сразу останавливается, курсор закреплён на цели (pinT), кнопка
+  // «⏳ Загрузка…», табло «загрузка HH:MM:SS–…».
   let s=winStart;
   if(forceStart || t<s+2000 || t>=winEnd-LEAD_MS || !ready)
     s=winAlign(t); // 30-с сетка: соседние перемотки -> одно окно -> кэш
-  if(s===winStart && ready) return seq;
+  // «окно уже подходит» доверяем только когда нет in-flight замены:
+  // иначе winStart/winEnd — ещё старое окно, а src вот-вот поменяют
+  if(s===winStart && ready && inflightSeq===0) return seq;
   const e=Math.round(Math.min(TOTAL,s+WIN_MS));
   const myseq=++seq;
+  inflightSeq=myseq;
+  if(!auto){
+    if(playing){ player.pause(); playing=false; }
+    pinT=t; winLoading=true; syncPlayBtn();
+  }
   const ck=winCacheKey(s,e);
   const cu=winCacheGet(ck);
   if(cu){
     // окно уже в памяти — без скачивания вообще
-    if(myseq!==seq) return null;
+    if(myseq!==seq) return null; // вытеснены: флаги за новым владельцем
     // старый url не ревакируем: он может жить в кэше — revoke только
     // при вытеснении/clear (winCachePut/winCacheClear)
     url=cu;
@@ -612,8 +637,11 @@ async function ensureWindow(t,forceStart){
     player.src=url;
     await whenMeta();
     if(myseq!==seq) return null;
+    inflightSeq=0;
     ready=true;
+    if(!auto){ pinT=null; winLoading=false; }
     setTrackNote("дорожка: кэш окна (без скачивания)");
+    syncPlayBtn();
     return myseq;
   }
   setTrackNote("загрузка "+fmtStream(s)+"–"+fmtStream(e)+"…");
@@ -625,7 +653,10 @@ async function ensureWindow(t,forceStart){
     let msg="HTTP "+r.status; try{ msg=(await r.json()).error||msg; }catch(_){}
     // явная немедленная ошибка: останавливаем воспроизведение (продолжать
     // старый фрагмент, показывая ошибку на табло, — вводит в заблуждение)
-    player.pause(); playing=false; syncPlayBtn();
+    player.pause(); playing=false;
+    inflightSeq=0;
+    if(!auto){ pinT=null; winLoading=false; }
+    syncPlayBtn();
     setTrackNote("ОШИБКА ЗАГРУЗКИ: "+msg,true); throw new Error(msg);
   }
   const blob=await r.blob();
@@ -638,8 +669,11 @@ async function ensureWindow(t,forceStart){
   player.src=url;
   await whenMeta();
   if(myseq!==seq) return null;
+  inflightSeq=0;
   ready=true;
+  if(!auto){ pinT=null; winLoading=false; }
   setTrackNote("дорожка: оригинальный S3 (audio-sessions)");
+  syncPlayBtn();
   return myseq;
 }
 async function playAt(t){
@@ -661,6 +695,8 @@ function pos(){
   return ready? winStart+player.currentTime*1000 : playhead;
 }
 function toggle(){
+  if(winLoading) return; // идёт загрузка окна: кнопка «⏳ Загрузка…»,
+                         // повторные клики не создают гонку запросов
   if(playing){ player.pause(); playing=false; syncPlayBtn(); }
   else playAt(pos());
 }
@@ -671,13 +707,15 @@ function seekTo(t,force){
     player.currentTime=(t-winStart)/1000;
   } else {
     const was=playing;
-    // ensureWindow вернёт null, если запрос заменили, — тогда не трогаем
-    // окно, которым уже управляет более поздний вызов (симптом:
-    // «перемотка всегда стартует с одного и того же места»)
+    // ensureWindow (ручной режим): остановит старое место, закрепит курсор
+    // на t и покажет «⏳ Загрузка…» до прихода окна; вернёт null, если
+    // запрос заменили, — тогда не трогаем окно, которым уже управляет более
+    // поздний вызов (симптом: «перемотка стартует с чужого места»)
     ensureWindow(t,true).then(r=>{
       if(r===null) return;
       if(ready){ player.currentTime=Math.max(0,(t-winStart)/1000);
-        if(was) player.play().catch(()=>{}); }
+        if(was) player.play().catch(()=>{ playing=false; syncPlayBtn(); }); }
+      syncPlayBtn();
     }).catch(()=>{});
   }
 }
@@ -686,6 +724,9 @@ function seekTo(t,force){
    (без отката и без пропуска аудио) */
 player.addEventListener("timeupdate",()=>{
   if(!ready) return;
+  if(winLoading) return; // ручная перемотка: старое место остановлено,
+                         // в работе ручной запрос — автосмена не стартует
+                         // (раньше она «съедала» seq и перемотка терялась)
   const t=pos();
   if(t>=winEnd-LEAD_MS && t<TOTAL-1000 && !swap){
     swap=true;
@@ -693,7 +734,7 @@ player.addEventListener("timeupdate",()=>{
     const tAtSwap=t;
     const t0=performance.now();
     const myseq=seq; // для catch: throw означает «мы ещё последние»
-    ensureWindow(s,true).then(r=>{
+    ensureWindow(s,true,true).then(r=>{
       // ВАЖНО: смена player.src ОСТАНАВЛИВАЕТ элемент (paused=true всегда
       // после src), поэтому player.paused здесь не индикатор намерения —
       // индикатор это собственный флаг playing (ставится play/pause-событиями)
@@ -1232,7 +1273,11 @@ function currentSegAt(t){
 }
 function tick(){
   requestAnimationFrame(tick);
-  if(playing && ready) playhead=pos();
+  // во время ручной загрузки окна курсор закреплён на точке клика (pinT),
+  // а не следует за старым (остановленным) плеером — «не возвращается в
+  // старое место» (механика 8026: клик = немедленный переход)
+  if(pinT!=null) playhead=pinT;
+  else if(playing && ready) playhead=pos();
   // АВТОМАТИЧЕСКОЕ переключение блока: при воспроизведении отображаемый
   // блок всегда = блок текущей позиции. Смена блока НЕ прерывает
   // воспроизведение и НЕ сбрасывает позицию (окно аудио — отдельная
@@ -1497,6 +1542,8 @@ async function loadFile(){
     winCacheClear();
     seq++; if(url){ URL.revokeObjectURL(url); url=null; }
     ready=false; winStart=0; winEnd=0;
+    inflightSeq=0; winLoading=false; pinT=null; // in-flight старый файл
+    // заменён seq++: дойдёт до null-возврата и флаги не тронет
     try{ player.removeAttribute("src"); player.load(); }catch(_){}
     FILE_PATH=abs; FILE_SHA=r.sha256||"";
     playhead=0; hidden.clear();
@@ -1658,6 +1705,8 @@ function persistState(root,store,date){
     get speakers(){return speakers;}, get view(){return view;},
     get curBlock(){return curBlock;}, get blocks(){return blocks;},
     get winStart(){return winStart;}, get winEnd(){return winEnd;},
+    get winLoading(){return winLoading;}, get pinT(){return pinT;},
+    get inflightSeq(){return inflightSeq;},
     get winCache(){return WIN_CACHE.size;},
     get linesAll(){return linesAll;},
     get trInfo(){
