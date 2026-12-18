@@ -16,11 +16,57 @@ from zoneinfo import ZoneInfo
 from .adapter import DayData
 from .pipeline import PipelineMetrics, Seg
 from .prompts import MISSION_TO_DIALOG_TYPE_LOCAL
+from .seller_identity import IdentityMap, attribute_sale
 from .utterances import Utterance
 
 
 def _fmt_hms(ms: int, tz: ZoneInfo) -> str:
     return datetime.fromtimestamp(ms / 1000.0, tz=tz).strftime("%H:%M:%S")
+
+
+def _display_label(u: Utterance, identity: IdentityMap | None) -> str:
+    """Display-лейбл реплики: имя продавца ТОЛЬКО для CONFIRMED
+    (session_seq, block_seq, speaker_id); иначе — технический лейбл.
+
+    v2-multi: имя конкретного продавца именно этого speaker ID в данном
+    блоке (в диалоге могут быть реплики разных подтверждённых продавцов).
+    Подтверждён, но имя неизвестно (эталон без имени) — технический ID +
+    пометка. Технический ID нигде не заменяется — имя только в отчёте."""
+    if identity is not None and identity.is_confirmed(
+            u.session_seq, u.block_seq, u.speaker_id):
+        name = identity.seller_name_of(u.session_seq, u.block_seq,
+                                       u.speaker_id)
+        if name:
+            return name
+        return f"{u.speaker_label} (подтв. продавец, имя неизвестно)"
+    return u.speaker_label
+
+
+def _speaker_identity_detail(seg_utes: list[Utterance],
+                             identity: IdentityMap | None) -> list[dict]:
+    """Трассировка: какие (session, block, speaker_id) в dialog и их статусы."""
+    if identity is None:
+        return []
+    out = []
+    seen: set[tuple] = set()
+    for u in seg_utes:
+        if u.speaker_id == 0:
+            continue
+        key = (u.session_seq, u.block_seq, u.speaker_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        v = identity.verdict(*key)
+        out.append({
+            "session_seq": key[0], "block_seq": key[1], "speaker_id": key[2],
+            "status": v.status if v else "NOT_EVALUATED",
+            "similarity": v.similarity if v else None,
+            "seller_id": (v.seller_id if v else None),
+            "scores": (v.scores if v else None),
+            "selected_segment": v.selected_segment if v else None,
+            "reason": v.reason if v else (identity.disabled_reason or ""),
+        })
+    return out
 
 
 def build_result(
@@ -32,8 +78,14 @@ def build_result(
     llm_host: str,
     llm_model: str,
     params: dict,
+    identity: IdentityMap | None = None,
 ) -> dict:
-    """Собирает итоговую структуру (схема — в WORK_PROGRESS.md §4)."""
+    """Собирает итоговую структуру (схема — в WORK_PROGRESS.md §4).
+
+    ``identity`` — карта seller identity (может быть None/отключена).
+    Технический ``speakers`` не меняется; добавляются display-лейблы
+    (``speakers_display``), трассировка (``speaker_identity``) и
+    атрибуция продажи (``sale_attribution``) + split sales."""
     utes = [item[1] for item in stream if item[0] == "utterance"]
     utte_by_idx = {u.idx: u for u in utes}
     stats = {
@@ -48,12 +100,22 @@ def build_result(
     dialogs = []
     non_dialog = []
     covered = 0
+    dlg_no = 0
     for i, seg in enumerate(segs):
         u_start = utte_by_idx[seg.start]
         u_end = utte_by_idx[seg.end]
         covered += seg.span
+        if seg.type == "dialog":
+            # Сквозная нумерация dialog'ов: d01..dNN по хронологии,
+            # non-dialog-сегменты (employee/background/unknown) номера НЕ
+            # расходуют. Идентификатор non-dialog — позиция в полном
+            # списке сегментов (x-префикс).
+            dlg_no += 1
+            seg_id = f"d{dlg_no:02d}"
+        else:
+            seg_id = f"x{i + 1:02d}"
         base = {
-            "id": f"{'d' if seg.type == 'dialog' else 'x'}{i + 1:02d}",
+            "id": seg_id,
             "start_ms": u_start.start_ms,
             "end_ms": u_end.end_ms,
             "start_at": _fmt_hms(u_start.start_ms, tz),
@@ -73,10 +135,17 @@ def build_result(
             for u in seg_utes:
                 by_spk[u.speaker_label] = by_spk.get(u.speaker_label, 0) + u.n_words
             speakers = {k: round(v / total_w, 3) for k, v in sorted(by_spk.items(), key=lambda kv: -kv[1])}
+            # display-лейблы: имя продавца только для CONFIRMED-реплик
+            disp_by: dict[str, int] = {}
+            for u in seg_utes:
+                lbl = _display_label(u, identity)
+                disp_by[lbl] = disp_by.get(lbl, 0) + u.n_words
+            speakers_display = {k: round(v / total_w, 3)
+                                for k, v in sorted(disp_by.items(), key=lambda kv: -kv[1])}
             dialogs.append(
                 {
                     **base,
-                    "dialog_id": f"d{i + 1:02d}",
+                    "dialog_id": seg_id,
                     "role": seg.role,
                     "mission": seg.mission,
                     "dialog_type": MISSION_TO_DIALOG_TYPE_LOCAL.get(seg.mission or "", "other"),
@@ -85,6 +154,11 @@ def build_result(
                     "class_confidence": seg.class_confidence,
                     "class_reason": seg.class_reason,
                     "speakers": speakers,
+                    "speakers_display": speakers_display,
+                    "speaker_identity": _speaker_identity_detail(seg_utes, identity),
+                    "sale_attribution": (attribute_sale(seg_utes, identity)
+                                         if seg.is_sale
+                                         else {"allowed": False, "reason": "not_a_sale"}),
                     "n_utterances": len(seg_utes),
                     "text_len": sum(len(u.text) for u in seg_utes),
                 }
@@ -101,6 +175,38 @@ def build_result(
         "index_range": [all_first, all_last],
     }
 
+    # Split продаж: attributed (доказанная связь события продажи с голосом
+    # продавца — R1; payment anchor: спикер в момент оплаты) / unattributed
+    # (сохраняются, из статистики продавца исключены; не угадываем).
+    attributed = [d["dialog_id"] for d in dialogs
+                  if d["is_sale"] and d["sale_attribution"]["allowed"]]
+    unattributed = [d["dialog_id"] for d in dialogs
+                    if d["is_sale"] and not d["sale_attribution"]["allowed"]]
+    # Per-seller статистика: продажи атрибутированы КОНКРЕТНОМУ продавцу
+    # (sale_seller_id); payment anchor — отдельная строка (имя неизвестно).
+    per_seller: dict[str, dict] = {}
+    for d in dialogs:
+        if not d["is_sale"]:
+            continue
+        a = d["sale_attribution"]
+        if not a["allowed"]:
+            continue
+        key = a.get("sale_seller_id") or "payment_anchor"
+        e = per_seller.setdefault(key, {
+            "seller_id": a.get("sale_seller_id"),
+            "seller_name": a.get("seller_name"),
+            "attributed_sales": [],
+            "attributed_count": 0,
+        })
+        e["attributed_sales"].append(d["dialog_id"])
+        e["attributed_count"] += 1
+    sales_split = {
+        "attributed": attributed,
+        "unattributed": unattributed,
+        "attributed_count": len(attributed),
+        "unattributed_count": len(unattributed),
+        "per_seller": per_seller,
+    }
     return {
         "meta": {
             "source_file": day.source_path,
@@ -116,12 +222,15 @@ def build_result(
             "chunk_count": metrics.segmentation_chunks,
             "n_llm_calls": metrics.n_llm_calls,
             "duration_s": round(metrics.duration_s, 1),
+            "seller_identity": identity.to_meta() if identity is not None
+            else {"enabled": False, "disabled_reason": "стадия не выполнялась"},
         },
         "utterance_stats": stats,
         "dialogs": dialogs,
         "non_dialog": non_dialog,
         "coverage": coverage,
         "metrics": metrics.as_dict(),
+        "sales_split": sales_split,
     }
 
 
@@ -159,8 +268,21 @@ def write_xlsx(
     out_path: Path,
     tz: ZoneInfo,
     gaps: list[dict] | None = None,
+    identity: IdentityMap | None = None,
 ) -> None:
-    """XLSX со sheet 'report' (колонки 1-в-1 со старым final-отчётом + доп.)."""
+    """XLSX со sheet 'report' (колонки 1-в-1 со старым final-отчётом + доп.).
+
+    v2-multi (2026-12-17):
+    ``seller_id`` («Продавец») — подтверждённый автор ЭТОЙ конкретной
+    продажи (sale_attribution R1 / payment anchor); для is_sale-строк без
+    доказанной связи — ``UNATTRIBUTED``; для не-sale-строк пусто.
+    ``speakers_display`` — display-лейблы реплик: имя конкретного продавца
+    только для CONFIRMED-реплик этого speaker ID (в диалоге может быть
+    несколько разных подтверждённых продавцов), остальные — техническими
+    ID (S1, S?, …).
+    ``sale_seller_id`` / ``sale_seller_name`` — seller_id и имя автора
+    продажи (None/пусто, если UNATTRIBUTED; у payment anchor seller_id
+    отсутствует — имя неизвестно)."""
     from openpyxl import Workbook
 
     gaps = gaps or []
@@ -196,6 +318,15 @@ def write_xlsx(
         "class_confidence",
         "speakers",
         "utterance_range",
+        # seller identity (2026-12-16): technical-лейблы выше не меняются,
+        # имя продавца — только display label и только при CONFIRMED:
+        "speakers_display",
+        "sale_attribution_allowed",
+        "sale_attribution_reason",
+        "sale_event_anchor",
+        # v2-multi (2026-12-17): конкретный автор ЭТОЙ продажи
+        "sale_seller_id",
+        "sale_seller_name",
     ]
     ws.append(header)
     client_no = 0
@@ -212,12 +343,33 @@ def write_xlsx(
         for u in seg_utes:
             by_spk[u.speaker_label] = by_spk.get(u.speaker_label, 0) + u.n_words
         speakers = "; ".join(f"{k}:{100.0 * v / total_w:.0f}%" for k, v in sorted(by_spk.items(), key=lambda kv: -kv[1]))
+        disp_by: dict[str, int] = {}
+        for u in seg_utes:
+            lbl = _display_label(u, identity)
+            disp_by[lbl] = disp_by.get(lbl, 0) + u.n_words
+        speakers_display = "; ".join(
+            f"{k}:{100.0 * v / total_w:.0f}%" for k, v in sorted(disp_by.items(), key=lambda kv: -kv[1]))
+        d = result["dialogs"][client_no - 1] if client_no - 1 < len(result["dialogs"]) else {}
+        attribution = d.get("sale_attribution") or {"allowed": False, "reason": "n/a"}
+        anchor = attribution.get("anchor") or {}
+        # «Продавец» (seller_id): подтверждённый автор ЭТОЙ конкретной
+        # продажи (sale_attribution R1 / payment anchor). Не-sale — пусто;
+        # is_sale без доказанной связи — UNATTRIBUTED (не угадываем:
+        # наличие CONFIRMED-реплики в dialog авторством не является).
+        if seg.is_sale:
+            if attribution.get("allowed"):
+                row_seller = (attribution.get("seller_name")
+                              or "(имя неизвестно, личность подтверждена голосом)")
+            else:
+                row_seller = "UNATTRIBUTED"
+        else:
+            row_seller = None
         session_ids = sorted({u.session_seq for u in seg_utes})
         seg_gaps = _gaps_in_range(gaps, u_start.start_ms, u_end.end_ms)
         ws.append(
             [
                 result["meta"]["store31"],
-                None,  # seller_id: в daily-JSON нет авторизованного консультанта (состояние приложения)
+                row_seller,
                 f"client_{client_no}",
                 text[:8000],
                 _dialog_type(seg.mission),
@@ -242,6 +394,16 @@ def write_xlsx(
                 seg.class_confidence,
                 speakers,
                 f"{seg.start}..{seg.end}",
+                speakers_display,
+                bool(attribution.get("allowed")),
+                attribution.get("reason"),
+                (f"{anchor.get('pattern')}@{anchor.get('idx')}" if anchor else None),
+                # v2-multi: конкретный автор ЭТОЙ продажи (None, если не
+                # is_sale или UNATTRIBUTED; payment anchor — seller_id отсутствует)
+                (attribution.get("sale_seller_id")
+                 if (seg.is_sale and attribution.get("allowed")) else None),
+                (attribution.get("seller_name")
+                 if (seg.is_sale and attribution.get("allowed")) else None),
             ]
         )
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -95,8 +95,11 @@ def _norm_tokens(name: str) -> list[str]:
 
 def _common_substring_len(a: str, b: str) -> int:
     """Длина наибольшего общего подстрока-блока (для устойчивости к обрезкам)."""
-    a = re.sub(r"[^a-zа-яё0-9]", " ", str(a).lower())
-    b = re.sub(r"[^a-zа-яё0-9]", " ", str(b).lower())
+    # Collapse whitespace: 1С-выгрузки дают двойные пробелы
+    # ("г.Армавир  ул.Советской Армии, 378"), которые иначе рвут общий блок
+    # и ставят на равный счёт "_37" и "_17" (несостоявшийся tie-break).
+    a = re.sub(r"\s+", " ", re.sub(r"[^a-zа-яё0-9]+", " ", str(a).lower()))
+    b = re.sub(r"\s+", " ", re.sub(r"[^a-zа-яё0-9]+", " ", str(b).lower()))
     best = 0
     for i in range(len(a)):
         for j in range(len(b)):
@@ -197,15 +200,19 @@ def load_sales_ground_truth(
     colmap = {}
     for c in df.columns:
         colmap[str(c).strip().lower()] = c
-    store_col = colmap.get("магазин")
+    # Формат A: Магазин/Дата/Документ/ВидОперации (напр. 27.08 GT).
+    # Формат B: Дата/Склад/ВидОперации/Ответственный (напр. 1C 09.12/10.12) —
+    # без колонки "Документ" (doc_id остаётся порядковым).
+    store_col = colmap.get("магазин") or colmap.get("склад")
     date_col = colmap.get("дата")
-    doc_col = colmap.get("документ")
+    doc_col = colmap.get("документ")  # optional
     op_col = colmap.get("видоперации") or colmap.get("вид операции") or colmap.get("op_kind")
 
     if not (store_col and date_col and op_col):
         raise ValueError(
             f"sales ground-truth file: required columns not found. "
-            f"Got: {list(df.columns)}; need columns 'Магазин','Дата','Документ','ВидОперации'"
+            f"Got: {list(df.columns)}; need ('Магазин' или 'Склад'), 'Дата', 'ВидОперации'"
+            f" ('Документ' — опционально)"
         )
 
     # day по умолчанию — сегодня (запускать в день анализа); можно передать явно.
@@ -216,7 +223,7 @@ def load_sales_ground_truth(
     for i, rec in df.iterrows():
         store_raw = str(rec[store_col] or "").strip()
         sale_time = _parse_sale_time(rec[date_col], day)
-        doc_raw = str(rec[doc_col] or "").strip()
+        doc_raw = str(rec[doc_col] or "").strip() if doc_col is not None else ""
         op_kind = str(rec[op_col] or "").strip()
         if not store_raw or sale_time is None:
             # пропускаем строки без минимальных данных (но фиксируем)

@@ -10,11 +10,16 @@ Dialog «кандидат» для GT-строки, если start−TOL <= ан
 Инструмент даёт ТОЛЬКО кандидатов; решение о дублях GT-строк (1 визит =
 2 строки), неоднозначных совпадениях и «лишних» dialog — вручную, по отчёту.
 
+Дополнительный GT-канал — выгрузка 1C (`--gt-1c`, файл «1C DD.MM.YYYY.xlsx»
+с колонками Дата/Склад/ВидОперации/Ответственный): пост-хок проверка
+is_sale по фактическим операциям магазина (recall продаж, FP is_sale).
+1C — ТОЛЬКО канал проверки после прогона, никогда не вход в LLM-конвейер.
+
 Запуск:
   python3 -m offline_analysis_with_diarization.gt_compare \
       --result offline_analysis_with_diarization/output/<run>/result.json \
       --gt "history_data/минводы московская 06.12.2026.xlsx" \
-      [--tol-min 3] [--out report.md]
+      [--gt-1c "history_data/1C 09.12.2026.xlsx"] [--tol-min 3] [--out report.md]
 """
 from __future__ import annotations
 
@@ -122,6 +127,138 @@ def load_gt_rows(gt_path: Path, run_date: str) -> list[dict]:
     return rows
 
 
+def _norm_store(name: str) -> str:
+    import re
+    return re.sub(r"[^0-9a-zа-яё]", "", str(name).lower())
+
+
+def load_1c_rows(path: Path, run_date: str, store: str) -> list[dict]:
+    """1C xlsx (Дата/Склад/ВидОперации/Ответственный) → строки магазина.
+
+    1C — ТОЛЬКО пост-хок GT-канал; никогда не вход в LLM-конвейер."""
+    raw = path.read_bytes()
+    wb = _load_workbook_bytes(raw)
+    ws = wb.worksheets[0]
+    day = datetime.strptime(run_date, "%Y-%m-%d")
+    hdr_row, colmap = None, {}
+    for r in range(1, min(ws.max_row, 20) + 1):
+        vals = [str(ws.cell(row=r, column=c).value or "").strip()
+                for c in range(1, ws.max_column + 1)]
+        if "Дата" in vals and "Склад" in vals:
+            hdr_row = r
+            for c, v in enumerate(vals, start=1):
+                colmap[v] = c
+            break
+    if hdr_row is None:
+        raise ValueError(f"заголовок 1C не найден: {path}")
+    want = _norm_store(store)
+    rows = []
+    for r in range(hdr_row + 1, ws.max_row + 1):
+        def cell(key):
+            return ws.cell(row=r, column=colmap[key]).value if key in colmap else None
+        if _norm_store(str(cell("Склад") or "")) != want:
+            continue
+        t = _parse_dt(cell("Дата"), day)
+        if t is None:
+            continue
+        rows.append({
+            "id": f"1C{len(rows)+1:02d}",
+            "time": t,
+            "type": str(cell("ВидОперации") or "").strip(),
+            "resp": str(cell("Ответственный") or "").strip(),
+        })
+    rows.sort(key=lambda x: x["time"])
+    return rows
+
+
+def _section_1c(path_s: str, result_path: Path, run_date: str,
+                dialogs: list[dict], tol: timedelta) -> str:
+    meta = json.loads(result_path.read_text(encoding="utf-8")).get("meta", {})
+    store = meta.get("store", "")
+    rows = load_1c_rows(Path(path_s), run_date, store)
+
+    def nearest_isale(t: datetime):
+        best, bd = None, None
+        for s in dialogs:
+            if not s["is_sale"]:
+                continue
+            d = ((t - s["end"]).total_seconds() if t >= s["end"]
+                 else (s["start"] - t).total_seconds())
+            if bd is None or d < bd:
+                best, bd = s, d
+        return best, bd
+
+    L = ["", f"## 1C (post-hoc): {path_s} (магазин: {store or '—'}, {len(rows)} строк)"]
+    if not rows:
+        L.append("В 1C-файле нет строк для этого магазина!")
+        return "\n".join(L)
+    L += ["", "| 1C | время | операция | ответственный | покрыт диалогом | is_sale |",
+          "|----|------|-----------|---------------|-----------------|---------|"]
+    n_sale = n_cov = n_isale = 0
+    missed = []
+    for c in rows:
+        cands = [s for s in dialogs
+                 if s["start"] - tol <= c["time"] <= s["end"] + tol]
+        cov = ", ".join(s["id"] for s in cands) or "—"
+        has_sale = any(s["is_sale"] for s in cands)
+        isale = ("✓" if has_sale else "✗") if cands else "—"
+        if "ПРОДАЖА" in c["type"]:
+            n_sale += 1
+            if cands:
+                n_cov += 1
+                if has_sale:
+                    n_isale += 1
+                else:
+                    missed.append(c)
+            else:
+                missed.append(c)
+        L.append(f"| {c['id']} | {c['time'].strftime('%H:%M:%S')} | {c['type']} "
+                 f"| {c['resp']} | {cov} | {isale} |")
+    L += ["", f"1C-продажи: {n_sale} | покрыты диалогом: {n_cov} "
+             f"| с is_sale: {n_isale}",
+          "(кандидаты — диалоги в окне ±tol; сдвиг времени 1C относительно "
+          "фактической оплаты виден в списке ниже)"]
+    if missed:
+        L.append("1C-продажи без is_sale-кандидата (требуют разбора):")
+        for c in missed:
+            cands = [s for s in dialogs
+                     if s["start"] - tol <= c["time"] <= s["end"] + tol]
+            if cands:
+                s0 = cands[0]
+                note = (f"только диалог(и) без is_sale: "
+                        f"{', '.join(s['id'] for s in cands)} "
+                        f"(напр. {s0['id']} {s0['start'].strftime('%H:%M:%S')}–"
+                        f"{s0['end'].strftime('%H:%M:%S')} "
+                        f"{s0['mission'] or '—'})")
+            else:
+                note = "нет диалога в окне ±tol"
+            s2, d2 = nearest_isale(c["time"])
+            if s2:
+                note += (f"; ближайший is_sale: {s2['id']} "
+                         f"({s2['start'].strftime('%H:%M:%S')}–{s2['end'].strftime('%H:%M:%S')}) "
+                         f"Δ={int(d2 // 60)}мин")
+            L.append(f"  - {c['time'].strftime('%H:%M:%S')} ({c['resp']}): {note}")
+    sale_t = [c["time"] for c in rows if "ПРОДАЖА" in c["type"]]
+    fp = []
+    for s in dialogs:
+        if s["is_sale"] and not any(s["start"] - tol <= t <= s["end"] + tol
+                                    for t in sale_t):
+            best, bd = None, None
+            for t in (c["time"] for c in rows):
+                d = ((t - s["end"]).total_seconds() if t >= s["end"]
+                     else (s["start"] - t).total_seconds())
+                if bd is None or d < bd:
+                    best, bd = t, d
+            fp.append((s, best, bd))
+    if fp:
+        L.append("is_sale без 1C-ПРОДАЖИ в окне (кандидат FP или сдвиг времени 1C):")
+        for s, best, bd in fp:
+            L.append(f"  - {s['id']} ({s['start'].strftime('%H:%M:%S')}–{s['end'].strftime('%H:%M:%S')})"
+                     + (f"; ближайший 1C: {best.strftime('%H:%M:%S')} Δ={int(bd // 60)}мин"
+                        if best else ""))
+    return "\n".join(L)
+
+
 def load_dialogs(result_path: Path, run_date: str) -> list[dict]:
     day = datetime.strptime(run_date, "%Y-%m-%d")
     d = json.loads(result_path.read_text(encoding="utf-8"))
@@ -153,27 +290,36 @@ def candidates(d: dict, dialogs: list[dict], tol: timedelta) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="GT vs result.json candidates")
     ap.add_argument("--result", required=True)
-    ap.add_argument("--gt", required=True)
+    ap.add_argument("--gt", default=None,
+                    help="GT xlsx (ручной формат); можно опустить, если задан --gt-1c")
+    ap.add_argument("--gt-1c", default=None,
+                    help="1C xlsx (Дата/Склад/ВидОперации/Ответственный) — пост-хок проверка")
     ap.add_argument("--date", required=True, help="дата прогона YYYY-MM-DD")
     ap.add_argument("--tol-min", type=float, default=3.0)
     ap.add_argument("--out", default=None, help="markdown-отчёт (иначе stdout)")
     args = ap.parse_args(argv)
+    if not args.gt and not args.gt_1c:
+        ap.error("нужен --gt и/или --gt-1c")
     tol = timedelta(minutes=args.tol_min)
 
     result_path = Path(args.result)
     run_date = args.date
-    rows = load_gt_rows(Path(args.gt), run_date)
+    rows = load_gt_rows(Path(args.gt), run_date) if args.gt else []
     dialogs = load_dialogs(result_path, run_date)
 
-    lines = [
-        f"# GT-candidates: {result_path.parent.name}",
-        f"GT: {args.gt} ({len(rows)} строк) | tol=±{args.tol_min}мин",
+    lines = [f"# GT-candidates: {result_path.parent.name}"]
+    if args.gt:
+        lines.append(f"GT: {args.gt} ({len(rows)} строк) | tol=±{args.tol_min}мин")
+    lines += [
         f"Dialogs: {len(dialogs)} (is_sale=true: "
         f"{sum(1 for s in dialogs if s['is_sale'])})",
         "",
-        "| GT | анкор | миссия(GT) | GT-результат | кандидаты | ",
-        "|----|-------|------------|--------------|-----------|",
     ]
+    if rows:
+        lines += [
+            "| GT | анкор | миссия(GT) | GT-результат | кандидаты | ",
+            "|----|-------|------------|--------------|-----------|",
+        ]
     n_matched = 0
     for d in rows:
         anchor = d["buy"] or d["view"]
@@ -189,15 +335,18 @@ def main(argv: list[str] | None = None) -> int:
             f"{'(покупка)' if d['buy'] else ''} | {mission} "
             f"| {d['result'][:30] or '—'} | {', '.join(cand)} |"
         )
-    used = set()
-    for d in rows:
-        used.update(candidates(d, dialogs, tol))
-    extra = [s["id"] for s in dialogs if s["id"] not in used]
-    lines += [
-        "",
-        f"Соответствие: {n_matched}/{len(rows)} GT-строк нашли кандидата(ов).",
-        f"Dialog без GT-кандидата: {', '.join(extra) or '—'}",
-    ]
+    if rows:
+        used = set()
+        for d in rows:
+            used.update(candidates(d, dialogs, tol))
+        extra = [s["id"] for s in dialogs if s["id"] not in used]
+        lines += [
+            "",
+            f"Соответствие: {n_matched}/{len(rows)} GT-строк нашли кандидата(ов).",
+            f"Dialog без GT-кандидата: {', '.join(extra) or '—'}",
+        ]
+    if args.gt_1c:
+        lines.append(_section_1c(args.gt_1c, result_path, run_date, dialogs, tol))
     text = "\n".join(lines)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

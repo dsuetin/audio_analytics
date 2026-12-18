@@ -134,10 +134,11 @@ def groups_for_range(groups: list[list[tuple]], first: int, last: int) -> list[l
     return out
 
 
-def render_range(groups: list[list[tuple]], first: int, last: int, tz: ZoneInfo) -> list[str]:
+def render_range(groups: list[list[tuple]], first: int, last: int, tz: ZoneInfo,
+                 identity=None) -> list[str]:
     lines: list[str] = []
     for g in groups_for_range(groups, first, last):
-        lines.extend(render_lines(g, tz))
+        lines.extend(render_lines(g, tz, identity=identity))
     return lines
 
 
@@ -320,6 +321,7 @@ def segment_stream(
     tz: ZoneInfo,
     metrics: PipelineMetrics,
     target_tokens: int = config.TARGET_CHUNK_TOKENS,
+    identity=None,
 ) -> list[Seg]:
     utes = utterances_of(stream)
     if not utes:
@@ -332,7 +334,7 @@ def segment_stream(
     for i, chunk in enumerate(chunks, start=1):
         chunk_utes = [it[1] for it in chunk if it[0] == "utterance"]
         c_first, c_last = chunk_utes[0].idx, chunk_utes[-1].idx
-        lines = render_lines(chunk, tz)
+        lines = render_lines(chunk, tz, identity=identity)
         user = build_segmentation_user_prompt(
             day.store, lines, c_first, c_last, chunk_index=i, chunk_count=len(chunks)
         )
@@ -361,6 +363,7 @@ def resegment_long(
     metrics: PipelineMetrics,
     review_sec: int = REVIEW_LONG_SEC,
     very_long_sec: int = VERY_LONG_SEC,
+    identity=None,
 ) -> list[Seg]:
     utte_by_idx = {u.idx: u for u in utes}
     out: list[Seg] = []
@@ -371,7 +374,7 @@ def resegment_long(
         u_start = utte_by_idx[seg.start]
         u_end = utte_by_idx[seg.end]
         dur_s = (u_end.end_ms - u_start.start_ms) / 1000.0
-        lines = render_range(groups, seg.start, seg.end, tz)
+        lines = render_range(groups, seg.start, seg.end, tz, identity=identity)
         greet_n, end_n, greet_pos, end_pos = count_client_marks(lines)
         is_very_long = dur_s >= very_long_sec
         forced = greet_n >= 2
@@ -418,6 +421,7 @@ def merge_adjacent(
     tz: ZoneInfo,
     metrics: PipelineMetrics,
     gap_sec: float = MERGE_GAP_SEC,
+    identity=None,
 ) -> list[Seg]:
     utte_by_idx = {u.idx: u for u in utes}
 
@@ -427,7 +431,7 @@ def merge_adjacent(
         return max(0.0, (u_b_start - u_a_end) / 1000.0)
 
     def segment_text(seg: Seg) -> str:
-        lines = render_range(groups, seg.start, seg.end, tz)
+        lines = render_range(groups, seg.start, seg.end, tz, identity=identity)
         return "\n".join(l for l in lines if not l.startswith("["))
 
     changed = True
@@ -446,8 +450,8 @@ def merge_adjacent(
                     limit = max(limit, MERGE_GAP_BOOST_SEC)
                 if gap <= limit:
                     metrics.merge_pairs_checked += 1
-                    lines1 = render_range(groups, a.start, a.end, tz)
-                    lines2 = render_range(groups, b.start, b.end, tz)
+                    lines1 = render_range(groups, a.start, a.end, tz, identity=identity)
+                    lines2 = render_range(groups, b.start, b.end, tz, identity=identity)
                     user = build_merge_user_prompt(lines1, lines2, gap)
                     res = llm_call(client, metrics, MERGE_SYSTEM_PROMPT, user,
                                    f"merge {a.start}-{a.end} + {b.start}-{b.end} (gap={gap:.0f}с)")
@@ -480,6 +484,7 @@ def rescan_nondialog(
     tz: ZoneInfo,
     metrics: PipelineMetrics,
     min_sec: float = RESCAN_MIN_SEC,
+    identity=None,
 ) -> list[Seg]:
     utte_by_idx = {u.idx: u for u in utes}
     out: list[Seg] = []
@@ -494,7 +499,7 @@ def rescan_nondialog(
             out.append(seg)
             continue
         metrics.rescan_blocks += 1
-        lines = render_range(groups, seg.start, seg.end, tz)
+        lines = render_range(groups, seg.start, seg.end, tz, identity=identity)
         user = build_rescan_nondialog_prompt(
             day.store, lines, seg.start, seg.end,
             original_type=seg.type,
@@ -545,13 +550,14 @@ def classify_dialogs(
     segs: list[Seg],
     tz: ZoneInfo,
     metrics: PipelineMetrics,
+    identity=None,
 ) -> list[Seg]:
     utte_by_idx = {u.idx: u for u in utes}
     for seg in segs:
         if seg.type != "dialog":
             continue
         seg_utes = [u for u in utes if seg.start <= u.idx <= seg.end]
-        lines = render_range(groups, seg.start, seg.end, tz)
+        lines = render_range(groups, seg.start, seg.end, tz, identity=identity)
         session_ids = sorted({u.session_seq for u in seg_utes})
         user = build_classification_user_prompt(
             day.store, lines, speaker_context(seg_utes), session_ids
@@ -585,28 +591,39 @@ def run_pipeline(
     do_resplit: bool = True,
     do_merge: bool = True,
     do_rescan: bool = True,
+    identity=None,
 ) -> dict:
     t0 = time.time()
     metrics = PipelineMetrics()
     utes = utterances_of(stream)
     groups = build_groups(stream)
 
+    # identity (2026-12-17, v2-multi): считается ДО LLM и передаётся во ВСЕ
+    # шаги — CONFIRMED-реплики подтверждённых продавцов (их может быть
+    # несколько разных) помечаются [S?✓].
+    if identity is not None and identity.enabled:
+        n_marked = sum(1 for u in utes if identity.is_confirmed(
+            u.session_seq, u.block_seq, u.speaker_id))
+        print(f"[pipeline] identity: ON, CONFIRMED-реплик продавца (помечено [S?✓])={n_marked}")
+    else:
+        print("[pipeline] identity: OFF (пометка [S?✓] не применяется)")
+
     print(f"[pipeline] сегментация: {len(utes)} реплик, store={day.store31}, date={day.date}")
-    segs = segment_stream(client, day, stream, tz, metrics)
+    segs = segment_stream(client, day, stream, tz, metrics, identity=identity)
     n_dialog = sum(1 for s in segs if s.type == "dialog")
     print(f"[pipeline] после сегментации: {len(segs)} сегментов (dialog={n_dialog})")
 
     if do_resplit:
-        segs = resegment_long(client, day, groups, utes, segs, tz, metrics)
+        segs = resegment_long(client, day, groups, utes, segs, tz, metrics, identity=identity)
         print(f"[pipeline] re-split: кандидатов={metrics.resplit_candidates}, разбито={metrics.resplit_done}")
     if do_merge:
-        segs = merge_adjacent(client, day, groups, utes, segs, tz, metrics)
+        segs = merge_adjacent(client, day, groups, utes, segs, tz, metrics, identity=identity)
         print(f"[pipeline] merge: пар проверено={metrics.merge_pairs_checked}, объединено={metrics.merge_done}")
     if do_rescan:
-        segs = rescan_nondialog(client, day, groups, utes, segs, tz, metrics)
+        segs = rescan_nondialog(client, day, groups, utes, segs, tz, metrics, identity=identity)
         print(f"[pipeline] rescan: блоков={metrics.rescan_blocks}, найдено dialog={metrics.rescan_found}")
 
-    segs = classify_dialogs(client, day, groups, utes, segs, tz, metrics)
+    segs = classify_dialogs(client, day, groups, utes, segs, tz, metrics, identity=identity)
     metrics.duration_s = time.time() - t0
 
     result = {
