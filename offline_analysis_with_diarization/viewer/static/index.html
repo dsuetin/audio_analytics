@@ -894,6 +894,15 @@
       min-width: 320px;
       max-width: 520px;
     }
+    /* OAWD: строка статуса seller identity (read-only, из result.json
+       версии) — под селектором версии отчёта */
+    .oad-identity-status {
+      font-size: 12px;
+      color: #374151;
+      margin: 4px 0 0 2px;
+    }
+    .oad-identity-status .oad-id-off { color: #9ca3af; }
+    .oad-identity-status .oad-id-on { color: #15803d; font-weight: 600; }
     .oad-ver-select:focus {
       outline: 2px solid #2563eb;
       outline-offset: 1px;
@@ -936,6 +945,10 @@
          <span class="oad-ver-label">Версия отчёта:</span>
          <select id="version-select" class="oad-ver-select"></select>
        </label>
+       <!-- OAWD: seller identity — статус выбранной версии (read-only;
+            данные: meta.seller_identity + sales_split из result.json).
+            В date-вью (без версии) строка скрыта. -->
+       <div id="identity-status" class="oad-identity-status" hidden></div>
 
       <div class="filters">
         <div>
@@ -1291,7 +1304,9 @@
             '</tr></thead><tbody>' +
             '<tr data-comment-key="' + commentKey + '" data-client="' + d.client_id + '">' +
               '<td>' + escapeHtml(d.store_id) + '</td>' +
-              '<td>' + sellerName + '</td>' +
+              // OAWD: консультант из seller identity (CONFIRMED-спикеры
+              // диалога); tooltip — атрибуция продажи (причина/якорь)
+              '<td' + (d.seller_note ? ' title="' + escapeHtml(d.seller_note) + '"' : '') + '>' + sellerName + '</td>' +
               '<td class="oad-num-cell" title="client_id: ' + escapeHtml(d.client_id) + '"><span class="oad-num">' + (i + 1) + '</span><span class="oad-vid">(' + escapeHtml(String(d.client_id).toUpperCase()) + ')</span></td>' +
               '<td>' + d.start_time + '</td>' +
               '<td>' + d.end_time + '</td>' +
@@ -1301,7 +1316,7 @@
               '<td style="width: 300px;">' +
                 '<input type="text" class="comment-input" placeholder="Добавить комментарий..." value="' + existingCommentEscaped + '" data-comment-key="' + commentKey + '" data-comment-version="' + escapeHtml(rowVer || '') + '" />' +
               '</td>' +
-                '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '" data-version="' + escapeHtml(rowVer || '') + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
+                '<td><div class="audio-controls" data-dialog-id="' + escapeHtml(dateStr + '-' + d.store_id + '-' + d.start_time + '-' + d.end_time) + '" data-date="' + escapeHtml(dateStr) + '" data-session-ids="' + escapeHtml(d.session_ids.join(",")) + '" data-store="' + escapeHtml(d.session_ids.length > 0 ? d.session_ids[0].split('-')[2] : d.store_id) + '" data-start="' + escapeHtml(d.start_time) + '" data-end="' + escapeHtml(d.end_time) + '" data-version="' + escapeHtml(rowVer || '') + '" data-client-id="' + escapeHtml(String(d.client_id)) + '"><button class="btn btn-playpause">▶ Play</button>' + PLAYER_EXTRA_HTML + '<div class="audio-progress"><span class="progress-time">00:00</span><input type="range" class="progress-slider" min="0" max="100" value="0"><span class="progress-duration">00:00</span></div></div></td>' +
             '</tr>' +
            '</tbody></table>';
        }
@@ -2874,6 +2889,16 @@
             && storeSelect.querySelector("[value='" + prev + "']")) {
           storeSelect.value = prev;
         }
+        // OAWD version-режим: версия = один прогон = одна дата + ОДИН
+        // магазин. Автовыбираем его, иначе storeSelect остаётся на
+        // «Все магазины» и кнопки «+ Добавить диалог» в таблице не
+        // рендерятся (на стенде 8000 магазин всегда выбран, поэтому
+        // кнопки там всегда видны). EMBED (панели /compare) — read-only,
+        // не трогаем.
+        if (currentVersion && !EMBED && data.stores.length === 1
+            && storeSelect.querySelector("[value='" + data.stores[0] + "']")) {
+          storeSelect.value = data.stores[0];
+        }
       })
       .catch(function(error) {
         showError("Не удалось загрузить список магазинов: " + error.message);
@@ -2918,6 +2943,31 @@
       });
   }
 
+  // OAWD: seller identity — строка статуса ВЫБРАННОЙ версии (read-only).
+  // Дата-вью (без версии) — данные /data не несут seller_identity → скрыто.
+  function renderIdentityStatus(si) {
+    var el = document.getElementById('identity-status');
+    if (!el) { return; }
+    if (!si || !si.present) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    var txt;
+    if (si.enabled) {
+      txt = '🎙 <span class="oad-id-on">Идентификация продавца: ВКЛ</span>' +
+        (si.algo ? ' · ' + escapeHtml(si.algo) : '') +
+        ' · эталон: ' + escapeHtml(si.reference_source || '—') +
+        ' (' + escapeHtml(si.reference_name || 'имя неизвестно') + ')' +
+        ' · продаж атрибутировано: ' + si.attributed + '/' + si.total_sales;
+    } else {
+      txt = '🎙 <span class="oad-id-off">Идентификация продавца: выкл</span>' +
+        (si.disabled_reason ? ' — ' + escapeHtml(si.disabled_reason) : '');
+    }
+    el.innerHTML = txt;
+    el.hidden = false;
+  }
+
   async function loadReportData() {
     var dateStr = dateSelect.value;
     if (!dateStr) return;
@@ -2951,6 +3001,7 @@
       dateStoreVersions = data.store_versions || {};
       updateReportXlsxLink();
       renderTable(data.dialogs);
+      renderIdentityStatus(data.seller_identity);
       // OAWD_API: страница готова (первая полная загрузка отчёта)
       if (!_pageReady) {
         _pageReady = true;
@@ -3717,6 +3768,10 @@
         : '/api/diar?start=' + encodeURIComponent(ds) +
           '&end=' + encodeURIComponent(de) +
           '&version=' + encodeURIComponent(diarVer);
+      // OAWD: id диалога — seller identity (маркер «· продавец ✓»
+      // на подтверждённых спикерах именно этого диалога)
+      var cidAttr = control.getAttribute('data-client-id') || '';
+      if (cidAttr) { url += '&client_id=' + encodeURIComponent(cidAttr); }
       var token = ++fetchToken;
       fetch(url).then(function (r) {
         if (!r.ok) { throw new Error('HTTP ' + r.status); }

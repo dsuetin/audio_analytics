@@ -6,7 +6,7 @@
     "store31": "г_Пятигорск_ул_Калинина_299",
     "date": "2026-12-09",
     "status": "finalized",
-    "generated_at": "2026-12-14T15:15:14.712247+00:00",
+    "generated_at": "2026-12-17T11:26:30.968618+00:00",
     "llm_host": "http://localhost:8081/v1",
     "llm_model": "/models/Qwen3.8-27B-UD-Q4_K_XL.gguf",
     "params": {
@@ -24,30 +24,2505 @@
         "merge": true,
         "rescan": true
       },
-      "prompt_version": "63b36f73e584ae27"
+      "seller_identity": {
+        "enabled": true,
+        "algo_version": "seller_identity/v1",
+        "prompt_mark": "✓"
+      }
     },
     "chunk_count": 7,
-    "n_llm_calls": 145,
-    "duration_s": 521.4,
-    "prompt_sha256": "63b36f73e584ae27d66d77c17d13cea6ab457d28a83e3629c6e0b83f25845b44"
+    "n_llm_calls": 159,
+    "duration_s": 1824.1,
+    "seller_identity": {
+      "algo_version": "seller_identity/v1",
+      "enabled": true,
+      "disabled_reason": null,
+      "seller_name": null,
+      "day_confirmed": false,
+      "reference": {
+        "source": "payment_anchor",
+        "note": "голосовой эталон недоступен — продавец определён по моменту оплаты (спикер фраз акта оплаты); имя неизвестно, атрибуция разрешена",
+        "voice_reference_error": "сегмент с фразой «Имя консультанта …» не найден в авторизационной сессии"
+      },
+      "model": null,
+      "params": {
+        "t_high": 0.65,
+        "t_low": 0.45,
+        "margin": 0.1,
+        "min_seg_sec": 0.0,
+        "min_seg_sec_fallback": 0.0,
+        "max_seg_sec": 60.0,
+        "ref_max_sec": 60.0,
+        "attribution_gap_ms": 10000,
+        "attribution_span_ms": 180000,
+        "payment_anchor_min": 3,
+        "payment_anchor_dominance": 2
+      },
+      "n_blocks": 13,
+      "n_entries": 82,
+      "entries_by_status": {
+        "UNKNOWN_SPEAKER": 70,
+        "CONFIRMED": 6,
+        "MANUAL_REVIEW": 6
+      },
+      "n_embed_calls": 0,
+      "entries": [
+        {
+          "session_seq": 1,
+          "block_seq": 1,
+          "speaker_id": 1,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796791346850,
+            "end_ms": 1796791353200,
+            "dur_ms": 6350,
+            "text": "Подскажи, пожалуйста, а вот я свой штрих-код пробил, и мне надо нажать кнопку Зарегистрироваться, чтобы я в СМИ не появи"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: в блоке нет фраз акта оплаты",
+          "n_segments_in_block": 29,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 1,
+          "speaker_id": 2,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796792400990,
+            "end_ms": 1796792404450,
+            "dur_ms": 3460,
+            "text": "фирма зарплаты не задерживает выплачивает все ровно и вовремя"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: в блоке нет фраз акта оплаты",
+          "n_segments_in_block": 43,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 1,
+          "speaker_id": 3,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796792451680,
+            "end_ms": 1796792452890,
+            "dur_ms": 1210,
+            "text": "крайне"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: в блоке нет фраз акта оплаты",
+          "n_segments_in_block": 2,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 2,
+          "speaker_id": 4,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796793813050,
+            "end_ms": 1796793817260,
+            "dur_ms": 4210,
+            "text": "из-за того, что периодически его заводите и не ездите нормально."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 141,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 2,
+          "speaker_id": 5,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796793852250,
+            "end_ms": 1796793856270,
+            "dur_ms": 4020,
+            "text": "потом в своей машине сниму а этот поставлена машина буду ездить на нее"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 197,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 2,
+          "speaker_id": 6,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796794737930,
+            "end_ms": 1796794744090,
+            "dur_ms": 6160,
+            "text": "блядь, они поднимают на вот это говно цену, блядь, в космос. 8950 ZX говно, блядь, пиздец."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 164,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 2,
+          "speaker_id": 7,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796794194780,
+            "end_ms": 1796794198580,
+            "dur_ms": 3800,
+            "text": "девятьсот восемнадцать, восемь тысяч семьсот шесть."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 16,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 2,
+          "speaker_id": 8,
+          "status": "CONFIRMED",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796796030300,
+            "end_ms": 1796796038420,
+            "dur_ms": 8120,
+            "text": "Я понимаю, что есть какие-то доработки по 1С, есть косяки, все это есть, это имеет место быть, и это может быть даже ник"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: 9 якоря(ов) акта оплаты (у второго 0); спикер в момент оплаты — продавец",
+          "n_segments_in_block": 587,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 2,
+          "speaker_id": 9,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796796497990,
+            "end_ms": 1796796502760,
+            "dur_ms": 4770,
+            "text": "я встретил клиента перед дверью говорю как и так давайте я вам расскажу как все товарошки"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 22,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 3,
+          "speaker_id": 10,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796797352450,
+            "end_ms": 1796797356210,
+            "dur_ms": 3760,
+            "text": "Я же не знаю, он почему-то в последнее время очень зарядку не берет."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 100,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 3,
+          "speaker_id": 11,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796798409590,
+            "end_ms": 1796798418130,
+            "dur_ms": 8540,
+            "text": "поставьте и стоит потому что смотрите он на единицу падает да он плотность поднял но если оставить его дальше на единице"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 198,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 3,
+          "speaker_id": 12,
+          "status": "CONFIRMED",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796797753230,
+            "end_ms": 1796797758730,
+            "dur_ms": 5500,
+            "text": "В течение 15 минут позвонит девушка с нашего колл-центра попросите оценить качество нашей работы."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: 4 якоря(ов) акта оплаты (у второго 1); спикер в момент оплаты — продавец",
+          "n_segments_in_block": 58,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 3,
+          "speaker_id": 13,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796798158310,
+            "end_ms": 1796798169390,
+            "dur_ms": 11080,
+            "text": "тебя штрафует на 750 тысяч рублей. Пиши в комментарии кодовое слово ККТ, собрала весь перечень изменений, которые тебя ж"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 2,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 3,
+          "speaker_id": 14,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796798405570,
+            "end_ms": 1796798409240,
+            "dur_ms": 3670,
+            "text": "но он сейчас на единице он у меня сразу на единицу"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 63,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 3,
+          "speaker_id": 15,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796799498580,
+            "end_ms": 1796799503360,
+            "dur_ms": 4780,
+            "text": "на большие расстояния у меня аккумулятор прекрасно жил соврать здесь у меня точно ответил"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 8,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 4,
+          "speaker_id": 16,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796803851520,
+            "end_ms": 1796803857590,
+            "dur_ms": 6070,
+            "text": "Есть вот такие вот 950, есть лампочки 10350."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 307,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 4,
+          "speaker_id": 17,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796803401690,
+            "end_ms": 1796803405800,
+            "dur_ms": 4110,
+            "text": "Нет. тогда надо поехать но я в принципе поеду сейчас все равно денег тоже с собой"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 221,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 4,
+          "speaker_id": 18,
+          "status": "MANUAL_REVIEW",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796803435550,
+            "end_ms": 1796803441280,
+            "dur_ms": 5730,
+            "text": "А те деньги, которые вы можете потратить на аккумулятор, там можете завтра как ежемесячный платеж внести"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: S18 — 2 якоря(ов), у второго 1; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "n_segments_in_block": 75,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 4,
+          "speaker_id": 19,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796802304310,
+            "end_ms": 1796802313360,
+            "dur_ms": 9050,
+            "text": "по бокам пушки и на бумаге это был непобедимый сухопутный крейсинг. И вот в августе 2015 года на полигон приехала комисс"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 9,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 4,
+          "speaker_id": 20,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796803466160,
+            "end_ms": 1796803469680,
+            "dur_ms": 3520,
+            "text": "так что нельзя с первого раза раздел что-то завести как там допустим"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 70,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 4,
+          "speaker_id": 21,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796803764160,
+            "end_ms": 1796803765300,
+            "dur_ms": 1140,
+            "text": "барку по этой момент."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 1,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 22,
+          "status": "CONFIRMED",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796806126180,
+            "end_ms": 1796806133550,
+            "dur_ms": 7370,
+            "text": "Если оформляется через фирму, через корподдел, с ними созваниваются, договариваются, деньги переводят, они говорят, в ка"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: 8 якоря(ов) акта оплаты (у второго 1); спикер в момент оплаты — продавец",
+          "n_segments_in_block": 509,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 23,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796804051740,
+            "end_ms": 1796804055760,
+            "dur_ms": 4020,
+            "text": "У меня у сосед это хороший, это сандеповский, у нас вкус."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 135,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 24,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796804590200,
+            "end_ms": 1796804595110,
+            "dur_ms": 4910,
+            "text": "800 за старый минус 520 6130"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 206,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 25,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796804456660,
+            "end_ms": 1796804461240,
+            "dur_ms": 4580,
+            "text": "раза день. Но я думаю, может потеплее, что там надо."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 50,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 26,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796804795310,
+            "end_ms": 1796804800090,
+            "dur_ms": 4780,
+            "text": "и все. А потом как-то это, ну, я даже не знаю сегодня, если справиться."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 123,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 27,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796807239730,
+            "end_ms": 1796807245370,
+            "dur_ms": 5640,
+            "text": "и очень доволен, обслуживается здесь. И я решил поехать, а сейчас ребята уже в старых нет."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 128,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 28,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796805679710,
+            "end_ms": 1796805686040,
+            "dur_ms": 6330,
+            "text": "начало еще генератор генератор я поменял аккумуляторы потом новый"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 197,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 5,
+          "speaker_id": 29,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796805909240,
+            "end_ms": 1796805915390,
+            "dur_ms": 6150,
+            "text": "а то какие же это индикатор судя по индикации на самом аккумуляторе получается что бывает вот"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 51,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 6,
+          "speaker_id": 30,
+          "status": "MANUAL_REVIEW",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796807751730,
+            "end_ms": 1796807758400,
+            "dur_ms": 6670,
+            "text": "вот этот получается тоже упущенный хотя в продаже есть но вернули ну не знаю может бы слово посчитают а ху знает"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: S30 — 9 якоря(ов), у второго 6; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "n_segments_in_block": 297,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 6,
+          "speaker_id": 31,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796809783260,
+            "end_ms": 1796809787460,
+            "dur_ms": 4200,
+            "text": "машине просто вас тоже снимает аккумулятор"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 123,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 6,
+          "speaker_id": 32,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796809299580,
+            "end_ms": 1796809308370,
+            "dur_ms": 8790,
+            "text": "спрос хороший. Я тогда под вас его зарезервирую, чтобы уж точно, если его захотят взять, я вам позвоню и спрошу. Хорошо?"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 6)",
+          "n_segments_in_block": 324,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 6,
+          "speaker_id": 33,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796809548340,
+            "end_ms": 1796809554380,
+            "dur_ms": 6040,
+            "text": "столица же молодая, новая. И рядом с жилье под темный приход, как вот в Москве у Газпрома приработали."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 107,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 6,
+          "speaker_id": 34,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796808592340,
+            "end_ms": 1796808595480,
+            "dur_ms": 3140,
+            "text": "машина стоит сокрытием двум грунта как он"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 60,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 6,
+          "speaker_id": 35,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796808721560,
+            "end_ms": 1796808723520,
+            "dur_ms": 1960,
+            "text": "а куда его ты бля там вот нешки"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 46,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 6,
+          "speaker_id": 36,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796809197720,
+            "end_ms": 1796809197900,
+            "dur_ms": 180,
+            "text": "года 4"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 1,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 37,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796812212370,
+            "end_ms": 1796812218520,
+            "dur_ms": 6150,
+            "text": "Проверяем генератор, стартер, как себя аккумулятор чувствует, заряжается, не заряжается. Если есть необходимость зарядит"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 6)",
+          "n_segments_in_block": 282,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 38,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796810291680,
+            "end_ms": 1796810293660,
+            "dur_ms": 1980,
+            "text": "Какой номер был? Что-то он нас хотел."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 26,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 39,
+          "status": "MANUAL_REVIEW",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796810745400,
+            "end_ms": 1796810752840,
+            "dur_ms": 7440,
+            "text": "периодически, вот заряд устройства, как говорили, вы у вас есть там 2-3 месяца. Или, может, даже к нам заехали на беспла"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: S39 — 9 якоря(ов), у второго 6; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "n_segments_in_block": 317,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 40,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796810683160,
+            "end_ms": 1796810688500,
+            "dur_ms": 5340,
+            "text": "скажи а помимо этого аккумулятора что еще посоветует подшили может еще"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 123,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 41,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796810825320,
+            "end_ms": 1796810829120,
+            "dur_ms": 3800,
+            "text": "Нет, это как вычеркнуть. Бежан давай отмет."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 100,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 42,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796811147510,
+            "end_ms": 1796811150220,
+            "dur_ms": 2710,
+            "text": "Это не я могу вам взять вот это."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 62,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 43,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796811671800,
+            "end_ms": 1796811678010,
+            "dur_ms": 6210,
+            "text": "вот есть 75, 70-й, 65. Но в нем любой из этих, кто расстановится у вас, сейчас 365."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 112,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 7,
+          "speaker_id": 44,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796813191860,
+            "end_ms": 1796813194600,
+            "dur_ms": 2740,
+            "text": "увидели большие. Нет,"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 47,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 45,
+          "status": "MANUAL_REVIEW",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796816670050,
+            "end_ms": 1796816678980,
+            "dur_ms": 8930,
+            "text": "бишь между пятеркой и семеркой ставим стрелочку, как только стрелочка упала вниз, батарея заряжена. Это самая простая. Н"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: S45 — 3 якоря(ов), у второго 2; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "n_segments_in_block": 414,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 46,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796814035460,
+            "end_ms": 1796814041150,
+            "dur_ms": 5690,
+            "text": "И каждый клиент, который покупает с какими-то приколами, то не заводится, то еще какой-нибудь этот геморрой."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 95,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 47,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796814399510,
+            "end_ms": 1796814403570,
+            "dur_ms": 4060,
+            "text": "ну тем более если пробеги небольшие часто запускаете двигатель"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 95,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 48,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796814447950,
+            "end_ms": 1796814452860,
+            "dur_ms": 4910,
+            "text": "у меня вот лежит ваш этот чек и прочее что я тут купил вас"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 2)",
+          "n_segments_in_block": 66,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 49,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796817311330,
+            "end_ms": 1796817318660,
+            "dur_ms": 7330,
+            "text": "и барашек им регулируйте силу тока ничего сложного нету здесь вентилятор защиты от перегрева то бишь зарядное свойство у"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 115,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 50,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796816498390,
+            "end_ms": 1796816505710,
+            "dur_ms": 7320,
+            "text": "значит нет второй раз значит я не вас звал два полтора года назад значит я не к вам обращал я уже не помню значит кому к"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 104,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 51,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796817186520,
+            "end_ms": 1796817189690,
+            "dur_ms": 3170,
+            "text": "Просто из-за того, что здесь воды сейчас очень много, она же сверху остается."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 3,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 8,
+          "speaker_id": 52,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796817221000,
+            "end_ms": 1796817222720,
+            "dur_ms": 1720,
+            "text": "уже прописал, да, что слетел?"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 8,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 53,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796817621770,
+            "end_ms": 1796817630280,
+            "dur_ms": 8510,
+            "text": "65-й не стоит вам ставить, она будет недозарядной. много, тогда можно поставить. У вас сколько? Пробег 225 километров в "
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 192,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 54,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796817580220,
+            "end_ms": 1796817585940,
+            "dur_ms": 5720,
+            "text": "бывает уставщик вы завозите а будет тоже"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 82,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 55,
+          "status": "CONFIRMED",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796820228490,
+            "end_ms": 1796820235340,
+            "dur_ms": 6850,
+            "text": "И дронов, и законов новых, и налогов новых, и, короче, людей зажимают со всех сторон. У меня куча..."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: 9 якоря(ов) акта оплаты (у второго 3); спикер в момент оплаты — продавец",
+          "n_segments_in_block": 276,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 56,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796818440700,
+            "end_ms": 1796818446780,
+            "dur_ms": 6080,
+            "text": "А что заводится нормально? Я говорю, вот я не придумал, вот у вас пошла коррозия, электролит уже розовый, ну розоватый т"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 3)",
+          "n_segments_in_block": 87,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 57,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796818069720,
+            "end_ms": 1796818073030,
+            "dur_ms": 3310,
+            "text": "you can have a variation for just like that sounds."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 19,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 58,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796819263400,
+            "end_ms": 1796819274200,
+            "dur_ms": 10800,
+            "text": "которые ни к чему не крепятся там какие-то крепления ничего не крепится запасные рисоры очень интересно тут вообще вот с"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 51,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 59,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796819938840,
+            "end_ms": 1796819944170,
+            "dur_ms": 5330,
+            "text": "когда долго садится, он быстрее портится, у меня со второй. Или она в тепле должна быть, особенно в холоде."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 97,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 9,
+          "speaker_id": 60,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796820054040,
+            "end_ms": 1796820056440,
+            "dur_ms": 2400,
+            "text": "фиг старта. выхватит"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 13,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 10,
+          "speaker_id": 61,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796821168870,
+            "end_ms": 1796821182800,
+            "dur_ms": 13930,
+            "text": "вот и также еще ваше внимание обращу в течение минут 15-20 позвонит девушка с нашего колл-центра звонок разовый не робот"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 5)",
+          "n_segments_in_block": 148,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 10,
+          "speaker_id": 62,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796821859760,
+            "end_ms": 1796821864570,
+            "dur_ms": 4810,
+            "text": "и мы как раз на совещании обсуждали тему что там типа вот знал рассрочек делаем еще что-то"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 97,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 10,
+          "speaker_id": 63,
+          "status": "MANUAL_REVIEW",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796821521950,
+            "end_ms": 1796821527800,
+            "dur_ms": 5850,
+            "text": "Знаешь, вот с одной стороны, ебать, какой хороший пацан, а с другой стороны стороны ебать мне кажется его наебать это пр"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: S63 — 9 якоря(ов), у второго 5; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "n_segments_in_block": 195,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 10,
+          "speaker_id": 64,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796824474840,
+            "end_ms": 1796824478500,
+            "dur_ms": 3660,
+            "text": "Смира и подходит забрал, да, а вот так вот так."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 5,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 10,
+          "speaker_id": 65,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796822098960,
+            "end_ms": 1796822107350,
+            "dur_ms": 8390,
+            "text": "450 минут 7,5 на 8 часов. У тебя есть 450 минут, это норма, сколько это сложно сделать. И у тебя у каждой детали есть вр"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 669,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 66,
+          "status": "CONFIRMED",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796826031610,
+            "end_ms": 1796826040770,
+            "dur_ms": 9160,
+            "text": "у нас сегодня клиентов до хера и все с какими-то приколами. То один матиз не заводится, с другого матиза еле оторвали кл"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: 6 якоря(ов) акта оплаты (у второго 1); спикер в момент оплаты — продавец",
+          "n_segments_in_block": 401,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 67,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796827966750,
+            "end_ms": 1796827973750,
+            "dur_ms": 7000,
+            "text": "смотрите в течение 20 минут позвонит девушка с колл-центра голос приятный не робот звонок разовый"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 1)",
+          "n_segments_in_block": 199,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 68,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796825995130,
+            "end_ms": 1796825999740,
+            "dur_ms": 4610,
+            "text": "один тип он вообще раза 4 приходил типа давай выберем куплю перечисление"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 55,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 69,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796826946590,
+            "end_ms": 1796826949960,
+            "dur_ms": 3370,
+            "text": "Есть знакомый, кто занимается зарядкой, а он там"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 36,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 70,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796828146200,
+            "end_ms": 1796828148020,
+            "dur_ms": 1820,
+            "text": "Нам чисто водички набрать."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 21,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 71,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796828224940,
+            "end_ms": 1796828230840,
+            "dur_ms": 5900,
+            "text": "вы мне еще сказали новый генератор на выброс я выбросил опять новый генератор поставил"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 36,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 72,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796827398760,
+            "end_ms": 1796827417830,
+            "dur_ms": 19070,
+            "text": "Начнем с подавления. Все знают его паути Франк, но она есть и у тех, от кого ты его не ждешь. Например, инца своей ульто"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 16,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 11,
+          "speaker_id": 73,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796828019060,
+            "end_ms": 1796828024890,
+            "dur_ms": 5830,
+            "text": "доведется это ее как пойму что этот аккумулятор у меня в принципе со второго раза"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 52,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 12,
+          "speaker_id": 74,
+          "status": "CONFIRMED",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796829984170,
+            "end_ms": 1796829994990,
+            "dur_ms": 10820,
+            "text": "как оказываем? практика лучше не экономить потому что ну в смысле если собирать долго на машине есть продавать не собира"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: 3 якоря(ов) акта оплаты (у второго 0); спикер в момент оплаты — продавец",
+          "n_segments_in_block": 200,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 12,
+          "speaker_id": 75,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796829831220,
+            "end_ms": 1796829833370,
+            "dur_ms": 2150,
+            "text": "но он не родной там, посмотри там"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 31,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 12,
+          "speaker_id": 76,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796831212680,
+            "end_ms": 1796831220420,
+            "dur_ms": 7740,
+            "text": "Это мы с моей как-то поехали в этот. Геркинг похавали бургеры, блядь, с грибами нахуй. Вот после них мне песня."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 122,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 12,
+          "speaker_id": 77,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796829418360,
+            "end_ms": 1796829422570,
+            "dur_ms": 4210,
+            "text": "ездит мало, магазин обратно, рынок обратно, наверное, блять, лучше разряжать."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 77,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 12,
+          "speaker_id": 78,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796830499440,
+            "end_ms": 1796830504150,
+            "dur_ms": 4710,
+            "text": "Да, я поняла вот это понимаешь, что такое сука действительно дает."
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 47,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 12,
+          "speaker_id": 79,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796831309930,
+            "end_ms": 1796831318660,
+            "dur_ms": 8730,
+            "text": "потом уже волшок, это был младший термин, короче, а выходит уже капитан, которому мы знаем, вот этот чел наш молодой как"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 25,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 13,
+          "speaker_id": 80,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796832822130,
+            "end_ms": 1796832828620,
+            "dur_ms": 6490,
+            "text": "нам в гости больше не приходите типа после вас мы не смогли найти свои серебряные ложки мы их конечно потом нашли"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 97,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 13,
+          "speaker_id": 81,
+          "status": "MANUAL_REVIEW",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796831563640,
+            "end_ms": 1796831569710,
+            "dur_ms": 6070,
+            "text": "сминвот тоже что-то спрашивал Макс есть я говорю нет он говорит я тоже себе принципиально не ставлю"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "payment anchor: S81 — 1 якоря(ов), у второго 0; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "n_segments_in_block": 53,
+          "rms_db": null
+        },
+        {
+          "session_seq": 1,
+          "block_seq": 13,
+          "speaker_id": 82,
+          "status": "UNKNOWN_SPEAKER",
+          "similarity": null,
+          "selection_tier": "payment_anchor",
+          "selected_segment": {
+            "start_ms": 1796832796280,
+            "end_ms": 1796832800240,
+            "dur_ms": 3960,
+            "text": "говоришь человеку, блядь, не в аккумуляторах дело, он такой, он такой, да-да,"
+          },
+          "audio_parts": null,
+          "extracted_ms": null,
+          "reason": "не спикер payment anchor (якорей: 0)",
+          "n_segments_in_block": 43,
+          "rms_db": null
+        }
+      ],
+      "blocks": [
+        {
+          "block": "s1b1",
+          "session_seq": 1,
+          "block_seq": 1,
+          "wall_start_ms": 1796789542000,
+          "wall_end_ms": 1796793142000,
+          "n_speakers": 3,
+          "block_status": "UNKNOWN_SPEAKER",
+          "block_reason": "payment anchor: в блоке нет якорей",
+          "seller_speaker_id": null,
+          "anchor_counts": {}
+        },
+        {
+          "block": "s1b2",
+          "session_seq": 1,
+          "block_seq": 2,
+          "wall_start_ms": 1796793142000,
+          "wall_end_ms": 1796796742000,
+          "n_speakers": 6,
+          "block_status": "CONFIRMED",
+          "block_reason": "payment anchor: 9 якоря(ов) акта оплаты (у второго 0); спикер в момент оплаты — продавец",
+          "seller_speaker_id": 8,
+          "anchor_counts": {
+            "8": 9
+          },
+          "anchors": [
+            {
+              "speaker_id": 8,
+              "start_ms": 1796795254700,
+              "end_ms": 1796795259290,
+              "matched": "оформляют"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796795259620,
+              "end_ms": 1796795261540,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796795266070,
+              "end_ms": 1796795267480,
+              "matched": "оформляют"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796795391190,
+              "end_ms": 1796795396310,
+              "matched": "5 минус"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796795621810,
+              "end_ms": 1796795625120,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796795906170,
+              "end_ms": 1796795906260,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796795906520,
+              "end_ms": 1796795906800,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796796058440,
+              "end_ms": 1796796061670,
+              "matched": "оформляют"
+            },
+            {
+              "speaker_id": 8,
+              "start_ms": 1796796064220,
+              "end_ms": 1796796068280,
+              "matched": "оформляют"
+            }
+          ]
+        },
+        {
+          "block": "s1b3",
+          "session_seq": 1,
+          "block_seq": 3,
+          "wall_start_ms": 1796796742000,
+          "wall_end_ms": 1796800342000,
+          "n_speakers": 6,
+          "block_status": "CONFIRMED",
+          "block_reason": "payment anchor: 4 якоря(ов) акта оплаты (у второго 1); спикер в момент оплаты — продавец",
+          "seller_speaker_id": 12,
+          "anchor_counts": {
+            "10": 1,
+            "12": 4
+          },
+          "anchors": [
+            {
+              "speaker_id": 10,
+              "start_ms": 1796797692840,
+              "end_ms": 1796797694200,
+              "matched": "одобрена"
+            },
+            {
+              "speaker_id": 12,
+              "start_ms": 1796797639430,
+              "end_ms": 1796797641070,
+              "matched": "наличная"
+            },
+            {
+              "speaker_id": 12,
+              "start_ms": 1796797670260,
+              "end_ms": 1796797671800,
+              "matched": "прикладывайте"
+            },
+            {
+              "speaker_id": 12,
+              "start_ms": 1796797743560,
+              "end_ms": 1796797747070,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 12,
+              "start_ms": 1796797747340,
+              "end_ms": 1796797752330,
+              "matched": "чек"
+            }
+          ]
+        },
+        {
+          "block": "s1b4",
+          "session_seq": 1,
+          "block_seq": 4,
+          "wall_start_ms": 1796800342000,
+          "wall_end_ms": 1796803942000,
+          "n_speakers": 6,
+          "block_status": "MANUAL_REVIEW",
+          "block_reason": "payment anchor: S18 — 2 якоря(ов), у второго 1; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "seller_speaker_id": null,
+          "anchor_counts": {
+            "16": 1,
+            "18": 2
+          },
+          "anchors": [
+            {
+              "speaker_id": 16,
+              "start_ms": 1796802799230,
+              "end_ms": 1796802801200,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 18,
+              "start_ms": 1796802800800,
+              "end_ms": 1796802802430,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 18,
+              "start_ms": 1796803473680,
+              "end_ms": 1796803476880,
+              "matched": "с этой покупки"
+            }
+          ]
+        },
+        {
+          "block": "s1b5",
+          "session_seq": 1,
+          "block_seq": 5,
+          "wall_start_ms": 1796803942000,
+          "wall_end_ms": 1796807545000,
+          "n_speakers": 8,
+          "block_status": "CONFIRMED",
+          "block_reason": "payment anchor: 8 якоря(ов) акта оплаты (у второго 1); спикер в момент оплаты — продавец",
+          "seller_speaker_id": 22,
+          "anchor_counts": {
+            "22": 8,
+            "24": 1
+          },
+          "anchors": [
+            {
+              "speaker_id": 22,
+              "start_ms": 1796804192240,
+              "end_ms": 1796804197330,
+              "matched": "оформляете"
+            },
+            {
+              "speaker_id": 22,
+              "start_ms": 1796804232960,
+              "end_ms": 1796804237540,
+              "matched": "оформляет"
+            },
+            {
+              "speaker_id": 22,
+              "start_ms": 1796805735180,
+              "end_ms": 1796805737960,
+              "matched": "6450 минус"
+            },
+            {
+              "speaker_id": 22,
+              "start_ms": 1796805805390,
+              "end_ms": 1796805805440,
+              "matched": "сдача"
+            },
+            {
+              "speaker_id": 22,
+              "start_ms": 1796806126180,
+              "end_ms": 1796806133550,
+              "matched": "оформляется"
+            },
+            {
+              "speaker_id": 22,
+              "start_ms": 1796806373590,
+              "end_ms": 1796806375400,
+              "matched": "наличными"
+            },
+            {
+              "speaker_id": 22,
+              "start_ms": 1796806607560,
+              "end_ms": 1796806608450,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 22,
+              "start_ms": 1796806632090,
+              "end_ms": 1796806633410,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 24,
+              "start_ms": 1796804588790,
+              "end_ms": 1796804589860,
+              "matched": "450 минус"
+            }
+          ]
+        },
+        {
+          "block": "s1b6",
+          "session_seq": 1,
+          "block_seq": 6,
+          "wall_start_ms": 1796807545000,
+          "wall_end_ms": 1796810275000,
+          "n_speakers": 7,
+          "block_status": "MANUAL_REVIEW",
+          "block_reason": "payment anchor: S30 — 9 якоря(ов), у второго 6; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "seller_speaker_id": null,
+          "anchor_counts": {
+            "30": 9,
+            "31": 1,
+            "32": 6
+          },
+          "anchors": [
+            {
+              "speaker_id": 30,
+              "start_ms": 1796807568750,
+              "end_ms": 1796807571070,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796807634110,
+              "end_ms": 1796807634890,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796807813280,
+              "end_ms": 1796807816270,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796808088670,
+              "end_ms": 1796808091260,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796808092400,
+              "end_ms": 1796808093300,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796809653890,
+              "end_ms": 1796809654800,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796809802760,
+              "end_ms": 1796809804580,
+              "matched": "наличными"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796809988010,
+              "end_ms": 1796809989610,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 30,
+              "start_ms": 1796809991040,
+              "end_ms": 1796809993020,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 31,
+              "start_ms": 1796809570950,
+              "end_ms": 1796809571200,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 32,
+              "start_ms": 1796808777820,
+              "end_ms": 1796808779400,
+              "matched": "прикладывайте"
+            },
+            {
+              "speaker_id": 32,
+              "start_ms": 1796808813250,
+              "end_ms": 1796808814430,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 32,
+              "start_ms": 1796808859140,
+              "end_ms": 1796808860420,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 32,
+              "start_ms": 1796808877150,
+              "end_ms": 1796808878690,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 32,
+              "start_ms": 1796808914250,
+              "end_ms": 1796808916130,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 32,
+              "start_ms": 1796809341200,
+              "end_ms": 1796809343410,
+              "matched": "наличными"
+            }
+          ]
+        },
+        {
+          "block": "s1b7",
+          "session_seq": 1,
+          "block_seq": 7,
+          "wall_start_ms": 1796810275000,
+          "wall_end_ms": 1796813875000,
+          "n_speakers": 8,
+          "block_status": "MANUAL_REVIEW",
+          "block_reason": "payment anchor: S39 — 9 якоря(ов), у второго 6; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "seller_speaker_id": null,
+          "anchor_counts": {
+            "37": 6,
+            "39": 9,
+            "43": 1
+          },
+          "anchors": [
+            {
+              "speaker_id": 37,
+              "start_ms": 1796811153450,
+              "end_ms": 1796811155090,
+              "matched": "картой"
+            },
+            {
+              "speaker_id": 37,
+              "start_ms": 1796811155350,
+              "end_ms": 1796811156160,
+              "matched": "наличными"
+            },
+            {
+              "speaker_id": 37,
+              "start_ms": 1796811158030,
+              "end_ms": 1796811160950,
+              "matched": "550 минус"
+            },
+            {
+              "speaker_id": 37,
+              "start_ms": 1796811161910,
+              "end_ms": 1796811164230,
+              "matched": "7650 минус"
+            },
+            {
+              "speaker_id": 37,
+              "start_ms": 1796812097180,
+              "end_ms": 1796812098000,
+              "matched": "наличные"
+            },
+            {
+              "speaker_id": 37,
+              "start_ms": 1796812169240,
+              "end_ms": 1796812171300,
+              "matched": "сдачи"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796810632470,
+              "end_ms": 1796810634310,
+              "matched": "6750 минус"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796811710550,
+              "end_ms": 1796811711800,
+              "matched": "сдачу"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796813057430,
+              "end_ms": 1796813062200,
+              "matched": "с этой покупки"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796813132690,
+              "end_ms": 1796813134370,
+              "matched": "картой"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796813166290,
+              "end_ms": 1796813169870,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796813250120,
+              "end_ms": 1796813253990,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796813255750,
+              "end_ms": 1796813257700,
+              "matched": "сдачу"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796813298330,
+              "end_ms": 1796813301920,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 39,
+              "start_ms": 1796813302230,
+              "end_ms": 1796813306230,
+              "matched": "сдача"
+            },
+            {
+              "speaker_id": 43,
+              "start_ms": 1796812098220,
+              "end_ms": 1796812098710,
+              "matched": "наличные"
+            }
+          ]
+        },
+        {
+          "block": "s1b8",
+          "session_seq": 1,
+          "block_seq": 8,
+          "wall_start_ms": 1796813875000,
+          "wall_end_ms": 1796817475000,
+          "n_speakers": 8,
+          "block_status": "MANUAL_REVIEW",
+          "block_reason": "payment anchor: S45 — 3 якоря(ов), у второго 2; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "seller_speaker_id": null,
+          "anchor_counts": {
+            "45": 3,
+            "48": 2
+          },
+          "anchors": [
+            {
+              "speaker_id": 45,
+              "start_ms": 1796814482810,
+              "end_ms": 1796814483790,
+              "matched": "наличные"
+            },
+            {
+              "speaker_id": 45,
+              "start_ms": 1796816971960,
+              "end_ms": 1796816974050,
+              "matched": "7450 минус"
+            },
+            {
+              "speaker_id": 45,
+              "start_ms": 1796817065040,
+              "end_ms": 1796817066900,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 48,
+              "start_ms": 1796814447950,
+              "end_ms": 1796814452860,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 48,
+              "start_ms": 1796814484350,
+              "end_ms": 1796814484900,
+              "matched": "картой"
+            }
+          ]
+        },
+        {
+          "block": "s1b9",
+          "session_seq": 1,
+          "block_seq": 9,
+          "wall_start_ms": 1796817475000,
+          "wall_end_ms": 1796821075000,
+          "n_speakers": 8,
+          "block_status": "CONFIRMED",
+          "block_reason": "payment anchor: 9 якоря(ов) акта оплаты (у второго 3); спикер в момент оплаты — продавец",
+          "seller_speaker_id": 55,
+          "anchor_counts": {
+            "53": 1,
+            "55": 9,
+            "56": 3
+          },
+          "anchors": [
+            {
+              "speaker_id": 53,
+              "start_ms": 1796817517130,
+              "end_ms": 1796817522680,
+              "matched": "оформляется"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796817889670,
+              "end_ms": 1796817890930,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796818277100,
+              "end_ms": 1796818278970,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796818302290,
+              "end_ms": 1796818303850,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796818307280,
+              "end_ms": 1796818308990,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796818333680,
+              "end_ms": 1796818337970,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796818387540,
+              "end_ms": 1796818389630,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796818393770,
+              "end_ms": 1796818397820,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796820200820,
+              "end_ms": 1796820203450,
+              "matched": "картой"
+            },
+            {
+              "speaker_id": 55,
+              "start_ms": 1796820321620,
+              "end_ms": 1796820324190,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 56,
+              "start_ms": 1796817872360,
+              "end_ms": 1796817872370,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 56,
+              "start_ms": 1796818276070,
+              "end_ms": 1796818276930,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 56,
+              "start_ms": 1796820961240,
+              "end_ms": 1796820966540,
+              "matched": "с этой покупки"
+            }
+          ]
+        },
+        {
+          "block": "s1b10",
+          "session_seq": 1,
+          "block_seq": 10,
+          "wall_start_ms": 1796821075000,
+          "wall_end_ms": 1796824675000,
+          "n_speakers": 5,
+          "block_status": "MANUAL_REVIEW",
+          "block_reason": "payment anchor: S63 — 9 якоря(ов), у второго 5; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "seller_speaker_id": null,
+          "anchor_counts": {
+            "61": 5,
+            "62": 1,
+            "63": 9
+          },
+          "anchors": [
+            {
+              "speaker_id": 61,
+              "start_ms": 1796821150310,
+              "end_ms": 1796821152250,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 61,
+              "start_ms": 1796821183500,
+              "end_ms": 1796821188130,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 61,
+              "start_ms": 1796821223870,
+              "end_ms": 1796821224860,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 61,
+              "start_ms": 1796821225250,
+              "end_ms": 1796821229070,
+              "matched": "сдача"
+            },
+            {
+              "speaker_id": 61,
+              "start_ms": 1796821460210,
+              "end_ms": 1796821464940,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 62,
+              "start_ms": 1796821859760,
+              "end_ms": 1796821864570,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796821698460,
+              "end_ms": 1796821700950,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824134300,
+              "end_ms": 1796824136580,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824170960,
+              "end_ms": 1796824174620,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824176910,
+              "end_ms": 1796824179570,
+              "matched": "одобрена"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824189660,
+              "end_ms": 1796824191620,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824227960,
+              "end_ms": 1796824229870,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824235640,
+              "end_ms": 1796824239700,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824253730,
+              "end_ms": 1796824256400,
+              "matched": "наличные"
+            },
+            {
+              "speaker_id": 63,
+              "start_ms": 1796824257210,
+              "end_ms": 1796824259510,
+              "matched": "наличными"
+            }
+          ]
+        },
+        {
+          "block": "s1b11",
+          "session_seq": 1,
+          "block_seq": 11,
+          "wall_start_ms": 1796824676000,
+          "wall_end_ms": 1796828275000,
+          "n_speakers": 8,
+          "block_status": "CONFIRMED",
+          "block_reason": "payment anchor: 6 якоря(ов) акта оплаты (у второго 1); спикер в момент оплаты — продавец",
+          "seller_speaker_id": 66,
+          "anchor_counts": {
+            "66": 6,
+            "67": 1
+          },
+          "anchors": [
+            {
+              "speaker_id": 66,
+              "start_ms": 1796826954650,
+              "end_ms": 1796826955570,
+              "matched": "картой"
+            },
+            {
+              "speaker_id": 66,
+              "start_ms": 1796826998940,
+              "end_ms": 1796826999940,
+              "matched": "чек"
+            },
+            {
+              "speaker_id": 66,
+              "start_ms": 1796827115390,
+              "end_ms": 1796827117850,
+              "matched": "терминал"
+            },
+            {
+              "speaker_id": 66,
+              "start_ms": 1796827118290,
+              "end_ms": 1796827121230,
+              "matched": "200 минус"
+            },
+            {
+              "speaker_id": 66,
+              "start_ms": 1796827123360,
+              "end_ms": 1796827125850,
+              "matched": "наличными"
+            },
+            {
+              "speaker_id": 66,
+              "start_ms": 1796827137690,
+              "end_ms": 1796827139670,
+              "matched": "наличными"
+            },
+            {
+              "speaker_id": 67,
+              "start_ms": 1796826223750,
+              "end_ms": 1796826226590,
+              "matched": "сдачу"
+            }
+          ]
+        },
+        {
+          "block": "s1b12",
+          "session_seq": 1,
+          "block_seq": 12,
+          "wall_start_ms": 1796828276000,
+          "wall_end_ms": 1796831455000,
+          "n_speakers": 6,
+          "block_status": "CONFIRMED",
+          "block_reason": "payment anchor: 3 якоря(ов) акта оплаты (у второго 0); спикер в момент оплаты — продавец",
+          "seller_speaker_id": 74,
+          "anchor_counts": {
+            "74": 3
+          },
+          "anchors": [
+            {
+              "speaker_id": 74,
+              "start_ms": 1796830208980,
+              "end_ms": 1796830209810,
+              "matched": "наличные"
+            },
+            {
+              "speaker_id": 74,
+              "start_ms": 1796830434760,
+              "end_ms": 1796830435600,
+              "matched": "наличными"
+            },
+            {
+              "speaker_id": 74,
+              "start_ms": 1796830435200,
+              "end_ms": 1796830435960,
+              "matched": "картой"
+            }
+          ]
+        },
+        {
+          "block": "s1b13",
+          "session_seq": 1,
+          "block_seq": 13,
+          "wall_start_ms": 1796831455000,
+          "wall_end_ms": 1796832880150,
+          "n_speakers": 3,
+          "block_status": "MANUAL_REVIEW",
+          "block_reason": "payment anchor: S81 — 1 якоря(ов), у второго 0; доминирования нет (нужно >= 3 и >= 2x) — человек вручную",
+          "seller_speaker_id": null,
+          "anchor_counts": {
+            "81": 1
+          },
+          "anchors": [
+            {
+              "speaker_id": 81,
+              "start_ms": 1796831457270,
+              "end_ms": 1796831460820,
+              "matched": "терминал"
+            }
+          ]
+        }
+      ],
+      "mic_wearer": {
+        "method": "among CONFIRMED sellers per session: max mean RMS (amplitude = closeness to the mic); a single confirmed seller is the mic wearer by default; buyers are NOT candidates — amplitude never classifies buyer/seller",
+        "sessions": [
+          {
+            "session_seq": 1,
+            "mic_wearer": {
+              "speaker_id": null,
+              "label": "payment_anchor (имя неизвестно)",
+              "n_confirmed_blocks": 6,
+              "mean_rms_db": null,
+              "decision": "payment_anchor: CONFIRMED-спикер каждого блока — один продавец (ID различаются из-за почасовой пере-диаризации); амплитуда не считалась"
+            },
+            "candidates": [
+              {
+                "speaker_id": 8,
+                "n_confirmed_blocks": 1,
+                "mean_rms_db": null
+              },
+              {
+                "speaker_id": 12,
+                "n_confirmed_blocks": 1,
+                "mean_rms_db": null
+              },
+              {
+                "speaker_id": 22,
+                "n_confirmed_blocks": 1,
+                "mean_rms_db": null
+              },
+              {
+                "speaker_id": 55,
+                "n_confirmed_blocks": 1,
+                "mean_rms_db": null
+              },
+              {
+                "speaker_id": 66,
+                "n_confirmed_blocks": 1,
+                "mean_rms_db": null
+              },
+              {
+                "speaker_id": 74,
+                "n_confirmed_blocks": 1,
+                "mean_rms_db": null
+              }
+            ]
+          }
+        ]
+      }
+    }
   },
   "metrics": {
-    "n_llm_calls": 145,
-    "duration_s": 521.4,
+    "n_llm_calls": 159,
+    "duration_s": 1824.1,
     "segmentation_chunks": 7,
     "resplit": {
       "candidates": 10,
       "done": 9
     },
     "merge": {
-      "pairs_checked": 53,
-      "done": 27
+      "pairs_checked": 59,
+      "done": 23
     },
     "rescan": {
-      "blocks": 38,
-      "found": 1
+      "blocks": 36,
+      "found": 3
     },
-    "classified_dialogs": 37,
+    "classified_dialogs": 47,
     "errors": []
   },
   "errors": [],
@@ -58,7 +2533,7 @@
       "type": "background",
       "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Короткие обрывки речи на английском, шум, нет контекста диалога.",
+      "reason": "Фоновый английский разговор/шум, не связанный с обслуживанием клиентов.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -72,7 +2547,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Сотрудник обсуждает работу с кассой/сканером (штрих-код, регистрация), нет клиента.",
+      "reason": "Сотрудник обсуждает работу с кассой/сканером штрих-кодов и регистрацию.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -86,7 +2561,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Разговор сотрудников о ценах, командировках, зарплате, графике работы. Явные маркеры внутреннего общения.",
+      "reason": "Разговор сотрудников о ценах, командировках, графике работы и погоде. Клиентов нет.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -100,7 +2575,7 @@
       "type": "background",
       "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Фоновая речь на английском, не связанная с обслуживанием.",
+      "reason": "Фоновый английский разговор, не несущий смысла для магазина.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -114,35 +2589,21 @@
       "type": "dialog",
       "confidence": 0.85,
       "source": "merge",
-      "reason": "merge: Непрерывный диалог: клиент просит открыть капот для проверки, через 28 секунд начинается обсуждение состояния аккумулятора той же машины. Контекст и участники совпадают.",
+      "reason": "merge: Один и тот же клиент (S5) в обоих сегментах. В первом он начинает визит («Здравствуйте»), во втором продолжает рассказ о проблеме с АКБ. Пауза 28 сек, непрерывность контекста.",
       "role": "customer",
       "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент привез АКБ на диагностику и зарядку. Обсуждаются показания тестера, состояние пластин, инструкция по зарядке. Договорились о сроках готовности (11-го числа). Покупки нового товара нет."
+      "class_reason": "Клиент привез АКБ для диагностики и зарядки. Сотрудники провели замер, объяснили причину разряда, поставили на зарядку и записали данные для звонка. Покупки нового товара нет."
     },
     {
       "start": 217,
-      "end": 224,
-      "type": "employee",
-      "confidence": 0.8,
-      "source": "segmentation",
-      "reason": "Короткие реплики сотрудников после ухода клиента, обсуждение рабочих моментов.",
-      "role": null,
-      "mission": null,
-      "is_sale": false,
-      "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
-    },
-    {
-      "start": 225,
-      "end": 234,
+      "end": 240,
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают качество и цены на конкретные бренды АКБ (Zeder), критикуют товар.",
+      "reason": "Сотрудники обсуждают качество товара (Zeder), цены и отсутствие клиентов в начале дня.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -151,12 +2612,12 @@
       "class_reason": null
     },
     {
-      "start": 235,
+      "start": 241,
       "end": 467,
       "type": "employee",
       "confidence": 0.95,
       "source": "segmentation",
-      "reason": "Утренний планерка/обучение. Руководитель (S8) разбирает показатели, планы, ошибки, рассрочки, конверсию с командой.",
+      "reason": "Утренний планерка/обучение. Руководитель (S8✓) разбирает показатели, планы, рассрочки и ошибки сотрудников.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -170,7 +2631,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают перемещение товара, курьера, погоду и отсутствие продаж.",
+      "reason": "Сотрудники обсуждают перемещение товара, курьера и отсутствие продаж.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -184,7 +2645,7 @@
       "type": "background",
       "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Фоновая речь на английском, шум.",
+      "reason": "Фоновый английский разговор/шум.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -198,13 +2659,13 @@
       "type": "dialog",
       "confidence": 0.95,
       "source": "segmentation",
-      "reason": "Клиент (S10) покупает новый АКБ. Диагностика старого, подбор нового, оплата картой, бонусы, выдача чека.",
+      "reason": "Клиент покупает новый АКБ и зарядное устройство. Диагностика старого, оплата, выдача чека.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент выбрал АКБ, назван итог к оплате (8950), указан способ оплаты (карта, пин-код), получены чек и гарантия, подтверждена покупка."
+      "class_reason": "Клиент выбрал новый АКБ, назван итог к оплате (8950), подтверждена оплата картой (пин-код, одобрено), выдан чек и гарантия. Сделка завершена."
     },
     {
       "start": 615,
@@ -212,7 +2673,7 @@
       "type": "background",
       "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Фоновая речь, возможно видео/аудио про штрафы и игры, не связанное с текущим обслуживанием.",
+      "reason": "Фоновый шум, обрывки разговоров, возможно реклама/видео на фоне.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -222,17 +2683,31 @@
     },
     {
       "start": 627,
-      "end": 723,
+      "end": 682,
       "type": "dialog",
-      "confidence": 0.9,
-      "source": "merge",
-      "reason": "merge: Клиент (S14) завершает обсуждение аккумулятора, благодарит и сразу же задает новый вопрос о местоположении магазинов/рынка. Короткая пауза (31с) и непрерывность диалога указывают на одного посетителя.",
+      "confidence": 0.95,
+      "source": "resplit",
+      "reason": "Клиент S14 приносит АКБ на проверку/зарядку. Обсуждение плотности, сульфатации, рекомендации по зарядке. Завершение: 'Все сложно. Спасибо.' (682).",
       "role": "customer",
       "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
-      "class_confidence": 0.9,
-      "class_reason": "Клиент (S14) привез АКБ для проверки плотности и консультации по зимнему хранению/зарядке. Продавец (S11) проводит диагностику, дает рекомендации. Покупки нового товара нет, это сервисное обслуживание."
+      "class_confidence": 0.95,
+      "class_reason": "Клиент привез АКБ для проверки плотности и консультации по зимнему хранению/зарядке. Продавец (S11) проводит диагностику, дает рекомендации по профилактической зарядке. Покупки нового товара нет."
+    },
+    {
+      "start": 683,
+      "end": 723,
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "resplit",
+      "reason": "Тот же клиент S14 (или новый, но контекст непрерывный) спрашивает о магазинах электротоваров и ремонте зарядных устройств. Продавец S11/S12✓ консультирует по локациям рынков. Завершение: 'Спасибо, всего доброго.' (708), далее фоновые реплики.",
+      "role": "customer",
+      "mission": "Заблудился",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Клиент спрашивает дорогу до рынков и магазинов электротоваров, уточняет ориентиры (круг, площадь), благодарит за помощь. Это типичный случай «Заблудился»."
     },
     {
       "start": 724,
@@ -240,7 +2715,7 @@
       "type": "background",
       "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Фоновая речь, шум, обрывки разговоров не по теме магазина.",
+      "reason": "Фоновый шум, обрывки разговоров, не связанные с обслуживанием.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -254,13 +2729,13 @@
       "type": "dialog",
       "confidence": 0.6,
       "source": "merge",
-      "reason": "merge: Минимальный разрыв (3.7с), прямое продолжение темы о зарядке нового аккумулятора и обсуждение его срока службы. В конце сегмента 2 происходит прощание, что завершает диалог.",
+      "reason": "merge: Непрерывный разговор: обсуждение заряда АКБ, телефон, совет по новому АКБ и прощание. Смена ID не меняет контекста одной сделки.",
       "role": "customer",
       "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
       "class_confidence": 0.85,
-      "class_reason": "Клиент (S15) обсуждает состояние своего АКБ, получает совет по зарядке от продавца (S11), благодарит и прощается. Признаков покупки нового товара или акта оплаты нет."
+      "class_reason": "Клиент (S15) обсуждает состояние своего АКБ, получает совет по зарядке, благодарит и прощается. Признаков покупки нового товара или акта оплаты нет."
     },
     {
       "start": 772,
@@ -268,7 +2743,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают приехавший Mercedes 2009 года и текущие продажи ('бурцовочники').",
+      "reason": "Разговор сотрудников о клиенте в прошедшем времени (Mercedes 2009) и о текущем потоке ('бурцовочники').",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -280,9 +2755,9 @@
       "start": 780,
       "end": 780,
       "type": "employee",
-      "confidence": 0.8,
+      "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Короткое замечание сотрудника о машине ('Жук').",
+      "reason": "Короткое замечание сотрудника о машине (Жук), без клиента.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -296,7 +2771,7 @@
       "type": "background",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Фоновый английский текст (видео/музыка/тест), не связанный с обслуживанием.",
+      "reason": "Английский текст, похожий на фоновое видео/инструктаж или шум, не связанный с обслуживанием.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -308,9 +2783,9 @@
       "start": 793,
       "end": 799,
       "type": "employee",
-      "confidence": 0.9,
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Обсуждение погоды, продаж и конверсии между сотрудниками.",
+      "reason": "Обсуждение погоды и продаж сотрудниками ('минус 15', 'продаж нет').",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -322,9 +2797,9 @@
       "start": 800,
       "end": 809,
       "type": "employee",
-      "confidence": 0.85,
+      "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Разговор сотрудников о продуктах/клиентах в прошедшем времени, личные шутки.",
+      "reason": "Болтовня сотрудников о продуктах/жизни, без клиентского контекста.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -338,7 +2813,7 @@
       "type": "employee",
       "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Долгий личный разговор сотрудников о телефоне, сне, бытовых делах. Нет признаков клиентского обращения.",
+      "reason": "Личный разговор сотрудников о телефоне, сне, бытовых делах.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -350,23 +2825,23 @@
       "start": 840,
       "end": 870,
       "type": "dialog",
-      "confidence": 0.75,
+      "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Клиент (S17) спрашивает про генератор/зарядку, продиктовал номер телефона для записи/заказа. ASR шумный, но есть ключевые маркеры диалога.",
+      "reason": "Клиент (S17) спрашивает про генератор/машину, продиктовал номер телефона для записи/заказа.",
       "role": "customer",
       "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
       "class_confidence": 0.75,
-      "class_reason": "Клиент (S17) сообщает о проблеме с генератором/зарядкой, диктует номер телефона и фамилию для оформления заявки на сервис/диагностику. Признаков покупки нового товара нет."
+      "class_reason": "Клиент (S17) сообщает о проблеме с генератором/зарядкой, диктует номер телефона и фамилию для оформления заявки на сервис/диагностику. Признаков покупки нового товара или акта оплаты нет."
     },
     {
       "start": 871,
       "end": 872,
       "type": "background",
-      "confidence": 0.9,
+      "confidence": 0.6,
       "source": "segmentation",
-      "reason": "Фоновый шум/английские обрывки.",
+      "reason": "Шум/непонятные обрывки речи.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -380,7 +2855,7 @@
       "type": "background",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Фоновая речь (рассказ о танке/дирижабле), не по теме магазина.",
+      "reason": "Фоновая речь (радио/видео) про танк/дирижабль.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -390,53 +2865,25 @@
     },
     {
       "start": 875,
-      "end": 957,
+      "end": 960,
       "type": "dialog",
-      "confidence": 0.7,
+      "confidence": 0.6,
       "source": "merge",
-      "reason": "merge: Непрерывный процесс покупки: обсуждение цены и бонусов переходит в оплату, сдачу и выдачу чека. Пауза всего 7 секунд, контекст один.",
+      "reason": "merge: Непрерывный процесс покупки одного аккумулятора. В сегменте 1 обсуждаются характеристики и цена, в сегменте 2 — выбор модели, оплата и выдача чека. Смена спикеров не меняет суть одной сделки.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.85,
-      "class_reason": "Клиент обсуждает выбор АКБ, упоминается сдача старого, итоговая сумма к оплате (55650), способ оплаты (карта/наличные) и выдача чека. Признаки завершённой сделки."
-    },
-    {
-      "start": 958,
-      "end": 960,
-      "type": "background",
-      "confidence": 0.9,
-      "source": "segmentation",
-      "reason": "Фоновый английский текст.",
-      "role": null,
-      "mission": null,
-      "is_sale": false,
-      "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
+      "class_reason": "Клиент сдал старый АКБ, выбрал новый, обсуждены цены и бонусы. Есть акт оплаты: сумма к оплате, способ (карта/наличные), выдача чека и сдача."
     },
     {
       "start": 961,
-      "end": 961,
-      "type": "unknown",
-      "confidence": 0.5,
-      "source": "segmentation",
-      "reason": "Одиночная реплика, контекст неясен.",
-      "role": null,
-      "mission": null,
-      "is_sale": false,
-      "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
-    },
-    {
-      "start": 962,
       "end": 970,
       "type": "employee",
-      "confidence": 0.85,
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают статистику ('6 обслуживаний на одну продажу'), внутренние процессы.",
+      "reason": "Жалобы сотрудников на соотношение сервис/продажи, обсуждение работы.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -446,25 +2893,67 @@
     },
     {
       "start": 971,
-      "end": 1336,
+      "end": 1090,
       "type": "dialog",
       "confidence": 0.7,
       "source": "merge",
-      "reason": "merge: Непрерывный процесс: в конце сегмента 1 аккумулятор ставят на зарядку/диагностику, в сегменте 2 обсуждают результат проверки и машину. Пауза 10 сек, те же спикеры.",
+      "reason": "merge: Пауза всего 6 секунд. Сегмент 2 — прямое продолжение обсуждения цены аккумулятора (12500), начатого в конце сегмента 1. Тот же контекст сделки.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": false,
       "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
       "class_confidence": 0.85,
-      "class_reason": "Клиент (S25) диагностировал АКБ, выбрал модель, узнал итоговую цену (6130 руб.), но отказался от покупки, попросив зарезервировать товар и позвонить. Акт оплаты отсутствует."
+      "class_reason": "Клиент обсуждает выбор АКБ, цены, рассрочку и сдачу старого. В конце говорит, что поедет к соседу за деньгами, чтобы вернуться. Акт оплаты в диалоге отсутствует, сделка не завершена."
+    },
+    {
+      "start": 1091,
+      "end": 1135,
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "merge",
+      "reason": "merge: Непрерывный диалог: обсуждение состояния АКБ (сегмент 1) плавно переходит в подбор замены и обсуждение условий оплаты (сегмент 2). Пауза 1.7 сек, смена клиента отсутствует.",
+      "role": "customer",
+      "mission": "Купить",
+      "is_sale": false,
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "class_confidence": 0.75,
+      "class_reason": "Клиент описывает проблему со старым АКБ (не держит заряд), продавец предлагает варианты и цены (950, 10350), обсуждает условия. Акт оплаты (сумма к оплате, способ оплаты) отсутствует, сделка не завершена."
+    },
+    {
+      "start": 1136,
+      "end": 1304,
+      "type": "dialog",
+      "confidence": 0.7,
+      "source": "merge",
+      "reason": "merge: Непрерывное оформление покупки одним клиентом (S25). Сегмент 1 заканчивается запросом номера телефона для бонусной карты, сегмент 2 начинается с проверки бонусов и резервирования товара для этого же клиента. Смена спикера не произошла.",
+      "role": "customer",
+      "mission": "Купить",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент диагностировал АКБ (замыкание), обсудил замену и рассрочку. В конце продавец записал номер для резерва товара, клиент отложил решение («скажете я сегодня...»), акта оплаты нет."
+    },
+    {
+      "start": 1305,
+      "end": 1336,
+      "type": "dialog",
+      "confidence": 0.6,
+      "source": "merge",
+      "reason": "merge: Продолжение одного визита: обсуждение того же аккумулятора (номер 6494), диагностика и проверка заряда. Смена спикеров внутри группы одного клиента, нет признаков нового обращения.",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Клиент привёз АКБ на диагностику/зарядку. Продавец (S22✓) проверяет батарею, обсуждает причину неисправности и сроки. Признаков покупки нового товара или акта оплаты нет."
     },
     {
       "start": 1337,
       "end": 1341,
       "type": "employee",
-      "confidence": 0.8,
+      "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают 'подменку' и 'Тюмень' (вероятно, клиента или товар), внутренние дела.",
+      "reason": "Сотрудники обсуждают подменку и клиента Тюмень (внутренний контекст).",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -476,23 +2965,23 @@
       "start": 1342,
       "end": 1504,
       "type": "dialog",
-      "confidence": 0.8,
+      "confidence": 0.7,
       "source": "merge",
-      "reason": "merge: Пауза всего 5 секунд. Обсуждение одного аккумулятора (мощность 60/65, цена, уход) и завершение сделки (код, чек) логически продолжает предыдущий фрагмент.",
+      "reason": "merge: Непрерывный разговор с одним клиентом (S27/S23). Обсуждение одного аккумулятора, цены и ухода за ним. Пауза 5 сек, смена ID не доказывает смену человека, контекст единый.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.9,
-      "class_reason": "Клиент (Олег) выбирает АКБ, обсуждает цену с учетом сдачи старого (9450), бонусную карту и итоговую сумму (8750). Происходит оплата картой с вводом PIN-кода (4 цифры), что является актом оплаты. Есть выдача товара/чека."
+      "class_reason": "Клиент выбирает АКБ, обсуждает цену с учетом сдачи старого (9450, 8750), обсуждает бонусную карту и способ оплаты (карта, код из СМС). Продавец подтверждает детали сделки."
     },
     {
       "start": 1505,
       "end": 1506,
       "type": "background",
-      "confidence": 0.9,
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Фоновый английский текст.",
+      "reason": "Шум/английские обрывки.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -502,67 +2991,53 @@
     },
     {
       "start": 1507,
-      "end": 1603,
+      "end": 1610,
       "type": "dialog",
-      "confidence": 0.75,
-      "source": "segmentation",
-      "reason": "Диалог с клиентом (S28): обсуждение поломки АКБ (клеммы, перемычки), история с генератором, сдача старого, цена. ASR шумный, но контекст ясен.",
+      "confidence": 0.7,
+      "source": "merge",
+      "reason": "merge: Непрерывный разговор с одним клиентом (S28) о грузовом аккумуляторе. Сегмент 2 — прямое продолжение обсуждения цены (5650), упомянутой в конце сегмента 1. Пауза 6 сек, смена спикера отсутствует.",
       "role": "customer",
-      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "mission": "Купить",
       "is_sale": false,
       "loss_reason": null,
-      "class_confidence": 0.85,
-      "class_reason": "Клиент (S28) описывает проблему с АКБ и генератором, обсуждает диагностику с продавцом (S22). Продавец объясняет причину поломки (клеммы/перемычка), а не предлагает новый товар. Обсуждение цен в конце относится к предыдущим покупкам/сравнению, акта оплаты в текущем диалоге нет."
+      "class_confidence": 0.75,
+      "class_reason": "Клиент (S28) обсуждает проблему с АКБ, продавец (S22✓) проводит диагностику и называет цену нового товара с учетом сдачи (5650). Однако в тексте отсутствует акт оплаты (способ оплаты, подтверждение, сдача), сделка не завершена."
     },
     {
-      "start": 1604,
-      "end": 1661,
+      "start": 1611,
+      "end": 1662,
       "type": "dialog",
-      "confidence": 0.85,
-      "source": "segmentation",
-      "reason": "Диалог с клиентом (S29): проверка АКБ, плотность, глазок, заключение о исправности, прощание.",
+      "confidence": 0.6,
+      "source": "merge",
+      "reason": "merge: Непрерывный разговор с одним клиентом (S29). В конце сегмента 1 клиент благодарит, в начале сегмента 2 продавец предлагает запустить двигатель той же машины. Пауза 5 сек, смена клиента отсутствует.",
       "role": "customer",
       "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент привез АКБ на диагностику из-за проблем с запуском. Продавец проверил плотность и нагрузку, выявил залипание индикатора, но проблем с батареей не нашел. Покупка не совершена."
-    },
-    {
-      "start": 1662,
-      "end": 1662,
-      "type": "unknown",
-      "confidence": 0.5,
-      "source": "segmentation",
-      "reason": "Короткая реплика, контекст неясен.",
-      "role": null,
-      "mission": null,
-      "is_sale": false,
-      "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
+      "class_reason": "Клиент привез АКБ для диагностики из-за проблем с запуском. Продавец (S22✓) проверил плотность и нагрузку, выявил залипание индикатора, но проблем с батареей не нашел. Покупка не совершена, оказана услуга диагностики."
     },
     {
       "start": 1663,
       "end": 1784,
       "type": "dialog",
-      "confidence": 0.85,
+      "confidence": 0.9,
       "source": "merge",
-      "reason": "merge: Непрерывный процесс оплаты: в конце сегмента 1 обсуждают карту и скидку, в начале сегмента 2 вводят PIN-код и завершают сделку. Разрыв всего 1 секунда.",
+      "reason": "merge: Непрерывная оплата одной покупки (аккумуляторы/клеммы). Сегмент 2 начинается с ввода кода карты, начатого в конце сегмента 1. Появление S24 — это обсуждение старого АКБ того же клиента S28, а не новый клиент.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент покупает клеммы/провода. Есть акт оплаты: сумма 1760, оплата картой, запрос кода, выдача чека. Также обсуждается возврат старого АКБ, но основная сделка — покупка."
+      "class_reason": "Клиент покупает клеммы/провода. Есть акт оплаты: сумма 1760, оплата картой, запрос PIN-кода, подтверждение списания, выдача чека. Также обсуждается возврат старого АКБ, но основная сделка — покупка."
     },
     {
       "start": 1785,
-      "end": 1825,
-      "type": "background",
-      "confidence": 0.6,
+      "end": 1820,
+      "type": "employee",
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Фоновые разговоры, шум, обрывки речи без явного клиентского обращения или работы сотрудников. Много S? и пауз.",
+      "reason": "Разговор сотрудников о работе, терминале, клиентах в прошедшем времени. Нет активного клиента.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -571,82 +3046,124 @@
       "class_reason": null
     },
     {
-      "start": 1826,
-      "end": 1900,
+      "start": 1821,
+      "end": 1852,
       "type": "dialog",
       "confidence": 0.7,
-      "source": "merge",
-      "reason": "merge: Непрерывное продолжение: в конце сегмента 1 сотрудник начинает телефонный диалог ('Владимир слушаю вас'), сегмент 2 — это ответ на звонок и обсуждение доставки/сервиса с тем же клиентом. Разрыв минимальный.",
+      "source": "segmentation",
+      "reason": "Продолжение/завершение предыдущего визита или новый короткий диалог. Обсуждение возврата, клиент S24/S28 благодарит, упоминает покупку.",
+      "role": "customer",
+      "mission": "Рекламация",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.75,
+      "class_reason": "Клиент (S24) сообщает о проблеме с недавно купленным АКБ, продавец (S22✓) оформляет возврат по карте. Это возврат/жалоба на уже совершённую покупку, а не новая сделка."
+    },
+    {
+      "start": 1853,
+      "end": 1861,
+      "type": "background",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Фоновая речь, обрывки фраз, нет явного обращения к продавцу или вопроса о товаре.",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 1862,
+      "end": 1866,
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "rescan",
+      "reason": "Клиент (S27) рассказывает о покупке АКБ, рекомендациях соседа, скидке и благодарит продавца (S26). Явный клиентский контекст.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.85,
-      "class_reason": "Клиент (S24/S27) обсуждает возврат и покупку АКБ. В реплике 1887 есть явный акт оплаты: «8 950 я вам возвращаю а вы нам 900 рублей за старый», что подтверждает завершение сделки."
+      "class_reason": "Клиент подтверждает покупку по рекомендации соседа, упоминает скидку и итоговую сумму (минус 800), выражает благодарность. Признаки завершённой сделки."
+    },
+    {
+      "start": 1867,
+      "end": 1873,
+      "type": "background",
+      "confidence": 0.7,
+      "source": "segmentation",
+      "reason": "Разрозненные обрывки речи, неясный контекст, нет четкого диалога с продавцом.",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 1874,
+      "end": 1886,
+      "type": "dialog",
+      "confidence": 0.95,
+      "source": "resplit",
+      "reason": "Завершение взаимодействия с клиентом по АКБ: обсуждение заряда, время забора, прощание ('пожалуйста').",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Продавец (S22✓) сообщает клиенту, что АКБ держит нагрузку и можно приезжать забирать. Обсуждаются часы работы для забора. Признаков оплаты или покупки нового товара нет."
+    },
+    {
+      "start": 1887,
+      "end": 1900,
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "resplit",
+      "reason": "Новое приветствие ('добрый день', 'здравствуйте') и новый контекст: звонок/доставка, другой номер, обсуждение курьерской службы.",
+      "role": "employee",
+      "mission": "unknown",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Один основной спикер (S22✓) ведет телефонный разговор с удаленным клиентом (обсуждение доставки, номера, цены). По правилу 6 это рабочий разговор сотрудника, а не визит в магазин."
     },
     {
       "start": 1901,
-      "end": 1917,
+      "end": 1921,
       "type": "dialog",
-      "confidence": 0.75,
-      "source": "segmentation",
-      "reason": "Телефонный звонок: клиент спрашивает про АКБ 70Ач, продавец (S30) называет цены и условия доставки. Завершение: 'пожалуйста'.",
+      "confidence": 0.9,
+      "source": "resplit",
+      "reason": "Взаимодействие 1: Поиск АКБ, консультация по модели 70Ач, обсуждение доставки и возврат/чек. Завершается на 1921 (назван номер чека).",
       "role": "employee",
       "mission": "unknown",
       "is_sale": false,
       "loss_reason": null,
       "class_confidence": 0.9,
-      "class_reason": "Один основной спикер (S30) ведет телефонный разговор с удаленным клиентом (вопросы о доставке, наличии, цене). По правилу 6 это рабочий разговор сотрудника, а не визит в магазин."
+      "class_reason": "Один основной спикер (S30) ведет телефонный разговор с удаленным клиентом (вопросы о доставке, модели АКБ, ценах). S31 — коллега, помогающий найти товар. По правилу 6 это рабочий разговор сотрудника, а не визит клиента в магазин."
     },
     {
-      "start": 1918,
-      "end": 1925,
-      "type": "dialog",
-      "confidence": 0.7,
-      "source": "segmentation",
-      "reason": "Телефонный звонок: клиент спрашивает про возврат, продавец (S30) объясняет номер для доставки. Завершение: 'пожалуйста'.",
-      "role": "employee",
-      "mission": "unknown",
-      "is_sale": false,
-      "loss_reason": null,
-      "class_confidence": 0.9,
-      "class_reason": "Один спикер (S30), обсуждение возврата и диктовка номера для доставки. Признаки телефонного разговора сотрудника с удалённым клиентом (Правило 6)."
-    },
-    {
-      "start": 1926,
+      "start": 1922,
       "end": 1935,
-      "type": "employee",
-      "confidence": 0.8,
-      "source": "segmentation",
-      "reason": "Сотрудники (S30, S31) обсуждают возврат, чек, 'страшного не бывает'. Внутренний разговор после звонка.",
-      "role": null,
-      "mission": null,
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "resplit",
+      "reason": "Взаимошение 2: Новое приветствие 'Добрый день' (1922), консультация по номеру для доставки, выдача товара, прощание 'Спасибо' (1931).",
+      "role": "employee",
+      "mission": "unknown",
       "is_sale": false,
       "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
+      "class_confidence": 0.85,
+      "class_reason": "Разговор сотрудников: обсуждение номера для доставки, передача предмета, прощание между коллегами ('спасибо, ребят'). Клиент не присутствует."
     },
     {
       "start": 1936,
-      "end": 1970,
+      "end": 1997,
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Сотрудники (S30, S31, S32) обсуждают продажи, упущенные сделки, проблемы с терминалом, жару, окна. Явный внутренний разговор.",
-      "role": null,
-      "mission": null,
-      "is_sale": false,
-      "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
-    },
-    {
-      "start": 1971,
-      "end": 1997,
-      "type": "employee",
-      "confidence": 0.85,
-      "source": "segmentation",
-      "reason": "Сотрудники обсуждают варианты решения проблемы с окнами, отсутствие продаж, стресс от работы. Внутренний разговор.",
+      "reason": "Разговор сотрудников о продажах, проблемах с терминалом, жалобах, личных делах. Много нецензурной лексики, обсуждение работы.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -660,7 +3177,7 @@
       "type": "employee",
       "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Сотрудники проверяют терминал, списания, обсуждают рассрочку и отказ клиента. Внутренний разговор.",
+      "reason": "Сотрудники проверяют терминал, обсуждают списания, рассрочку. Внутренний рабочий процесс.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -674,7 +3191,7 @@
       "type": "background",
       "confidence": 0.5,
       "source": "segmentation",
-      "reason": "Короткие обрывки, английский шум, паузы. Неясный контекст.",
+      "reason": "Короткие обрывки, английский текст, паузы. Неясный контекст.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -688,7 +3205,7 @@
       "type": "background",
       "confidence": 0.6,
       "source": "segmentation",
-      "reason": "Фоновый голос зачитывает текст про игры (GTA 6, Forza). Не относится к работе магазина.",
+      "reason": "Фоновый голос (видео/подкаст) о видеоиграх GTA 6. Не относится к магазину.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -698,25 +3215,39 @@
     },
     {
       "start": 2018,
-      "end": 2134,
+      "end": 2046,
       "type": "dialog",
       "confidence": 0.7,
-      "source": "merge",
-      "reason": "merge: Непрерывный процесс покупки: обсуждение товара и цены переходит в оформление, выдачу чека и прощание. Пауза всего 8 секунд, контекст один.",
+      "source": "segmentation",
+      "reason": "Клиент S34/S32 спрашивает про доставку/контроль. Обсуждение наличия товара (Lemberg 75), цены. Краткий диалог.",
+      "role": "employee",
+      "mission": "unknown",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Разговор сотрудников о работе: обсуждение наличия товара (топ 75), отсутствие продаж («до хуя продаж нет»), пожелание хороших продаж. Клиентские признаки отсутствуют."
+    },
+    {
+      "start": 2047,
+      "end": 2129,
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Полный цикл покупки. Клиент S35 (Олег Лукин) покупает Lemberg 75. Оформление дисконтной карты, оплата картой, сдача старого АКБ, выдача чека и гарантийного талона.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент покупает АКБ Lemberg 75. Есть акт оплаты (карта, пин-код), расчет с учетом сдачи старого (9450 руб), выдача чека и гарантийного талона, прощание."
+      "class_reason": "Клиент покупает АКБ Lemberg 75. Есть акт оплаты (карта, пин-код), итоговая сумма с учетом сдачи старого (9450), выдача чека и гарантийного талона, прощание."
     },
     {
-      "start": 2135,
+      "start": 2130,
       "end": 2153,
-      "type": "background",
-      "confidence": 0.6,
+      "type": "employee",
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Фоновые разговоры, шум, обрывки речи про поезд и игры. Не клиентский диалог.",
+      "reason": "Разговор сотрудников после ухода клиента. Обсуждение оценки, фоновый голос (видео/подкаст) о играх.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -728,15 +3259,15 @@
       "start": 2154,
       "end": 2321,
       "type": "dialog",
-      "confidence": 0.85,
-      "source": "segmentation",
-      "reason": "Клиент (S33) выбирает АКБ для 'девятки', обсуждает Crossgate и Bravo, оставляет номер телефона для резерва. Длинный разговор с рекомендациями.",
+      "confidence": 0.6,
+      "source": "merge",
+      "reason": "merge: Непрерывный разговор с одним клиентом (S33) для Lada 9. В сегменте 2 клиент продолжает болтовню о знакомых/Казахстане, продавец (S32) присутствует и реагирует. Смена темы не означает смену клиента.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": false,
-      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
-      "class_confidence": 0.95,
-      "class_reason": "Клиент (Алексей) выбирает АКБ для ВАЗ-2109, обсуждает модели (CrossGate, Bravo), цены со скидкой за старый, диктует номер телефона для резервирования товара. Покупка не завершена: нет акта оплаты, клиент ушел подумать/дождаться звонка."
+      "loss_reason": null,
+      "class_confidence": 0.9,
+      "class_reason": "Клиент выбирает АКБ для ВАЗ-2109, обсуждает модели и цены. Продавец записал номер телефона для резервирования товара, клиент пообещал вернуться позже («я думаю, еще подобно»). Покупка не завершена в моменте, но решение отложено, а не отказ."
     },
     {
       "start": 2322,
@@ -744,27 +3275,27 @@
       "type": "dialog",
       "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Клиент (S31) просит прикурить/провода, покупает зарядное устройство. Завершение: 'до свидания'.",
+      "reason": "Новый клиент (S31/S30). Просьба прикурить/провода, покупка зарядного устройства. Обсуждение цены, выдача чека. Прощание.",
       "role": "customer",
       "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
       "class_confidence": 0.85,
-      "class_reason": "Клиент просит прикурить автомобиль (сервис). Обсуждение зарядного устройства и сумма 3710 не сопровождаются актом оплаты (способ, подтверждение), что указывает на консультацию или незавершенную сделку в рамках сервисного визита."
+      "class_reason": "Клиент просит прикурить автомобиль (аварийный сервис). Обсуждение зарядного устройства и цены, но нет акта оплаты (суммы к оплате, способа оплаты), визит завершается прощанием."
     },
     {
       "start": 2366,
       "end": 2449,
       "type": "dialog",
-      "confidence": 0.75,
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Клиент (S31) сдаёт старый АКБ, покупает клеммы, обсуждает состояние АКБ. Завершение: 'спасибо, до свидания'.",
+      "reason": "Клиент S31/S30. Сдача старого АКБ, покупка клемм/проводов. Обсуждение цены, выдача чека. Прощание.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент сдал старый АКБ, купил новый (обсуждение клемм, итоговая сумма 480 руб. после вычета сдачи, выдача чека, прощание)."
+      "class_reason": "Клиент сдал старый АКБ и купил новый (клеммы/провода). Есть акт оплаты: расчет итоговой суммы (500 руб), выдача чека, прощание."
     },
     {
       "start": 2450,
@@ -772,49 +3303,49 @@
       "type": "dialog",
       "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Клиент (S34) спрашивает номер автоэлектрика Руслана. Сотрудники ищут номер, клиент диктует свой номер для записи. Завершение: 'спасибо'.",
+      "reason": "Клиент S34 спрашивает номер автоэлектрика. Сотрудники ищут номер. Обмен номером телефона (возможно, запись). Завершение.",
       "role": "customer",
       "mission": "Помощь",
       "is_sale": false,
       "loss_reason": null,
-      "class_confidence": 0.85,
-      "class_reason": "Клиент спрашивает номер телефона автоэлектрика. Сотрудники ищут контакт, записывают цифры. Это запрос помощи/информации, а не покупка или сервис по АКБ."
+      "class_confidence": 0.75,
+      "class_reason": "Клиент спрашивает номер телефона автоэлектрика. Продавец ищет контакт, обсуждает цены на услуги (800 руб.), в итоге продиктовал номер. Это запрос помощи/контакта, а не покупка АКБ."
     },
     {
       "start": 2496,
-      "end": 2599,
+      "end": 2549,
       "type": "dialog",
       "confidence": 0.9,
-      "source": "merge",
-      "reason": "merge: Разрыв 0.2 сек. Прямое продолжение фразы про рассрочку (S39), обсуждение того же аккумулятора Crossgate и оформление покупки.",
+      "source": "segmentation",
+      "reason": "Клиент S40. Диагностика старого АКБ (замыкание, нет электролита). Рекомендация Crossgate. Обсуждение рассрочки, цены, условий эксплуатации.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": false,
-      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "loss_reason": null,
       "class_confidence": 0.9,
-      "class_reason": "Клиент (S40) диагностирует АКБ, обсуждает покупку нового (Crossgate) и рассрочку. В конце договорились, что клиент приедет позже с паспортом для оформления. Акт оплаты в текущем диалоге отсутствует."
+      "class_reason": "Клиент привез АКБ на диагностику, продавец выявил неисправность и предложил замену (Crossgate) с рассрочкой. Клиент согласился подумать («давать попозже»), акта оплаты нет, решение отложено."
     },
     {
-      "start": 2600,
+      "start": 2550,
       "end": 2712,
       "type": "dialog",
       "confidence": 0.8,
       "source": "merge",
-      "reason": "merge: Разрыв 0.6 сек. Прямое продолжение обсуждения технических деталей аккумулятора (кальций/сыворотка) и завершение сделки (выдача гарантии, прощание) с тем же клиентом.",
+      "reason": "merge: Непрерывный разговор с одним клиентом (S42, Артур). В сегменте 1 обсуждаются технические детали и цена, в сегменте 2 — завершение сделки (выдача чека, прощание). Пауза 0.6 сек, смена спикеров отсутствует.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент выбрал АКБ, назвал телефон, подтвердил оплату наличными, названа итоговая сумма к оплате (7650), выдан гарантийный талон, прощание."
+      "class_reason": "Клиент выбрал АКБ, назвал телефон и имя, согласовал оплату наличными, продавец назвал итоговую сумму с учетом скидки за старый АКБ (7650), выдал гарантийный талон и попрощался."
     },
     {
       "start": 2713,
       "end": 2719,
       "type": "employee",
-      "confidence": 0.9,
+      "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Разговор сотрудников о генераторе и нагрузке на аккумулятор, тестирование оборудования.",
+      "reason": "Обсуждение технических параметров генератора и аккумуляторов между сотрудниками (S37, S39) без клиента.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -824,39 +3355,53 @@
     },
     {
       "start": 2720,
-      "end": 2806,
+      "end": 2773,
       "type": "dialog",
-      "confidence": 0.8,
-      "source": "merge",
-      "reason": "merge: Непрерывный процесс: в конце сегмента 1 согласована замена на 65-й, в начале сегмента 2 сотрудник пробивает чек и тестирует новый аккумулятор. Пауза всего 6 секунд.",
+      "confidence": 0.85,
+      "source": "segmentation",
+      "reason": "Клиент (S43) выбирает АКБ, обсуждает скидки, оставляет старый на зарядку, продиктовал номер телефона и имя.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": false,
-      "loss_reason": "В магазине не оказалось нужного кол-ва или модели",
+      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
       "class_confidence": 0.85,
-      "class_reason": "Клиент выбрал АКБ 65-й, обсуждены цена и сдача старого. Однако сделка не завершена: продавец сообщает, что зарядные места заняты, нужно ждать 4-5 дней, и записывает клиента на обслуживание/замену в будущем. Акт оплаты отсутствует."
+      "class_reason": "Клиент (S43) обсуждает выбор АКБ, спрашивает про скидки и рассрочку. Продавец (S37) консультирует по моделям и срокам зарядки. В конце записан телефон и имя клиента, но нет акта оплаты (суммы к оплате, способа оплаты), что указывает на отложенное решение или уход после консультации."
     },
     {
-      "start": 2807,
+      "start": 2774,
+      "end": 2787,
+      "type": "employee",
+      "confidence": 0.8,
+      "source": "segmentation",
+      "reason": "Сотрудники обсуждают план продаж, количество проданных АКБ и провода, ругаются на день.",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 2788,
       "end": 2888,
       "type": "dialog",
       "confidence": 0.8,
       "source": "merge",
-      "reason": "merge: Непрерывный процесс оформления покупки: в первом сегменте расчет и выдача чека, во втором — сдача денег, обсуждение гарантии и диагностика того же аккумулятора. Клиент один и тот же.",
+      "reason": "merge: Один и тот же клиент (S43, Михаил) в обоих сегментах. В первом идет оформление покупки (телефон, карта, сумма), во втором — выдача сдачи, гарантия и обсуждение аналогов. Непрерывный процесс одной сделки.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент выбрал АКБ, назван итог к оплате (13150 минус сдача), указан способ оплаты (наличные), выдана сдача и гарантия. Покупка завершена."
+      "class_reason": "Клиент (Михаил) купил АКБ. Есть акт оплаты: сумма 13150 минус 800 за старый, выдача сдачи 2700, оформление гарантии и чека. Также открыта дисконтная карта."
     },
     {
       "start": 2889,
       "end": 2931,
       "type": "employee",
-      "confidence": 0.9,
+      "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают итоги дня, продажи, проблемы с клиентами (в прошедшем времени), внутренние дела (списания, план).",
+      "reason": "Сотрудники обсуждают сложность дня, продажи, инвентаризацию и проблемы с системой 1С.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -868,23 +3413,23 @@
       "start": 2932,
       "end": 3049,
       "type": "dialog",
-      "confidence": 0.85,
+      "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Новый клиент (S44/S41): выбор АКБ, проверка, оформление дисконтной карты, оплата, выдача чеков, прощание.",
+      "reason": "Клиент (S44) покупает АКБ, оформляет карту, оплачивает, получает чек и сдачу, обсуждает сервисное обслуживание.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Четкий процесс покупки: выбор АКБ, сдача старого, оформление дисконтной карты, оплата картой (6350 руб), выдача чека и гарантии, прощание."
+      "class_reason": "Клиент выбрал АКБ, названа итоговая сумма к оплате (6350), проведена оплата картой, выданы чек и гарантия, открыта дисконтная карта. Покупка завершена."
     },
     {
       "start": 3050,
       "end": 3131,
       "type": "employee",
-      "confidence": 0.9,
+      "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают сложные случаи дня, рекламации, проблемы со стартерами, внутренние бытовые вопросы.",
+      "reason": "Сотрудники обсуждают рекламации, проблемы с клиентами (стартер, АКБ), план продаж и личные истории.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -896,23 +3441,23 @@
       "start": 3132,
       "end": 3269,
       "type": "dialog",
-      "confidence": 0.75,
+      "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Клиент (S48) с проблемой АКБ (подозрение на брак/подмену), проверка по базе, обсуждение гарантии, покупка нового АКБ и зарядного устройства, оплата.",
+      "reason": "Клиент (S48) покупает АКБ, обсуждает зарядное устройство, оформляет карту, оплачивает картой, получает гарантию.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент (S48) покупает АКБ. Есть акт оплаты: сумма 550 руб, оплата картой, ввод пин-кода, выдача чека и гарантийного талона. Обсуждается сдача старого АКБ."
+      "class_reason": "Клиент покупает новый АКБ. Есть акт оплаты: сумма 550 руб, оплата картой, ввод пин-кода, печать гарантии. Также обсуждается сдача старого АКБ."
     },
     {
       "start": 3270,
       "end": 3314,
       "type": "employee",
-      "confidence": 0.8,
+      "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают технические моменты, ремонт оборудования, внутренние шутки.",
+      "reason": "Фрагментарные реплики сотрудников, обсуждение оборудования и бытовых моментов, много шума и пауз.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -924,37 +3469,37 @@
       "start": 3315,
       "end": 3654,
       "type": "dialog",
-      "confidence": 0.8,
+      "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Клиент (S50) с вопросом по гарантии/истории покупок, проверка по базе, покупка АКБ, обучение использованию зарядного устройства, выдача документов.",
+      "reason": "Клиент (S50) разбирается с историей покупки, покупает новый АКБ, обсуждает зарядное устройство, оформляет карту, получает инструктаж.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент выбрал АКБ, названа итоговая сумма с учетом скидки и сдачи старого (6650), создана дисконтная карта, установлена батарея, выдана гарантия, назначен звонок для оценки работы. Все признаки завершённой сделки."
+      "class_reason": "Клиент выбрал АКБ, названа итоговая сумма с учетом скидки и сдачи старого (6650), оформлена дисконтная карта, начислены бонусы, проведена установка и проверка генератора, выдана гарантия. Все признаки завершённой сделки присутствуют."
     },
     {
       "start": 3655,
       "end": 3733,
       "type": "dialog",
-      "confidence": 0.9,
+      "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Клиент (S54) обсуждает состояние АКБ, пробег, генератор с продавцом (S53). Есть вопросы о цене, рассрочке, рекомендации по замене. Завершается проверкой генератора.",
+      "reason": "Консультация клиента (S54) по выбору АКБ, обсуждение цены, рассрочки, проверка генератора и состояния батареи. Присутствуют признаки покупки/обслуживания.",
       "role": "customer",
-      "mission": "Купить",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
-      "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
+      "loss_reason": null,
       "class_confidence": 0.85,
-      "class_reason": "Клиент обсуждает выбор АКБ, цены, рассрочку и диагностику генератора. Покупка не завершена: нет акта оплаты, клиент продолжает консультации и проверки."
+      "class_reason": "Клиент привез машину для диагностики АКБ и генератора. Обсуждаются параметры, рекомендации по зарядке и замене, но акта оплаты нет. В конце проводится повторная проверка генератора."
     },
     {
       "start": 3734,
       "end": 3740,
-      "type": "background",
-      "confidence": 0.6,
+      "type": "employee",
+      "confidence": 0.7,
       "source": "segmentation",
-      "reason": "Шум, обрывки фраз, французский/английский, неясный контекст. Пауза 1м31с перед этим.",
+      "reason": "Разговор сотрудников после паузы, обсуждение 'упрямого' клиента и технических моментов, без активного участия текущего клиента.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -966,9 +3511,9 @@
       "start": 3741,
       "end": 3773,
       "type": "employee",
-      "confidence": 0.85,
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Сотрудники (S53, S55, S56) обсуждают возврат АКБ, ошибки в 1С, кассу, обучение, подписи. Упоминание клиента в прошедшем времени ('человек на возврат').",
+      "reason": "Внутренние дела: обсуждение чеков, обучение, подписи, работа с 1С, возвраты, ошибки программы. Клиент не участвует.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -980,9 +3525,9 @@
       "start": 3774,
       "end": 3798,
       "type": "employee",
-      "confidence": 0.7,
+      "confidence": 0.75,
       "source": "segmentation",
-      "reason": "Разговор сотрудников о рейтинге, планах продаж, проводах. S57 уходит ('я умчался'). Обсуждение внутренних метрик.",
+      "reason": "Разговор сотрудников о рейтингах, планах продаж, обсуждение товара (перемычки) и фоновые шумы/объявления.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -992,11 +3537,11 @@
     },
     {
       "start": 3799,
-      "end": 3872,
+      "end": 3883,
       "type": "employee",
-      "confidence": 0.8,
+      "confidence": 0.95,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают ошибки в чеках, возвраты, залитый водой АКБ от клиента (в прошедшем времени), цены, количество продаж за смену.",
+      "reason": "Сотрудники обсуждают ошибки в 1С, возвраты, поврежденный АКБ клиентом и статистику продаж. Клиентского обращения нет.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1005,26 +3550,26 @@
       "class_reason": null
     },
     {
-      "start": 3873,
+      "start": 3884,
       "end": 3892,
       "type": "dialog",
-      "confidence": 0.75,
-      "source": "segmentation",
-      "reason": "Клиент (S54) спрашивает про запах кислоты, продавец (S55) уточняет, когда меняли АКБ. Короткий диалог о проблеме.",
-      "role": "employee",
-      "mission": "unknown",
+      "confidence": 0.85,
+      "source": "rescan",
+      "reason": "Клиент (S53) спрашивает 'посмотреть счет', сотрудники (S54/S55) отвечают о работе АКБ и запахе кислоты. Короткий клиентский диалог.",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
-      "class_confidence": 0.85,
-      "class_reason": "Сотрудники обсуждают статистику продаж за день ('8 продаж'), технические детали оборудования и фоновые шумы. Клиентские реплики отсутствуют или являются обрывками без контекста обращения."
+      "class_confidence": 0.75,
+      "class_reason": "Клиент описывает проблему с АКБ (запах кислоты, работа), продавец уточняет детали. Признаки диагностики/сервиса, нет акта оплаты."
     },
     {
       "start": 3893,
       "end": 3911,
       "type": "background",
-      "confidence": 0.5,
+      "confidence": 0.6,
       "source": "segmentation",
-      "reason": "Длинные паузы, обрывки фраз, английский, неясный контекст. Вероятно фоновый шум или перерыв.",
+      "reason": "Фоновые шумы, обрывки фраз, длинные паузы, неясный контекст. Возможно, фоновое видео или разговор не по теме.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1034,39 +3579,39 @@
     },
     {
       "start": 3912,
-      "end": 4094,
+      "end": 3925,
+      "type": "dialog",
+      "confidence": 0.85,
+      "source": "resplit",
+      "reason": "Первое приветствие (3912). Клиент обсуждает доставку/курьера и состояние АКБ. Обрыв на 3925 перед паузой.",
+      "role": "employee",
+      "mission": "unknown",
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": 0.85,
+      "class_reason": "Один основной спикер (S56) ведет телефонный разговор с удаленным клиентом (упоминается курьер, скидка, имя собеседника). Физического присутствия клиента в магазине нет, признаки телефонного общения."
+    },
+    {
+      "start": 3926,
+      "end": 4113,
       "type": "dialog",
       "confidence": 0.8,
       "source": "merge",
-      "reason": "merge: Разрыв 0.2 сек. Прямое продолжение разговора: обсуждение новостей/дронов переходит в обсуждение цены и чека, затем в технические детали аккумулятора. Один клиент, одна сделка.",
+      "reason": "merge: Непрерывный процесс замены аккумулятора: в сегменте 1 обсуждают старый АКБ и начинают установку, в сегменте 2 продавец спрашивает способ оплаты и печатает чек за ту же сделку. Смена темы на бытовое общение не меняет клиента.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент (S59) покупает АКБ. Есть акт оплаты: расчет итоговой суммы (10900), обсуждение способа (карта/наличные), выдача чека. Обсуждение старого АКБ и установка нового."
-    },
-    {
-      "start": 4095,
-      "end": 4113,
-      "type": "dialog",
-      "confidence": 0.8,
-      "source": "segmentation",
-      "reason": "Клиент (S54) покупает стеклоомыватель ('прозрачную'). Короткий диалог о выборе и оплате картой. Прощание.",
-      "role": "customer",
-      "mission": "Купить",
-      "is_sale": true,
-      "loss_reason": null,
-      "class_confidence": 0.85,
-      "class_reason": "Клиент выбирает товар (прозрачную/голубую), подтверждает покупку («беру»), оплачивает картой («по карте»), получает товар и прощается. Присутствуют все признаки завершённой сделки."
+      "class_reason": "Клиент (S59) покупает АКБ. Продавец (S55✓) называет итоговую сумму с учетом скидки за старый и бонусов (10900), клиент подтверждает оплату картой, продавец печатает чек и устанавливает батарею."
     },
     {
       "start": 4114,
       "end": 4177,
       "type": "dialog",
-      "confidence": 0.9,
+      "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Клиент (S62) покупает АКБ. Обсуждение цены, скидки за старый, карта лояльности, обмен номером телефона. Оформление чека и гарантии.",
+      "reason": "Обслуживание клиента S62: выбор АКБ (60-я), обсуждение цены, скидка за старый, оформление карты клиента, оплата, выдача чека, прощание.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
@@ -1078,9 +3623,9 @@
       "start": 4178,
       "end": 4399,
       "type": "employee",
-      "confidence": 0.95,
+      "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Долгий разговор сотрудников (S61, S63, S65) о планах продаж, зарплате, штрафах, работе на заводе в Германии, условиях труда. Без клиентов.",
+      "reason": "Долгий разговор сотрудников (S61, S63, S65) о планах продаж, зарплате, штрафах, работе на заводе в Германии, условиях труда, форме. Полностью внутренний контекст.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1094,7 +3639,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Разговор сотрудников о работе (болгарка, почта, смена), личные истории, обсуждение зарплаты и быта. Клиентов нет.",
+      "reason": "Разговор сотрудников о работе (болгарка, почта, смена), личные истории, обсуждение зарплаты и оборудования. Клиентов нет.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1106,7 +3651,7 @@
       "start": 4460,
       "end": 4467,
       "type": "background",
-      "confidence": 0.6,
+      "confidence": 0.5,
       "source": "segmentation",
       "reason": "Фрагментарная речь, шум, длинные паузы, неясный контекст, вероятно фоновые разговоры или обрывки.",
       "role": null,
@@ -1122,7 +3667,7 @@
       "type": "employee",
       "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают работу терминала, кассу, наличные/карты, проблемы с оборудованием. Внутренний рабочий диалог.",
+      "reason": "Сотрудники обсуждают проблемы с терминалом оплаты, сверяют кассу (наличные/карты), внутренние дела.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1132,11 +3677,11 @@
     },
     {
       "start": 4496,
-      "end": 4506,
-      "type": "employee",
-      "confidence": 0.7,
+      "end": 4510,
+      "type": "background",
+      "confidence": 0.4,
       "source": "segmentation",
-      "reason": "Обсуждение курьера, доставки товара (АКБ), внутренние дела магазина. Шумный ASR, но контекст рабочий.",
+      "reason": "Шумный ASR, длинные паузы, неясные фразы, вероятно фоновый шум или обрывки разговоров без явного диалога.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1145,26 +3690,26 @@
       "class_reason": null
     },
     {
-      "start": 4507,
+      "start": 4511,
       "end": 4516,
-      "type": "background",
-      "confidence": 0.5,
+      "type": "dialog",
+      "confidence": 0.6,
       "source": "segmentation",
-      "reason": "Английские/иностранные обрывки, шум, длинные паузы. Неясно, кто говорит и о чем. Вероятно фоновый шум или посторонние.",
-      "role": null,
-      "mission": null,
+      "reason": "Краткое взаимодействие: клиент приносит АКБ ('Держи, проверим'), продавец осматривает машину. Короткий фрагмент, вероятно стык.",
+      "role": "customer",
+      "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
+      "class_confidence": 0.65,
+      "class_reason": "Продавец (S66✓) принимает АКБ («Держи, проверим») и обсуждает состояние машины с клиентом. Признаки диагностики/сервиса, нет акта оплаты."
     },
     {
       "start": 4517,
       "end": 4532,
       "type": "background",
-      "confidence": 0.5,
+      "confidence": 0.4,
       "source": "segmentation",
-      "reason": "Фрагментарная речь, шум, длинные паузы. Текст не складывается в связный диалог с клиентом или сотрудниками.",
+      "reason": "Шумный ASR, длинные паузы, неясные фразы, вероятно фоновый шум или обрывки разговоров.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1174,11 +3719,11 @@
     },
     {
       "start": 4533,
-      "end": 4675,
+      "end": 4676,
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Длинный внутренний разговор сотрудников: подсчет продаж, сдача денег, обсуждение клиентов (в прошедшем времени), логистика (лом, минводы), технические вопросы кассы. Клиентов в этот момент нет.",
+      "reason": "Долгий разговор сотрудников: подведение итогов дня, подсчет продаж, обсуждение клиентов (в прошедшем времени), логистика (лом, минводы), внутренние шутки.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1187,18 +3732,18 @@
       "class_reason": null
     },
     {
-      "start": 4676,
+      "start": 4677,
       "end": 4716,
       "type": "dialog",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Клиент спрашивает про ареометр, покупает его, получает инструкцию по сборке. Продавец оформляет чек. Чёткое клиентское взаимодействие.",
+      "reason": "Клиент спрашивает про ареометр, покупает, получает инструкцию по сборке, оплачивает, прощается.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.9,
-      "class_reason": "Клиент спрашивает о наличии ареометра, продавец объясняет сборку, клиент соглашается ('Все понятно'), происходит выдача чека и прощание. Признаки завершённой сделки."
+      "class_reason": "Клиент покупает ареометр. Продавец (S66✓) консультирует, собирает товар, называет сумму (9), выдает чек. Клиент благодарит и прощается. Признаки завершённой сделки присутствуют."
     },
     {
       "start": 4717,
@@ -1206,7 +3751,7 @@
       "type": "employee",
       "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают звонок от другого магазина (Минводы), логистику, настройки телефона/камеры. Внутренний рабочий процесс.",
+      "reason": "Сотрудники обсуждают терминал, парол, логистику (минводы), технические моменты кассы. Клиентов нет.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1218,15 +3763,15 @@
       "start": 4760,
       "end": 4772,
       "type": "dialog",
-      "confidence": 0.85,
+      "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Клиент спрашивает цену антифриза (замерзайки), узнаёт состав, покупает. Короткий, но чёткий диалог.",
+      "reason": "Клиент спрашивает цену антифриза ('замерзайка'), покупает, оплачивает.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": false,
       "loss_reason": "Получил консультацию/провел мониторинг цен/ассортимента и ушел",
-      "class_confidence": 0.65,
-      "class_reason": "Клиент спрашивает цену антифриза (540 руб), обсуждает состав (изопропанол). Фраза 'я берем просто' двусмысленна, но отсутствует акт оплаты (сумма к оплате, способ оплаты), что указывает на незавершенную сделку или уход."
+      "class_confidence": 0.75,
+      "class_reason": "Клиент спрашивает цену антифриза (540 руб.), обсуждает состав (изопропанол). Фраза 'я берем просто' не подтверждена актом оплаты (нет итоговой суммы к оплате, способа оплаты или сдачи), диалог обрывается на фоне шума/другого разговора."
     },
     {
       "start": 4773,
@@ -1234,7 +3779,7 @@
       "type": "background",
       "confidence": 0.6,
       "source": "segmentation",
-      "reason": "Фоновая речь, возможно видео/музыка или посторонний разговор (упоминание игр/персонажей), не связанное с обслуживанием.",
+      "reason": "Фоновая речь, возможно видео/музыка или посторонний разговор (упоминание игр/персонажей), не связано с обслуживанием.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1248,13 +3793,13 @@
       "type": "dialog",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Клиент (S73) приходит менять АКБ. Обсуждение старого АКБ, проверка генератора, подбор нового, оплата, бонусы, гарантия. Длинный полный цикл обслуживания.",
+      "reason": "Клиент (S73) покупает АКБ: подбор, проверка генератора, обмен номера, оплата, скидка, установка, прощание. Длинный непрерывный диалог.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент покупает АКБ (Rosgate). Есть акт оплаты: сумма 6150 руб. с учетом сдачи старого, оплата картой, выдача чека/гарантии, прощание."
+      "class_reason": "Клиент приехал на машине, продавец диагностировал старый АКБ, установил новый. Есть акт оплаты: сумма к оплате (6150), способ (карта), выдача чека/гарантии, прощание."
     },
     {
       "start": 4959,
@@ -1262,7 +3807,7 @@
       "type": "employee",
       "confidence": 0.95,
       "source": "segmentation",
-      "reason": "Разговор сотрудников о поставках с рынка, зарплате и балансе продаж. Клиентского обращения нет.",
+      "reason": "Разговор сотрудников о клиентах с рынка, зарплате и балансе продаж. Нет прямого обращения клиента.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1276,35 +3821,35 @@
       "type": "dialog",
       "confidence": 0.98,
       "source": "rescan",
-      "reason": "Клиент обращается с проблемой АКБ/генератора, продиктовал телефон, сотрудник просит открыть капот для проверки.",
+      "reason": "Клиент (S71) обращается: 'здравствуйте', сообщает о проблеме с АКБ/генератором, продиктовал телефон. Продавец (S67) принимает заявку и просит открыть капот.",
       "role": "customer",
       "mission": "Сдать/Забрать АКБ/Сервисное обслуживание",
       "is_sale": false,
       "loss_reason": null,
       "class_confidence": 0.9,
-      "class_reason": "Клиент обращается с проблемой АКБ и генератора, просит диагностику. Продавец предлагает проверить оборудование. Это сервисное обслуживание, а не покупка."
+      "class_reason": "Клиент обращается с проблемой АКБ и генератора, просит диагностику. Продавец подтверждает проверку. Акт оплаты отсутствует, визит сервисный."
     },
     {
       "start": 4998,
       "end": 5012,
-      "type": "background",
-      "confidence": 0.5,
+      "type": "dialog",
+      "confidence": 0.6,
       "source": "segmentation",
-      "reason": "Фрагментарная речь, шум, длинные паузы. Неясный контекст, вероятно фоновые звуки или обрывки разговоров.",
-      "role": null,
-      "mission": null,
+      "reason": "Краткое взаимодействие: проверка плотности АКБ, клиент говорит 'завод сыграла' (завелась). Короткий фрагмент.",
+      "role": "unknown",
+      "mission": "unknown",
       "is_sale": false,
       "loss_reason": null,
-      "class_confidence": null,
-      "class_reason": null
+      "class_confidence": 0.3,
+      "class_reason": "Фрагменты речи бессвязны, содержат иностранные слова и технические термины без явного клиентского контекста или диалога с продавцом."
     },
     {
       "start": 5013,
       "end": 5021,
       "type": "background",
-      "confidence": 0.5,
+      "confidence": 0.4,
       "source": "segmentation",
-      "reason": "Фрагментарная речь, шум, длинные паузы. Текст не складывается в связный диалог.",
+      "reason": "Шумный ASR, длинные паузы, неясные фразы, вероятно фоновый шум.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1314,31 +3859,45 @@
     },
     {
       "start": 5022,
-      "end": 5113,
+      "end": 5138,
       "type": "dialog",
-      "confidence": 0.95,
-      "source": "resplit",
-      "reason": "Первый клиент: приветствие 18:14, обсуждение АКБ, проверка напряжения, завершение проверки перед новым обращением.",
-      "role": "customer",
-      "mission": "Купить",
-      "is_sale": false,
-      "loss_reason": null,
-      "class_confidence": 0.75,
-      "class_reason": "Клиент обсуждает выбор АКБ для своей машины (2001 г., 1.6 л), сравнивает цены и характеристики. В конце идет проверка нового аккумулятора (глазок, напряжение), но акт оплаты (сумма к оплате, способ оплаты) в тексте отсутствует."
-    },
-    {
-      "start": 5114,
-      "end": 5200,
-      "type": "dialog",
-      "confidence": 0.95,
-      "source": "resplit",
-      "reason": "Второй клиент: новое приветствие 18:29, выбор АКБ, оплата картой, списание бонусов, прощание 18:35.",
+      "confidence": 0.9,
+      "source": "merge",
+      "reason": "merge: Непрерывное оформление одной сделки: в сегменте 1 обсуждают характеристики и цену АКБ, в сегменте 2 сразу после проверки напряжения (12.6/10.6) переходят к оплате, вводу телефона и скидке. Клиент тот же, пауза минимальная.",
       "role": "customer",
       "mission": "Купить",
       "is_sale": true,
       "loss_reason": null,
       "class_confidence": 0.95,
-      "class_reason": "Клиент выбирает АКБ, называет госномер, подтверждает оплату картой («прикладывайте»), получает сдачу/скидку и прощается. Присутствуют все признаки завершённой сделки."
+      "class_reason": "Клиент выбирает АКБ, обсуждаются цены и скидки. Есть акт оплаты: названа итоговая сумма (8200), выбран способ (наличные), подтверждена сдача старого АКБ."
+    },
+    {
+      "start": 5139,
+      "end": 5157,
+      "type": "background",
+      "confidence": 0.5,
+      "source": "segmentation",
+      "reason": "Фрагментарная речь, шум, неясный контекст, вероятно фоновые разговоры.",
+      "role": null,
+      "mission": null,
+      "is_sale": false,
+      "loss_reason": null,
+      "class_confidence": null,
+      "class_reason": null
+    },
+    {
+      "start": 5158,
+      "end": 5200,
+      "type": "dialog",
+      "confidence": 0.9,
+      "source": "segmentation",
+      "reason": "Клиент (S78) покупает АКБ: подбор, обсуждение надежности, оплата, скидка, прощание.",
+      "role": "customer",
+      "mission": "Купить",
+      "is_sale": true,
+      "loss_reason": null,
+      "class_confidence": 0.95,
+      "class_reason": "Клиент выбирает АКБ, называет номер телефона, подтверждает списание бонусов, называет PIN-код карты, продавец называет итоговую сумму и просит приложить карту. Присутствуют все признаки акта оплаты."
     },
     {
       "start": 5201,
@@ -1346,7 +3905,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают ушедшего клиента (генератор), итоги дня, личные истории (туалет, Никита), планы. Внутренний диалог в конце смены.",
+      "reason": "Разговор сотрудников после закрытия/в конце смены: обсуждение генератора последнего клиента, личные истории (туалет, Никита), планы на завтра.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1360,7 +3919,7 @@
       "type": "employee",
       "confidence": 0.95,
       "source": "segmentation",
-      "reason": "Сотрудники обсуждают работу терминала, регистрацию телефона, использование WhatsApp/Telegram для работы, курение и бензин. Клиентов нет.",
+      "reason": "Обсуждение рабочих процессов: терминалы, регистрация телефонов, использование WhatsApp/Telegram для клиентов, личные номера, курение. Нет активного клиента.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1374,7 +3933,7 @@
       "type": "background",
       "confidence": 0.8,
       "source": "segmentation",
-      "reason": "Фоновый английский разговор (вероятно, видео или посторонние), длинные паузы, нет связи с магазином.",
+      "reason": "Фоновая речь на английском и обрывки фраз, не связанные с обслуживанием или внутренними делами магазина. Вероятно, посторонний разговор или шум.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1388,7 +3947,7 @@
       "type": "employee",
       "confidence": 0.85,
       "source": "segmentation",
-      "reason": "Короткий обмен репликами сотрудников, обсуждение отчета и личных отношений (сестра/брат).",
+      "reason": "Короткий обмен репликами сотрудников (S80, S81, S82) о личных отношениях/семье и подготовке к отчету. Контекст закрытия смены.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1402,7 +3961,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Процедура закрытия смены: проверка дверей, выключение зарядок, обсуждение дня.",
+      "reason": "Процедура закрытия магазина: проверка дверей, выключение зарядок, снятие лака. Явные действия сотрудников по завершению рабочего дня.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1416,7 +3975,7 @@
       "type": "employee",
       "confidence": 0.9,
       "source": "segmentation",
-      "reason": "Обсуждение контактов электриков, проблемы с Wi-Fi и телефоном, технические вопросы.",
+      "reason": "Обсуждение контактов электриков, проблемы с Wi-Fi и телефоном, технические мелочи. Разговор сотрудников между собой.",
       "role": null,
       "mission": null,
       "is_sale": false,
@@ -1430,7 +3989,7 @@
       "type": "employee",
       "confidence": 0.95,
       "source": "segmentation",
-      "reason": "Подведение итогов дня: подсчет выручки, обсуждение заявок и клиента, который купил два аккумулятора, завершение работы.",
+      "reason": "Подведение итогов дня: подсчет выручки, обсуждение заявок, жалобы клиента на аккумулятор (в прошедшем времени), завершение работы программы. Чисто внутренний разбор.",
       "role": null,
       "mission": null,
       "is_sale": false,

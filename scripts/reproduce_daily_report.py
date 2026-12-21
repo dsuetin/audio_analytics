@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""reproduce_daily_report — побайтовое воспроизведение эталонного daily JSON.
+"""reproduce_daily_report — побайтовое воспроизведение эталонного daily JSON
+(+ изолированные historical-прогоны / benchmark).
 
 Запускает ИСХОДНЫЙ алгоритм, которым был получен эталонный отчёт за
 2026-12-01 (OneShot `daily-diarization` v2.1, первоначальный лог
@@ -40,12 +41,54 @@ cmp IDENTICAL).
 Изоляция: отдельная scratch-БД (daily_dd_nofilter_repro_<date>),
 отдельный каталог результатов (reports/diarization_repro_<date>/),
 отдельный S3 art-бакет (diarization-daily-repro<date>). Production-БД,
-production-отчёты и production art-бакет НЕ трогаются. Aудио берётся
+production-отчёты и production art-бакет НЕ трогаются. Аудио берётся
 только из существующего S3 audio-sessions (read-only).
+
+=== РЕЖИМЫ (2026-12-10, фикс повторного запуска) =========================
+
+Повторный запуск — штатный сценарий. Скрипт проверяет принадлежность
+scratch-БД (store+day+processing_id+конфигурация, meta в nf.kv) и
+выбирает действие:
+
+  --mode auto (по умолчанию):
+    * БД нет / пустая           -> новый прогон (NEW RUN);
+    * прогон завершён (finalized + JSON) -> идемпотентный exit 0,
+      повторной обработки НЕТ;
+    * прогон не завершён        -> RESUME (перезапуск того же one-shot;
+      готовый блоки/минуты — reuse по identity БЕЗ пере-инференса,
+      в полёте — пере-инференс через catch-up сервиса);
+    * БД принадлежит другому прогону -> диагностическая ошибка (exit 4)
+      + безопасные следующие действия.
+  --mode resume: только RESUME существующего совместимого прогона.
+  --mode new:      новый изолированный прогон; если имя занято —
+      автоматически уникальное имя <db>_r2, <db>_r3, … (старый прогон
+      не трогается).
+  --mode recreate: пересоздание scratch-БД ТОЛЬКО после pg_dump-бэкапа
+      (backups/reproduce_db_backups/). Защищённые БД (см. ниже) —
+      запрещены (exit 5).
+
+Защищённые БД (удалять/пересоздавать ЗАПРЕЩЕНО):
+  daily_dd_nofilter_repro_20261208
+  daily_dd_nofilter_repro_20261209
+(данные эталонных repro-прогонов; только RESUME/чтение).
+
+Каждый новый прогон записывает meta (nf.kv k='repro_meta'): date, store,
+model, sequence, replay-флаги, processing_id, created_at — источник
+совместимости для RESUME. Прогон, запущенный до введения meta,
+признаётся совместимым по store+day из nf.store_days.
 
 Запуск (ручной):
   python3 scripts/reproduce_daily_report.py \
       --date 2026-12-01 --store 'г_Минеральные_Воды_ул_Московская_д_29_6'
+
+Параллельные прогон/4-инстансный benchmark (4 магазина, nemotron_hist):
+  python3 scripts/reproduce_daily_report.py --date 2026-12-04 \\
+      --store '<store_i>' --mode new --no-publish \\
+      --nemotron-model nemotron_hist --sequence-params \\
+      --db daily_dd_nofilter_bench4_<store31>_20261204 \\
+      --reports-dir reports/diarization_bench4_<store31>_20261204 \\
+      --art-bucket diarization-daily-bench4-<store31>-20261204 \\
+      --no-replay-compat --stall-min 0 --max-runtime-min 0
 """
 from __future__ import annotations
 
@@ -64,8 +107,19 @@ LOG_DIR = "/tmp/opencode"
 PROD_DB = "daily_dd_nofilter"          # production-БД — НЕ трогаем
 PROD_ART = "diarization-daily"         # production art-бакет — НЕ трогаем
 REPRO_DB_PREFIX = "daily_dd_nofilter_repro_"
+# 2026-12-10: защищённые scratch-БД — удаление/пересоздание запрещено
+# (данные эталонных repro-прогонов; RESUME/чтение разрешены).
+PROTECTED_DBS = {
+    "daily_dd_nofilter_repro_20261208",
+    "daily_dd_nofilter_repro_20261209",
+}
+META_KEY = "repro_meta"
+BACKUP_DIR = os.path.join(REPO, "backups", "reproduce_db_backups")
 PSQL = ["docker", "exec", "postgres", "psql", "-U", "speech",
         "-d", PROD_DB, "-v", "ON_ERROR_STOP=1"]
+
+EXIT_INCOMPATIBLE = 4
+EXIT_PROTECTED = 5
 
 
 def sha256_file(path: str) -> str:
@@ -78,108 +132,207 @@ def sha256_file(path: str) -> str:
 
 def psql(sql: str, quiet: bool = True) -> str:
     cmd = PSQL + (["-t", "-A"] if quiet else []) + ["-c", sql]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise RuntimeError(f"psql failed: {r.stderr.strip()}")
     return r.stdout
 
 
 def db_exists(name: str) -> bool:
+    # 2026-12-10 фикс: psql -t -A отдаёт "1\n"; без .strip() сравнение
+    # "== '1'" ВСЕГДА ложно -> скрипт упирался в
+    # 'ERROR: database ... already exists' при любом повторном запуске.
     return psql(
-        f"SELECT 1 FROM pg_database WHERE datname={name!r}", True) == "1"
+        f"SELECT 1 FROM pg_database WHERE datname={name!r}",
+        True).strip() == "1"
 
 
 def db_has_data(name: str) -> bool:
     r = subprocess.run(
         PSQL + ["-d", name, "-t", "-A", "-c",
                 "SELECT count(*) FROM nf.store_days"],
-        capture_output=True, text=True)
+        capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if r.returncode != 0:
         return False  # схемы нет -> пусто
     return r.stdout.strip() not in ("", "0")
 
 
-def ensure_scratch_db(name: str, recreate: bool) -> None:
-    if db_exists(name):
-        if db_has_data(name):
-            if not recreate:
-                sys.exit(f"ОШИБКА: БД {name} существует и НЕ пуста. "
-                         f"Повторный прогон в чистом виде невозможен; "
-                         f"для сброса используйте --recreate-db.")
-            psql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                 f"WHERE datname={name!r}", True)
-            psql(f'DROP DATABASE "{name}"', True)
-            print(f"[db] {name}: сброшена (--recreate-db)")
-        else:
-            print(f"[db] {name}: существует, пустая — использую")
-            return
-    psql(f'CREATE DATABASE "{name}"', True)
-    print(f"[db] {name}: создана")
+def _psql_db(dbname: str, sql: str) -> tuple[int, str, str]:
+    r = subprocess.run(PSQL + ["-d", dbname, "-t", "-A", "-c", sql],
+                       capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return r.returncode, r.stdout, r.stderr
 
 
-PRESEED_SQL = """
+def db_probe(dbname: str, store: str, day: str) -> dict | None:
+    """Снимок состояния scratch-БД: строки store_days + meta (nf.kv).
+    None — БД не существует."""
+    if not db_exists(dbname):
+        return None
+    rc, out, _ = _psql_db(
+        dbname,
+        "SELECT store_id || '|' || day || '|' || day_processing_id || '|'"
+        " || status || '|' || coalesce(finalized_at::text, '') || '|'"
+        " || coalesce(n_blocks, 0) || '|' || coalesce(json_sha256, '') "
+        "FROM nf.store_days ORDER BY store_id, day")
+    rows: list[list[str]] = []
+    if rc == 0 and out.strip():
+        rows = [line.split("|") for line in out.strip().splitlines()
+                if line.strip()]
+    meta: dict | None = None
+    rc, out, _ = _psql_db(dbname, f"SELECT v FROM nf.kv WHERE k={META_KEY!r}")
+    if rc == 0 and out.strip():
+        try:
+            meta = json.loads(out.strip())
+        except json.JSONDecodeError:
+            meta = None
+    return {"rows": rows, "meta": meta}
+
+
+def _target_row(probe: dict, store: str, day: str) -> list | None:
+    for r in probe["rows"]:
+        if len(r) >= 5 and r[0] == store and r[1] == day:
+            return r
+    return None
+
+
+def classify(probe: dict | None, store: str, day: str,
+             model: str | None, sequence: bool,
+             json_exists: bool) -> tuple[str, str]:
+    """(state, detail): state ∈ fresh|empty|partial|complete|incompatible."""
+    if probe is None:
+        return "fresh", "БД не существует"
+    target = _target_row(probe, store, day)
+    meta = probe["meta"]
+    if target is None:
+        if not probe["rows"] and meta is None:
+            return "empty", "БД существует, данных нет"
+        if meta is not None and meta.get("store") == store \
+                and meta.get("date") == day:
+            return "empty", ("meta совпадает, строк store_days ещё нет "
+                             "(крэш до discovery) — продолжение безопасно")
+        return "incompatible", ("БД принадлежит другому прогону: "
+                                + _fmt_rows(probe, store, day))
+    # target найден
+    if meta is not None:
+        if meta.get("store") != store or meta.get("date") != day:
+            return "incompatible", ("meta не совпадает с запрошенным: "
+                                    + _fmt_rows(probe, store, day))
+        m_model = meta.get("model")
+        if m_model and model and m_model != model:
+            return "incompatible", (
+                f"конфигурация несовместима: model в БД={m_model!r}, "
+                f"запрошен {model!r}")
+        m_seq = bool(meta.get("sequence", False))
+        if m_seq != bool(sequence):
+            return "incompatible", (
+                f"конфигурация несовместима: sequence в БД={m_seq}, "
+                f"запрошен {sequence}")
+    status = target[3]
+    if status == "finalized":
+        if json_exists:
+            return "complete", "прогон завершён (finalized, JSON на месте)"
+        return "partial", ("finalized, НО JSON-файл не найден — "
+                           "пересоберём финализацию (force)")
+    return "partial", (f"прогон не завершён (status={status}, "
+                       f"n_blocks={target[5]})")
+
+
+def _fmt_rows(probe: dict, store: str, day: str) -> str:
+    parts = []
+    for r in probe["rows"][:8]:
+        parts.append(f"store={r[0]!r} day={r[1]!r} proc_id={r[2]} "
+                     f"status={r[3]}")
+    m = probe["meta"]
+    if m is not None:
+        parts.append(f"meta: store={m.get('store')!r} "
+                     f"day={m.get('date')!r} model={m.get('model')} "
+                     f"seq={m.get('sequence')}")
+    if not parts:
+        parts.append("store_days пуста")
+    return "; ".join(parts) + f" (запрошено store={store!r} day={day!r})"
+
+
+def ensure_kv(dbname: str) -> None:
+    rc, out, err = _psql_db(dbname, f"""
 CREATE SCHEMA IF NOT EXISTS nf;
-CREATE TABLE IF NOT EXISTS nf.store_days (
-    store_id            TEXT NOT NULL,
-    day                 TEXT NOT NULL,
-    day_processing_id   TEXT NOT NULL,
-    status              TEXT NOT NULL,
-    first_audio_wall_ms BIGINT,
-    last_audio_wall_ms  BIGINT,
-    n_vad_sessions      INT  NOT NULL DEFAULT 0,
-    n_sessions          INT  NOT NULL DEFAULT 0,
-    n_blocks            INT  NOT NULL DEFAULT 0,
-    finalized_at        TIMESTAMPTZ,
-    json_path           TEXT,
-    json_sha256         TEXT,
-    n_words             INT,
-    n_segments          INT,
-    n_speakers          INT,
-    coverage_pct        DOUBLE PRECISION,
-    meta                JSONB,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (store_id, day)
+CREATE TABLE IF NOT EXISTS nf.kv (
+    k          TEXT NOT NULL,
+    v          JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (k)
 );
-INSERT INTO nf.store_days (store_id, day, day_processing_id, status)
-VALUES ({store!r}, {day!r}, {proc_id!r}, 'active')
-ON CONFLICT (store_id, day) DO NOTHING;
-"""
+SELECT 1 FROM nf.kv WHERE k={META_KEY!r};""")
+    if rc != 0:
+        raise RuntimeError(f"ensure_kv: {err.strip()}")
 
 
-def field_diff(a: dict, b: dict) -> list[str]:
-    out: list[str] = []
+def write_meta(dbname: str, date: str, store: str, model: str | None,
+               sequence: bool, replay_compat: bool,
+               fixed_generated_at_ms: int | None, mode: str,
+               processing_id: str | None) -> dict:
+    """Создать/обновить meta. created_at сохраняется между RESUME."""
+    ensure_kv(dbname)
+    rc, out, _ = _psql_db(dbname,
+                          f"SELECT v FROM nf.kv WHERE k={META_KEY!r}")
+    old: dict = {}
+    if rc == 0 and out.strip():
+        try:
+            old = json.loads(out.strip())
+        except json.JSONDecodeError:
+            old = {}
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    v = {
+        "script": "reproduce_daily_report.py",
+        "script_version": "2026-12-10",
+        "date": date,
+        "store": store,
+        "model": model,
+        "sequence": bool(sequence),
+        "replay_compat": bool(replay_compat),
+        "fixed_generated_at_ms": fixed_generated_at_ms,
+        "processing_id": processing_id,
+        "created_at": old.get("created_at", now),
+        "last_run_at": now,
+        "last_mode": mode,
+        "runs": int(old.get("runs", 0)) + (1 if old else 1),
+    }
+    vj = json.dumps(v)
+    v_sql = "'" + vj.replace("'", "''") + "'"   # SQL-stringLiteral
+    subprocess.run(
+        PSQL + ["-d", dbname, "-v", "ON_ERROR_STOP=1", "-c",
+                f"INSERT INTO nf.kv (k, v) VALUES ({META_KEY!r}, {v_sql}) "
+                f"ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v, "
+                f"updated_at=now()"],
+        check=True, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return v
 
-    def walk(x, y, path=""):
-        if type(x) is not type(y):
-            out.append(f"{path}: TYPE {type(x).__name__} vs {type(y).__name__}")
-            return
-        if isinstance(x, dict):
-            for k in sorted(set(x) | set(y)):
-                if k not in x:
-                    out.append(f"{path}/{k}: ONLY_NEW {str(y[k])[:90]!r}")
-                elif k not in y:
-                    out.append(f"{path}/{k}: ONLY_REF {str(x[k])[:90]!r}")
-                else:
-                    walk(x[k], y[k], f"{path}/{k}")
-        elif isinstance(x, list):
-            if len(x) != len(y):
-                out.append(f"{path}: LEN {len(x)} vs {len(y)}")
-            for i, (p, q) in enumerate(zip(x, y)):
-                if p != q:
-                    walk(p, q, f"{path}[{i}]")
-        elif x != y:
-            out.append(f"{path}: REF={x!r} NEW={y!r}")
 
-    walk(a, b)
-    return out
-
-
-def next_log(date8: str) -> str:
-    n = 1
-    while os.path.exists(f"{LOG_DIR}/repro_{date8}_run{n}.log"):
+def new_unique_db(base: str) -> str:
+    n = 2
+    while db_exists(f"{base}_r{n}"):
         n += 1
-    return f"{LOG_DIR}/repro_{date8}_run{n}.log"
+    return f"{base}_r{n}"
+
+
+def backup_db(dbname: str) -> str:
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    path = os.path.join(BACKUP_DIR, f"pre_recreate_{dbname}_{ts}.sql")
+    with open(path, "wb") as f:
+        subprocess.run(["docker", "exec", "postgres", "pg_dump",
+                        "-U", "speech", dbname],
+                       stdout=f, check=True)
+    return path
+
+
+def drop_db(dbname: str) -> None:
+    psql(f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+         f"WHERE datname={dbname!r}", True)
+    psql(f'DROP DATABASE "{dbname}"', True)
 
 
 # --- реальный прогресс: состояние scratch-БД (не таймер) -----------------
@@ -207,7 +360,8 @@ def db_progress(dbname: str, store: str, day: str) -> list:
     r = subprocess.run(
         PSQL + ["-d", dbname, "-t", "-A", "-c",
                 PROGRESS_SQL.format(store=store, day=day)],
-        capture_output=True, text=True)
+        capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
     if r.returncode != 0:
         return []
     parts = r.stdout.strip().split("|")
@@ -340,6 +494,76 @@ def register_viewer(port: int, root: str) -> None:
               f":{port}: {e}. JSON готов; корень: {root}", flush=True)
 
 
+def diag_incompatible(db: str, probe: dict | None, store: str, day: str,
+                      model: str | None, detail: str = "") -> None:
+    print(f"\nОШИБКА (exit {EXIT_INCOMPATIBLE}): scratch-БД {db} "
+          f"несовместима с запрошенным прогоном.", flush=True)
+    if detail:
+        print(f"  причина:   {detail}", flush=True)
+    print(f"  запрошено: store={store!r} day={day!r} "
+          f"model={model or '(по умолчанию)'}", flush=True)
+    if probe is not None:
+        print(f"  в БД:      {_fmt_rows(probe, store, day)}", flush=True)
+    else:
+        print(f"  в БД:      (нет данных)", flush=True)
+    print("  безопасные следующие действия:", flush=True)
+    print(f"   1) новый изолированный прогон (старый не трогать): "
+          f"--mode new  (имя: {db}_r2)", flush=True)
+    if db not in PROTECTED_DBS:
+        print(f"   2) сброс с pg_dump-бэкапом: --mode recreate "
+          f"(бэкап: {BACKUP_DIR}/)", flush=True)
+    else:
+        print("   2) recreate: ЗАПРЕЩЕНО (БД в защищённом списке)",
+              flush=True)
+    print(flush=True)
+
+
+def build_env(date: str, store: str, db: str, reports_dir: str, art: str,
+              model: str | None, sequence: bool,
+              replay_compat: bool, fixed_generated_at_ms: int | None,
+              extra_env: list[str]) -> dict[str, str]:
+    env: dict[str, str] = {
+        "DD_ONE_SHOT": "1",
+        "DD_TARGET_DATE": date,
+        "DD_TARGET_STORE": store,
+        "DD_PG_DB": db,
+        "DD_REPORTS_DIR": "/" + reports_dir,   # контейнер: /reports = host reports/
+        "DD_S3_ART_BUCKET": art,
+    }
+    if model:
+        env["DD_NEMOTRON_MODEL"] = model
+    if sequence:
+        env["DD_NEMOTRON_SEQUENCE"] = "1"
+    if fixed_generated_at_ms is not None:
+        env["DD_FIXED_GENERATED_AT_MS"] = str(fixed_generated_at_ms)
+    if replay_compat:
+        env["DD_REPLAY_COMPAT"] = "1"
+    for kv in extra_env:
+        if "=" not in kv:
+            raise SystemExit(f"ОШИБКА: --extra-env формат KEY=VALUE: {kv!r}")
+        k, v = kv.split("=", 1)
+        env[k] = v
+    return env
+
+
+def build_cmd(env: dict[str, str], no_publish: bool) -> list:
+    cmd = ["docker", "compose", "run", "--rm", "--no-deps"]
+    # docker compose v5.5 (2026-12-10): флага --no-publish БОЛЬШЕ НЕТ
+    # ("unknown flag: --no-publish"); по умолчанию `run` НЕ публикует
+    # порты сервиса (только с -P/--service-ports), а у daily-diarization
+    # в compose нет блока ports — параллельные run-ы не конфликтуют.
+    # (В compose v2.x здесь передавался флаг --no-publish.)
+    # --no-deps (2026-12-10, обязателен): `run` с depends_on в этом
+    # окружении пересоздаёт triton-audio-ai (depends_on: minio, postgres,
+    # triton-audio-ai — все уже запущены; пересоздание = потеря состояния
+    # и нарушение safe window). Проверять StartedAt после каждого запуска.
+    _ = no_publish
+    for k, v in env.items():
+        cmd += ["-e", f"{k}={v}"]
+    cmd.append("daily-diarization")
+    return cmd
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__.split("\n")[0],
@@ -361,14 +585,44 @@ def main() -> int:
     ap.add_argument("--art-bucket", default=None,
                     help="S3 art-бакет копии JSON (по умолчанию "
                          "diarization-daily-repro<YYYYMMDD>)")
+    ap.add_argument("--mode", choices=["auto", "resume", "new", "recreate"],
+                    default="auto",
+                    help="auto (по умолчанию): безопасное действие "
+                         "(новый прогон / идемпотентный exit 0 / RESUME / "
+                         "ошибка несовместимости); resume: продолжить "
+                         "существующий совместимый прогон; new: новый "
+                         "изолированный прогон (занятое имя -> <db>_r2); "
+                         "recreate: пересоздать БД (обязателен pg_dump-"
+                         "бэкап; защищённые БД запрещены)")
     ap.add_argument("--recreate-db", action="store_true",
-                    help="сбросить scratch-БД, если она существует и не пуста")
+                    help="устаревший алиас: эквивалент --mode recreate")
+    ap.add_argument("--nemotron-model", default=None,
+                    help="модель Nemotron (по умолчанию не задаётся -> "
+                         "nemotron_diarization; для 4-инстансного "
+                         "benchmark: nemotron_hist)")
+    ap.add_argument("--sequence-params", action="store_true",
+                    help="sequence_id/start/end в запросах Nemotron "
+                         "(ТОЛЬКО для моделей с sequence_batching — "
+                         "nemotron_hist; по умолчанию выкл — запрос как "
+                         "до 2026-12-10)")
+    ap.add_argument("--no-publish", action="store_true",
+                    help="docker compose run --no-publish (для ПАРАЛЛЕЛЬНЫХ "
+                         "прогонов: не резервировать хост-порт 8027)")
+    ap.add_argument("--extra-env", action="append", default=[],
+                    metavar="KEY=VALUE",
+                    help="дополнительная DD_* переменная контейнера "
+                         "(можно много раз)")
     ap.add_argument("--no-pin-generated-at", action="store_true",
                     help="не фиксировать generated_at_ms эталоном "
                          "(wall-clock; побайтовое совпадение невозможно)")
     ap.add_argument("--no-replay-compat", action="store_true",
                     help="писать события asr_reuse/asr_inferred "
                          "(текущее логирование; counters будут не как у эталона)")
+    ap.add_argument("--no-compare", action="store_true",
+                    help="не искать эталон и не делать побайтового "
+                         "сравнения (benchmark/historical-прогоны без "
+                         "эталона: результат не сравнивается, exit 0 при "
+                         "finalized + JSON)")
     ap.add_argument("--dry-run", action="store_true",
                     help="показать план и команду, не запуская")
     ap.add_argument("--stall-min", type=int, default=30,
@@ -388,6 +642,11 @@ def main() -> int:
                          "его перезапуска")
     args = ap.parse_args()
 
+    if args.recreate_db and args.mode != "recreate":
+        print("[mode] --recreate-db -> --mode recreate", flush=True)
+    if args.recreate_db:
+        args.mode = "recreate"
+
     date, store = args.date, args.store
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
         sys.exit("ОШИБКА: --date в формате YYYY-MM-DD")
@@ -395,30 +654,38 @@ def main() -> int:
     s31 = store[:31]
 
     # --- эталон ---
-    ref_rel = args.ref or f"reports/diarization_daily/{s31}/{date}.json"
-    ref = os.path.join(REPO, ref_rel)
-    ref_meta = None
-    if os.path.exists(ref):
-        ref_sha_before = sha256_file(ref)
-        rd = json.load(open(ref))
-        ref_meta = {
-            "path": ref,
-            "sha256": ref_sha_before,
-            "size": os.path.getsize(ref),
-            "generated_at_ms": int(rd["generated_at_ms"]),
-            "day_processing_id": rd["day_processing_id"],
-        }
-        print(f"[ref] {ref_rel}")
-        print(f"[ref] size={ref_meta['size']} sha256={ref_meta['sha256']}")
-        print(f"[ref] generated_at_ms={ref_meta['generated_at_ms']} "
-              f"day_processing_id={ref_meta['day_processing_id']}")
+    ref = None
+    if args.no_compare:
+        print("[ref] --no-compare: эталон и побайтовое сравнение "
+              "отключены (benchmark/historical-прогон)", flush=True)
     else:
-        print(f"[ref] эталон НЕ НАЙДЕН: {ref_rel} — прогон без "
-              f"побайтовой сверки (новая дата)")
+        ref_rel = args.ref or (
+            f"reports/diarization_daily/{s31}/{date}.json")
+        ref = os.path.join(REPO, ref_rel)
+    ref_meta = None
+    if ref is not None:
+        if os.path.exists(ref):
+            ref_sha_before = sha256_file(ref)
+            rd = json.load(open(ref))
+            ref_meta = {
+                "path": ref,
+                "sha256": ref_sha_before,
+                "size": os.path.getsize(ref),
+                "generated_at_ms": int(rd["generated_at_ms"]),
+                "day_processing_id": rd["day_processing_id"],
+            }
+            print(f"[ref] {ref_rel}")
+            print(f"[ref] size={ref_meta['size']} "
+                  f"sha256={ref_meta['sha256']}")
+            print(f"[ref] generated_at_ms={ref_meta['generated_at_ms']} "
+                  f"day_processing_id={ref_meta['day_processing_id']}")
+        else:
+            print(f"[ref] эталон НЕ НАЙДЕН: {ref_rel} — прогон без "
+                  f"побайтовой сверки (новая дата)")
 
     # --- параметры изоляции ---
-    db = args.db or f"{REPRO_DB_PREFIX}{date8}"
-    if db == PROD_DB or not db.startswith(REPRO_DB_PREFIX):
+    base_db = args.db or f"{REPRO_DB_PREFIX}{date8}"
+    if base_db == PROD_DB or not base_db.startswith(REPRO_DB_PREFIX):
         sys.exit(f"ОШИБКА: --db должен начинаться с {REPRO_DB_PREFIX!r} "
                  f"(production-БД {PROD_DB} не трогаем)")
     reports_dir = args.reports_dir or f"reports/diarization_repro_{date8}"
@@ -432,64 +699,230 @@ def main() -> int:
     if art == PROD_ART:
         sys.exit(f"ОШИБКА: нельзя использовать production art-бакет {PROD_ART}")
 
-    env: dict[str, str] = {
-        "DD_ONE_SHOT": "1",
-        "DD_TARGET_DATE": date,
-        "DD_TARGET_STORE": store,
-        "DD_PG_DB": db,
-        "DD_REPORTS_DIR": "/" + reports_dir,   # контейнер: /reports = host reports/
-        "DD_S3_ART_BUCKET": art,
-    }
+    # --- конфигурация прогона (для meta/совместимости) ---
+    cli_model = args.nemotron_model
+    cli_seq = bool(args.sequence_params)
+    replay_compat = not args.no_replay_compat
+    fixed_ms = None
     if ref_meta and not args.no_pin_generated_at:
-        env["DD_FIXED_GENERATED_AT_MS"] = str(ref_meta["generated_at_ms"])
-    if not args.no_replay_compat:
-        env["DD_REPLAY_COMPAT"] = "1"
+        fixed_ms = ref_meta["generated_at_ms"]
+
+    # --- снимок состояния scratch-БД + решение по режиму ---
+    db = base_db
+    probe = db_probe(db, store, date)
+    new_json_path = os.path.join(REPO, reports_dir, "diarization_daily",
+                                 s31, f"{date}.json")
+    state, detail = classify(probe, store, date, cli_model, cli_seq,
+                             os.path.exists(new_json_path))
+
+    if db in PROTECTED_DBS:
+        if args.mode in ("recreate",) or (args.mode == "new"
+                                          and db_exists(db)):
+            print(f"ОШИБКА (exit {EXIT_PROTECTED}): {db} — ЗАЩИЩЁННАЯ БД "
+                  f"(данные эталонного repro-прогона). "
+                  f"Пересоздание/новый прогон в ней запрещены.", flush=True)
+            print(f"  доступные действия: --mode auto / --mode resume "
+                  f"(продолжить/проверить существующий прогон)", flush=True)
+            return EXIT_PROTECTED
+
+    # решение (db, action)
+    action = "run-new"
+    if state == "incompatible":
+        if args.mode == "new":
+            db = new_unique_db(db)
+            probe = None
+            state = "fresh"
+            print(f"[mode] новое имя: {db} (старое занято "
+                  f"несовместимым прогоном — не трогается)", flush=True)
+        else:
+            diag_incompatible(db, probe, store, date, cli_model, detail)
+            return EXIT_INCOMPATIBLE
+    elif state == "complete":
+        if args.mode == "new":
+            db = new_unique_db(db)
+            probe = None
+            state = "fresh"
+            print(f"[mode] прогон в {base_db} завершён; новый прогон: "
+                  f"{db} (старые результаты не трогаются)", flush=True)
+        elif args.mode == "recreate":
+            action = "run-recreate"
+        else:
+            action = "already-complete"
+    elif state == "partial":
+        if args.mode == "new":
+            db = new_unique_db(db)
+            probe = None
+            state = "fresh"
+            print(f"[mode] в {base_db} есть незавершённый прогон; новый "
+                  f"изолированный прогон: {db} (старый можно продолжить "
+                  f"отдельно: --mode resume --db {base_db})", flush=True)
+        elif args.mode == "recreate":
+            action = "run-recreate"
+        else:  # auto / resume
+            action = "run-resume"
+    elif state == "empty":
+        if args.mode == "recreate":
+            action = "run-recreate"
+        else:
+            action = "run-new"  # пустая БД — используем как новую
+    elif state == "fresh":
+        action = "run-new" if args.mode != "resume" else None
+
+    if action is None:
+        print(f"ОШИБКА (exit {EXIT_INCOMPATIBLE}): --mode resume: в "
+              f"{db} нет прогона для возобновления (БД не существует).",
+              flush=True)
+        return EXIT_INCOMPATIBLE
+
+    # --- конфигурация прогона: RESUME берёт её из meta (совместимость) ---
+    run_model, run_seq, run_replay, run_fixed = (
+        cli_model, cli_seq, replay_compat, fixed_ms)
+    if action == "run-resume":
+        meta = probe["meta"] if probe else None
+        if meta:
+            run_model = meta.get("model")
+            run_seq = bool(meta.get("sequence", False))
+            run_replay = bool(meta.get("replay_compat", False))
+            run_fixed = meta.get("fixed_generated_at_ms")
+            if cli_model and cli_model != run_model:
+                diag_incompatible(db, probe, store, date, cli_model,
+                                  f"RESUME: model в meta={run_model!r}, "
+                                  f"запрошен {cli_model!r}")
+                return EXIT_INCOMPATIBLE
+            if cli_seq != run_seq:
+                diag_incompatible(db, probe, store, date, cli_model,
+                                  f"RESUME: sequence в meta={run_seq}, "
+                                  f"запрошен {cli_seq}")
+                return EXIT_INCOMPATIBLE
+            print(f"[resume] конфигурация из meta: model="
+                  f"{run_model or '(по умолчанию)'} sequence={run_seq} "
+                  f"replay_compat={run_replay} "
+                  f"fixed_ms={run_fixed}", flush=True)
+        else:
+            print("[resume] meta в БД нет (прогон запущен до "
+                  "2026-12-10) — конфигурация по значениям по "
+                  "умолчанию (nemotron_diarization, без sequence, без "
+                  "replay-флагов)", flush=True)
 
     print(f"[iso] scratch-БД   = {db}")
     print(f"[iso] результаты   = {reports_dir}/diarization_daily/{s31}/{date}.json")
     print(f"[iso] S3 art-бакет = {art} (копия; аудио — read-only из audio-sessions)")
-    if "DD_FIXED_GENERATED_AT_MS" in env:
-        print(f"[replay] DD_FIXED_GENERATED_AT_MS={env['DD_FIXED_GENERATED_AT_MS']} "
+    print(f"[mode] state={state} ({detail}); действие: {action}")
+    if run_fixed is not None:
+        print(f"[replay] DD_FIXED_GENERATED_AT_MS={run_fixed} "
               f"(= generated_at_ms эталона)")
     else:
         print("[replay] generated_at_ms — wall-clock (без пина)")
-    print(f"[replay] DD_REPLAY_COMPAT={env.get('DD_REPLAY_COMPAT', '0')}")
+    print(f"[replay] DD_REPLAY_COMPAT={1 if run_replay else 0}")
+    if run_model:
+        print(f"[nem] DD_NEMOTRON_MODEL={run_model} "
+              f"DD_NEMOTRON_SEQUENCE={1 if run_seq else 0}")
 
     if args.dry_run:
-        cmd = ["docker", "compose", "run", "--rm"]
-        for k, v in env.items():
-            cmd += ["-e", f"{k}={v}"]
-        cmd.append("daily-diarization")
+        env = build_env(date, store, db, reports_dir, art, run_model,
+                        run_seq, run_replay, run_fixed, args.extra_env)
+        cmd = build_cmd(env, args.no_publish)
         print("\n[dry-run] команда:")
         print("  " + " \\\n    ".join(cmd))
-        if ref_meta:
+        if ref_meta and action == "run-new":
             print("\n[dry-run] пред-заполнение nf.store_days: "
                   f"day_processing_id={ref_meta['day_processing_id']}")
         return 0
 
-    # --- scratch-БД + пред-заполнение UUID эталона ---
-    ensure_scratch_db(db, args.recreate_db)
-    if ref_meta:
+    # --- идемпотентное завершение: ничего не запускаем ---
+    if action == "already-complete":
+        st = db_progress(db, store, date)
+        row = _target_row(probe, store, date) if probe else None
+        print(f"[check] прогон УЖЕ завершён: status="
+              f"{row[3] if row else 'н/д'} finalized_at="
+              f"{row[4] if row else 'н/д'} json_sha256="
+              f"{row[6] if row and len(row) > 6 else 'н/д'}", flush=True)
+        if os.path.exists(new_json_path):
+            sha, size = sha256_file(new_json_path), os.path.getsize(
+                new_json_path)
+            print(f"[check] JSON: {os.path.relpath(new_json_path, REPO)} "
+                  f"size={size} sha256={sha}", flush=True)
+            if row and len(row) > 6 and row[6] and row[6] != sha:
+                print("[check] ВНИМАНИЕ: sha256 в store_days не совпадает "
+                      "с файлом — проверьте вручную", flush=True)
+        print("[check] повторная обработка НЕ выполняется (идемпотентно). "
+              "Для нового прогона: --mode new", flush=True)
+        return 0
+
+    # --- подготовка БД под действие ---
+    if action == "run-recreate":
+        if db in PROTECTED_DBS:
+            print(f"ОШИБКА (exit {EXIT_PROTECTED}): {db} — ЗАЩИЩЁННАЯ БД, "
+                  f"пересоздание запрещено.", flush=True)
+            return EXIT_PROTECTED
+        bpath = backup_db(db)
+        print(f"[db] бэкап: {bpath}", flush=True)
+        drop_db(db)
+        psql(f'CREATE DATABASE "{db}"', True)
+        print(f"[db] {db}: пересоздана (recreate)", flush=True)
+    elif action == "run-new" and not db_exists(db):
+        psql(f'CREATE DATABASE "{db}"', True)
+        print(f"[db] {db}: создана", flush=True)
+    elif action == "run-new" and db_has_data(db):
+        # недостижимо (классификатор): страховка от гонок
+        diag_incompatible(db, db_probe(db, store, date), store, date,
+                          cli_model)
+        return EXIT_INCOMPATIBLE
+
+    # --- пред-заполнение UUID эталона (только для НОВОГО прогона) ---
+    if ref_meta and action in ("run-new", "run-recreate"):
         subprocess.run(
-            PSQL + ["-d", db, "-c", PRESEED_SQL.format(
-                store=store, day=date,
-                proc_id=ref_meta["day_processing_id"])],
-            check=True, capture_output=True, text=True)
+            PSQL + ["-d", db, "-c",
+                    "CREATE SCHEMA IF NOT EXISTS nf; "
+                    "CREATE TABLE IF NOT EXISTS nf.store_days ("
+                    "store_id TEXT NOT NULL, day TEXT NOT NULL, "
+                    "day_processing_id TEXT NOT NULL, "
+                    "status TEXT NOT NULL, "
+                    "first_audio_wall_ms BIGINT, "
+                    "last_audio_wall_ms BIGINT, "
+                    "n_vad_sessions INT NOT NULL DEFAULT 0, "
+                    "n_sessions INT NOT NULL DEFAULT 0, "
+                    "n_blocks INT NOT NULL DEFAULT 0, "
+                    "finalized_at TIMESTAMPTZ, json_path TEXT, "
+                    "json_sha256 TEXT, n_words INT, n_segments INT, "
+                    "n_speakers INT, coverage_pct DOUBLE PRECISION, "
+                    "meta JSONB, "
+                    "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+                    "updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+                    "PRIMARY KEY (store_id, day)); "
+                    "INSERT INTO nf.store_days (store_id, day, "
+                    "day_processing_id, status) VALUES "
+                    f"({store!r}, {date!r}, "
+                    f"{ref_meta['day_processing_id']!r}, 'active') "
+                    "ON CONFLICT (store_id, day) DO NOTHING;"],
+            check=True, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
         got = subprocess.run(
             PSQL + ["-d", db, "-t", "-A", "-c",
                     f"SELECT day_processing_id FROM nf.store_days "
                     f"WHERE store_id={store!r} AND day={date!r}"],
-            capture_output=True, text=True).stdout.strip()
+            capture_output=True, text=True,
+                       encoding="utf-8", errors="replace").stdout.strip()
         assert got == ref_meta["day_processing_id"], got
         print(f"[seed] nf.store_days: day_processing_id="
               f"{ref_meta['day_processing_id']} (эталонный UUID)")
 
+    # --- meta (новое: создать; resume: обновить last_run_at) ---
+    proc_id = None
+    if probe:
+        trow = _target_row(probe, store, date)
+        if trow:
+            proc_id = trow[2]
+    write_meta(db, date, store, run_model, run_seq, run_replay, run_fixed,
+               action, proc_id)
+
     # --- запуск (тот же OneShot daily-diarization, изолированный env) ---
-    log = next_log(date8)
-    cmd = ["docker", "compose", "run", "--rm"]
-    for k, v in env.items():
-        cmd += ["-e", f"{k}={v}"]
-    cmd.append("daily-diarization")
+    ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    log = f"{LOG_DIR}/repro_{db}_{ts}.log"
+    os.makedirs(LOG_DIR, exist_ok=True)
+    env = build_env(date, store, db, reports_dir, art, run_model, run_seq,
+                    run_replay, run_fixed, args.extra_env)
+    cmd = build_cmd(env, args.no_publish)
     print(f"\n[run] {time.strftime('%Y-%m-%d %H:%M:%S')} старт: "
           f"{' '.join(cmd)}\n[run] лог: {log}\n")
     t0 = time.time()
@@ -501,16 +934,16 @@ def main() -> int:
     print(f"\n[run] exit={rc} за {dur:.0f} c (лог: {log})")
     if rc in (2, 3):
         print(f"[run] ОШИБКА: аборт по лимиту времени (код {rc}); "
-              f"состояние — в scratch-БД {db}; лог: {log}")
+              f"состояние — в scratch-БД {db}; лог: {log}; "
+              f"возобновление: --mode resume", flush=True)
         return rc
     if rc != 0:
         print(f"[run] ОШИБКА: процесс завершился с кодом {rc}; "
-              f"см. хвост лога: {log}")
+              f"см. хвост лога: {log}", flush=True)
         return 1
 
     # --- проверка результата ---
-    new = os.path.join(REPO, reports_dir, "diarization_daily", s31,
-                       f"{date}.json")
+    new = new_json_path
     if not os.path.exists(new):
         print(f"[check] НЕТ результата: {new} — FAIL (пустой exit 0 "
               f"запрещён)")
@@ -556,7 +989,8 @@ def main() -> int:
     print(f"[cmp] cmp:    {'IDENTICAL (0 различий)' if cmp_ok else 'DIFFER'}")
     if not cmp_ok:
         out = subprocess.run(["cmp", "-l", ref, new],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
         first = out.stdout.splitlines()[:5]
         print("[cmp] первые различия (байт: octal octal):")
         for line in first:
@@ -572,6 +1006,34 @@ def main() -> int:
     print("\n[check] PASS: новый JSON побайтово идентичен эталону "
           "(size + SHA-256 + cmp), эталон не изменён")
     return 0
+
+
+def field_diff(a: dict, b: dict) -> list[str]:
+    out: list[str] = []
+
+    def walk(x, y, path=""):
+        if type(x) is not type(y):
+            out.append(f"{path}: TYPE {type(x).__name__} vs {type(y).__name__}")
+            return
+        if isinstance(x, dict):
+            for k in sorted(set(x) | set(y)):
+                if k not in x:
+                    out.append(f"{path}/{k}: ONLY_NEW {str(y[k])[:90]!r}")
+                elif k not in y:
+                    out.append(f"{path}/{k}: ONLY_REF {str(x[k])[:90]!r}")
+                else:
+                    walk(x[k], y[k], f"{path}[{k}]")
+        elif isinstance(x, list):
+            if len(x) != len(y):
+                out.append(f"{path}: LEN {len(x)} vs {len(y)}")
+            for i, (p, q) in enumerate(zip(x, y)):
+                if p != q:
+                    walk(p, q, f"{path}[{i}]")
+        elif x != y:
+            out.append(f"{path}: REF={x!r} NEW={y!r}")
+
+    walk(a, b)
+    return out
 
 
 if __name__ == "__main__":

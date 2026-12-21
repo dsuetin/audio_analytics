@@ -182,6 +182,48 @@ class DayContext:
         self._validate()
 
         # --- по-диалоговые payload (предвычислены; O(1) на запрос)
+        # --- Seller identity (read-only из result.json) ------------------
+        # CONFIRMED-спикеры продавца (те, что помечены [S?✓] в LLM-вызовах):
+        # колонка «Консультант» в таблице + маркер в диар-панели.
+        # Лейблы — та же семантика, что в report.py::_display_label.
+        meta_si = meta.get("seller_identity") or {}
+        self.identity_meta = {
+            "present": meta.get("seller_identity") is not None,
+            "enabled": bool(meta_si.get("enabled")),
+            "disabled_reason": meta_si.get("disabled_reason"),
+            "algo_version": meta_si.get("algo_version") or "",
+            "reference": meta_si.get("reference"),
+            "n_sellers": meta_si.get("n_sellers"),
+            "day_confirmed": bool(meta_si.get("day_confirmed")),
+        }
+        self.sales_split = self.result.get("sales_split") or {}
+        self._seller_names: dict[str, str] = {}
+        for s in meta_si.get("sellers") or []:
+            sid = s.get("seller_id")
+            name = s.get("seller_name") or s.get("name")
+            if sid and name:
+                self._seller_names[str(sid)] = name
+        # dialog id -> {"labels": {spk: полный лейбл},
+        #               "map": {"sess:spk": короткий лейбл для панели}}
+        self._dialog_seller: dict[str, dict] = {}
+        for d in self.result.get("dialogs") or []:
+            labels: dict[int, str] = {}
+            m: dict[str, str] = {}
+            for v in d.get("speaker_identity") or []:
+                if v.get("status") != "CONFIRMED":
+                    continue
+                spk = v.get("speaker_id")
+                if spk is None:
+                    continue
+                name = self._seller_names.get(str(v.get("seller_id")))
+                if spk not in labels:
+                    labels[spk] = (name if name else
+                                   f"S{spk} (подтв. продавец, "
+                                   f"имя неизвестно)")
+                m[f"{v.get('session_seq')}:{spk}"] = (
+                    name if name else "продавец (имя неизвестно)")
+            self._dialog_seller[d["id"]] = {"labels": labels, "map": m}
+
         self.dialogs: dict[str, dict] = {
             d["id"]: self._dialog_payload(d) for d in self.result.get("dialogs") or []
         }
@@ -333,12 +375,16 @@ class DayContext:
         return out
 
     # ---------- контент панели (спикеры + строки + локальные времена) ----------
-    def _panel_content(self, ws: list[dict], t0a: int) -> dict:
+    def _panel_content(self, ws: list[dict], t0a: int,
+                       seller_map: dict[str, str] | None = None) -> dict:
         """Спикеры/строки/слова для диар-панели.
 
         ``t0a`` — начало АУДИО диалога в stream-шкале (начало первого
         VAD-окна, накрывающего слова); времена слов — локальные
         (миллисекунды от t0a), т.е. 1:1 с audio.currentTime плеера.
+
+        ``seller_map`` — {«sess:spk» → лейбл} подтверждённых продавцов
+        (seller identity): лейбл спикера дополняется «· <лейбл> ✓».
         """
         spk_order: list[str] = []
         spk_stats: dict[str, dict] = {}
@@ -361,9 +407,12 @@ class DayContext:
                                  "n_words": st["n"], "speech_ms": st["ms"]})
             else:
                 rank += 1
+                lab = f"Спикер {rank}"
+                if seller_map and key in seller_map:
+                    lab += f" · {seller_map[key]} ✓"
                 speakers.append({
                     "key": key, "sess": st["sess"], "spk": st["spk"],
-                    "rank": rank, "label": f"Спикер {rank}",
+                    "rank": rank, "label": lab,
                     "color": SPEAKER_COLORS[(rank - 1) % len(SPEAKER_COLORS)],
                     "n_words": st["n"], "speech_ms": st["ms"]})
         spk_idx = {s["key"]: i for i, s in enumerate(speakers)}
@@ -421,7 +470,8 @@ class DayContext:
         t1a = self.vads[i1]["t0"] + self.vads[i1]["dur"]
         vad_sids = [self.vads[i]["sid"] for i in range(i0, i1 + 1)]
 
-        panel = self._panel_content(ws, t0a)
+        ds = self._dialog_seller.get(d.get("id")) or {}
+        panel = self._panel_content(ws, t0a, ds.get("map") or None)
         t0 = ws[0]["t"]
         t1 = self.wall_to_stream(ws[-1]["w1"])
         if t1 is None:
@@ -452,6 +502,9 @@ class DayContext:
             "speakers": panel["speakers"],
             "lines": panel["lines"],
             "words_local": panel["words"],
+            # seller identity (read-only): атрибуция продажи + display-лейблы
+            "sale_attribution": d.get("sale_attribution"),
+            "speakers_display": d.get("speakers_display") or {},
             # legacy-вид для старых клиентов (абсолютные stream-координаты)
             "words": [{"t": w["t"],
                        "t1": w["t"] + max(0, w["w1"] - w["w0"]),
@@ -515,6 +568,7 @@ class DayContext:
             "totals": {"n_dialogs": len(self.cards),
                        "n_sales": sum(1 for c in self.cards if c["is_sale"]),
                        "dialog_time_s": round(total_s)},
+            "seller_identity": self.identity_status(),
             "colors": {"palette": SPEAKER_COLORS,
                        "unknown": UNKNOWN_COLOR},
             "wallMap": [{"t0": v["t0"], "wall0": v["wall0"], "dur": v["dur"]}
@@ -572,10 +626,28 @@ class DayContext:
             p = self.dialogs[d["id"]]
             if store_filter and not self.store_matches(self.store, store_filter):
                 continue
+            # Консультант — из seller identity (CONFIRMED-спикеры диалога;
+            # та же семантика лейблов, что в result.json/speakers_display).
+            # Без identity (старые run / --no-seller-identity) — пусто.
+            ds = self._dialog_seller.get(d["id"]) or {}
+            labs = [ds["labels"][k] for k in sorted(ds.get("labels") or {})]
+            sa = d.get("sale_attribution") or {}
+            seller_note = ""
+            if d.get("is_sale"):
+                if sa.get("allowed"):
+                    anchor = sa.get("anchor") or {}
+                    seller_note = (
+                        "Атрибуция продажи: " + (sa.get("reason") or "")
+                        + ("; якорь «" + (anchor.get("text") or "") + "»"
+                           if anchor.get("text") else ""))
+                else:
+                    seller_note = ("Продажа без атрибуции: "
+                                   + (sa.get("reason") or ""))
             rows.append({
                 "client_id": d["id"],
                 "store_id": self.store,
-                "seller_id": "",
+                "seller_id": "; ".join(labs),
+                "seller_note": seller_note,
                 "start_time": d.get("start_at"),
                 "end_time": d.get("end_at"),
                 "duration_sec": self._trimmed_duration_sec(
@@ -622,6 +694,30 @@ class DayContext:
             })
         rows.sort(key=lambda x: x.get("start_time") or "")
         return rows
+
+    def identity_status(self) -> dict:
+        """Seller identity: компактный статус для строки в шапке UI.
+
+        Нет в result.json (ранние run) → present=False, «нет данных»."""
+        im = getattr(self, "identity_meta", None)
+        ss = getattr(self, "sales_split", None) or {}
+        if im is None or not im.get("present"):
+            return {"present": False, "enabled": None,
+                    "disabled_reason": None, "algo": "",
+                    "reference_source": None, "reference_name": None,
+                    "attributed": 0, "total_sales": 0}
+        ref = im.get("reference") or {}
+        return {
+            "present": True,
+            "enabled": im.get("enabled"),
+            "disabled_reason": im.get("disabled_reason"),
+            "algo": im.get("algo_version") or "",
+            "reference_source": ref.get("source"),
+            "reference_name": ref.get("seller_name"),
+            "attributed": int(ss.get("attributed_count") or 0),
+            "total_sales": (int(ss.get("attributed_count") or 0)
+                            + int(ss.get("unattributed_count") or 0)),
+        }
 
     def boundaries(self) -> dict:
         if not self.vads:
@@ -700,19 +796,24 @@ class DayContext:
                      wall0_ms: int | None = None,
                      wall1_ms: int | None = None,
                      trim_start_hms: str | None = None,
-                     trim_end_hms: str | None = None) -> dict | None:
+                     trim_end_hms: str | None = None,
+                     client_id: str | None = None) -> dict | None:
         """Слова/спикеры/строки для панели в шкале ОБРЕЗАННОГО аудио.
 
         trim_* — те же границы фразы, что у build_dialog_wav: локальные
-        времена слов (мс от начала аудио) 1:1 с audio.currentTime."""
+        времена слов (мс от начала аудио) 1:1 с audio.currentTime.
+
+        client_id — id диалога (для seller identity: маркер «· продавец ✓»
+        на подтверждённых спикерах этого диалога)."""
         r = self.trimmed_stream_range(session_ids, wall0_ms, wall1_ms,
                                       trim_start_hms, trim_end_hms)
         if r is None:
             return None
         t0, t1 = r
         ws = [w for w in self.words if t0 <= w["t"] < t1]
-        content = self._panel_content(ws, t0) if ws else {
-            "speakers": [], "lines": [], "words": []}
+        ds = self._dialog_seller.get(client_id) if client_id else None
+        content = self._panel_content(ws, t0, ds.get("map") if ds else None) \
+            if ws else {"speakers": [], "lines": [], "words": []}
         return {
             "ok": True,
             "duration_ms": t1 - t0,
@@ -1777,6 +1878,7 @@ class Handler(BaseHTTPRequestHandler):
                     "stores": [ctx.store],
                     "clients": sorted({d["client_id"] for d in dialogs}),
                     "store_versions": {ctx.store: ctx.vid},
+                    "seller_identity": ctx.identity_status(),
                 })
                 return
             # дата-вью: все магазины даты — каноническая версия на магазин
@@ -1904,7 +2006,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = ctx.diar_payload(
                 session_ids, wall0, wall1,
                 trim_start_hms=qs.get("start"),
-                trim_end_hms=qs.get("end"))
+                trim_end_hms=qs.get("end"),
+                client_id=qs.get("client_id") or None)
             if payload is None:
                 self._json(404, {"ok": False, "error":
                                  "в выбранном интервале нет аудио"})
