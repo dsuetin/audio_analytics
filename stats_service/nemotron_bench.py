@@ -21,6 +21,7 @@ seller/client — только дисплейные номера.
 """
 import base64
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -343,6 +344,9 @@ class TritonHTTP:
         self.url = url.rstrip("/")
         self.timeout = timeout
         self.s = requests.Session()
+        # 2026-12-10: результат детекта sequence_batching у модели
+        # (None = ещё не определяли; см. uses_sequence_batching).
+        self._sequence_batching: Optional[bool] = None
 
     def live(self) -> bool:
         try:
@@ -350,6 +354,51 @@ class TritonHTTP:
             return r.status_code == 200
         except requests.RequestException:
             return False
+
+    def uses_sequence_batching(self) -> bool:
+        """2026-12-10: использует ли ОБСЛУЖИВАЕМАЯ nemotron_diarization
+        sequence_batching (конфиг triton-audio-ai от 12.10, git
+        triton-audio-ai-stack 7bcc4c4)?
+
+        С этого конфига Triton ОТКЛОНЯЕТ запрос без sequence-control
+        параметров (400 INVALID_ARG «must specify a non-zero or
+        non-empty correlation ID» — проверено живым пробоем 12.10),
+        поэтому каждый запрос обязан нести sequence_id / sequence_start /
+        sequence_end. Протокол — request-level parameters в JSON-body,
+        ТОЧНАЯ конвенция daily-diarization/triton_client.py
+        (sequence_start == is_first, sequence_end == is_last; модель
+        семантику не меняет — только пиннинг запросов сессии на инстанс).
+        Для старых конфигов БЕЗ sequence_batching (dynamic_batching,
+        triton275 / baseline b50d0df) параметры НЕ отправляются —
+        исходное поведение до 12.10 сохранено.
+        Детект — read-only GET /v2/models/<model>/config; успешно
+        полученный конфиг кэшируется на клиенте. При недоступности
+        запроса (сеть/404) — True БЕЗ кэша (текущий конфиг требует
+        параметры; против старого конфига 400 проявится явно) и
+        следующий запрос повторит детект.
+        """
+        if self._sequence_batching is None:
+            try:
+                r = self.s.get(
+                    f"{self.url}/v2/models/{MODEL_NAME}/config", timeout=10)
+                if r.status_code == 200:
+                    self._sequence_batching = bool(
+                        r.json().get("sequence_batching"))
+                    return self._sequence_batching
+            except requests.RequestException:
+                pass
+            return True
+        return self._sequence_batching
+
+    @staticmethod
+    def sequence_id_for(session_id: str) -> str:
+        """Детерминированный 63-bit id (первая половина sha256) — точная
+        копия daily-diarization/triton_client.py::_sequence_id: повторный
+        claim той же сессии получает тот же id, батчер корректно
+        сбрасывает sequence на новом sequence_start."""
+        return str(int(
+            hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16], 16)
+            & 0x7FFFFFFFFFFFFFFF)
 
     def model_state(self) -> Optional[str]:
         try:
@@ -415,6 +464,14 @@ class TritonHTTP:
             "outputs": [{"name": "segments"}, {"name": "stream_state"},
                          {"name": "error"}],
         }
+        # 2026-12-10: sequence-control параметры — только если обслуживаемая
+        # модель использует sequence_batching (см. uses_sequence_batching).
+        if self.uses_sequence_batching():
+            body["parameters"] = {
+                "sequence_id": self.sequence_id_for(session_id),
+                "sequence_start": bool(is_first),
+                "sequence_end": bool(is_last),
+            }
         r = self.s.post(f"{self.url}/v2/models/{MODEL_NAME}/infer",
                         json=body, timeout=(15, self.timeout))
         out = {}

@@ -191,6 +191,63 @@ except Exception as _e:  # pragma: no cover
     _unified_txt_from = None
     _DT_IMPORT_ERROR = str(_e)
 
+# Трёхуровневое выравнивание ASR↔диаризация (новый ЧИСТЫЙ модуль,
+# 2026-11-20): L1 EXACT_OVERLAP / L2 TEMPORAL_TOLERANCE (адаптивный
+# допуск) / L3 CONTEXT_RECOVERY + per-word method/reason + диагностика
+# + проблемные интервалы. UNKNOWN/AMBIGUOUS — без принудительных
+# назначений (анти metric-gaming). Старый _attribute_words_nemotron
+# (40ms) ОСТАЁТСЯ в файле: A/B-сравнение и аварийное переключение
+# (env NEMOTRON_USE_OLD_ALIGNMENT=1).
+try:
+    from stats_service import speaker_alignment
+    _ALIGN_IMPORT_ERROR: Optional[str] = None
+except Exception as _e:  # pragma: no cover
+    speaker_alignment = None
+    _ALIGN_IMPORT_ERROR = str(_e)
+
+USE_NEW_ALIGNMENT = (
+    speaker_alignment is not None
+    and os.getenv("NEMOTRON_USE_OLD_ALIGNMENT", "") not in ("1", "true"))
+
+# P0 (2026-11-26): идентификация сотрудников по голосу — post-hoc enrichment
+# (STAGE7-алгоритм + employe_db + WavLM/ECAPA :8011). ЧИСТЫЙ модуль,
+# диаризация и ASR-ветка не изменяются. Отключение:
+# NEMOTRON_EMPLOYEE_IDENTITY=0. При любой ошибке — UNKNOWN, прогон
+# продолжается (ошибки идентификации не роняют анализ).
+try:
+    from stats_service import employee_identity
+    _EMP_IDENT_IMPORT_ERROR: Optional[str] = None
+except Exception as _e:  # pragma: no cover
+    employee_identity = None
+    _EMP_IDENT_IMPORT_ERROR = str(_e)
+
+# P1 (2026-11-26): batch Speaker Verification — много-сегментная
+# идентификация (length-bucketing, batch inference wavlm_ecapa,
+# агрегация голосового профиля, consistency-gate). Путь по умолчанию;
+# P0-движок остаётся fallback'ом при ошибке/недоступности. Отключение
+# П1 (только P0): NEMOTRON_SPEAKER_VERIFICATION=0.
+try:
+    from stats_service import speaker_verification
+    _SV_IMPORT_ERROR: Optional[str] = None
+except Exception as _e:  # pragma: no cover
+    speaker_verification = None
+    _SV_IMPORT_ERROR = str(_e)
+
+EMPLOYEE_IDENTITY_ENABLED = (
+    employee_identity is not None
+    and os.getenv("NEMOTRON_EMPLOYEE_IDENTITY", "1")
+    not in ("0", "false", "off"))
+EMPLOYEE_EMBEDDER_URL = os.getenv(
+    "NEMOTRON_EMBEDDER_URL", "http://wavlm-embedder-shim:8011").rstrip("/")
+# employe_db — изолированная БД в том же postgres-контейнере (read-only).
+EMPLOYEE_PG_CFG = {
+    "host": os.getenv("POSTGRES_HOST", "postgres"),
+    "port": int(os.getenv("POSTGRES_PORT", "5432")),
+    "user": os.getenv("POSTGRES_USER", "speech"),
+    "password": os.getenv("POSTGRES_PASSWORD", "speech"),
+    "database": os.getenv("NEMOTRON_EMPLOYEE_DB", "employe_db"),
+}
+
 ASR_MODEL_ONLINE = getattr(asr_engine, "ONLINE_MODEL",
                            "emformer_conformer_online_baseline_v1")
 ASR_TRITON_URL = getattr(asr_engine, "ASR_TRITON_URL", "triton-asr:8001")
@@ -457,6 +514,9 @@ class TritonHTTP:
         self.url = url.rstrip("/")
         self.timeout = timeout
         self.s = requests.Session()
+        # 2026-12-10: результат детекта sequence_batching у модели
+        # (None = ещё не определяли; см. uses_sequence_batching).
+        self._sequence_batching: Optional[bool] = None
 
     def live(self) -> bool:
         try:
@@ -464,6 +524,51 @@ class TritonHTTP:
             return r.status_code == 200
         except requests.RequestException:
             return False
+
+    def uses_sequence_batching(self) -> bool:
+        """2026-12-10: использует ли ОБСЛУЖИВАЕМАЯ nemotron_diarization
+        sequence_batching (конфиг triton-audio-ai от 12.10, git
+        triton-audio-ai-stack 7bcc4c4)?
+
+        С этого конфига Triton ОТКЛОНЯЕТ запрос без sequence-control
+        параметров (400 INVALID_ARG «must specify a non-zero or
+        non-empty correlation ID» — проверено живым пробоем 12.10),
+        поэтому каждый запрос обязан нести sequence_id / sequence_start /
+        sequence_end. Протокол — request-level parameters в JSON-body,
+        ТОЧНАЯ конвенция daily-diarization/triton_client.py
+        (sequence_start == is_first, sequence_end == is_last; модель
+        семантику не меняет — только пиннинг запросов сессии на инстанс).
+        Для старых конфигов БЕЗ sequence_batching (dynamic_batching,
+        triton275 / baseline b50d0df) параметры НЕ отправляются —
+        исходное поведение до 12.10 сохранено.
+        Детект — read-only GET /v2/models/<model>/config; успешно
+        полученный конфиг кэшируется на клиенте. При недоступности
+        запроса (сеть/404) — True БЕЗ кэша (текущий конфиг требует
+        параметры; против старого конфига 400 проявится явно) и
+        следующий запрос повторит детект.
+        """
+        if self._sequence_batching is None:
+            try:
+                r = self.s.get(
+                    f"{self.url}/v2/models/{MODEL_NAME}/config", timeout=10)
+                if r.status_code == 200:
+                    self._sequence_batching = bool(
+                        r.json().get("sequence_batching"))
+                    return self._sequence_batching
+            except requests.RequestException:
+                pass
+            return True
+        return self._sequence_batching
+
+    @staticmethod
+    def sequence_id_for(session_id: str) -> str:
+        """Детерминированный 63-bit id (первая половина sha256) — точная
+        копия daily-diarization/triton_client.py::_sequence_id: повторный
+        claim той же сессии получает тот же id, батчер корректно
+        сбрасывает sequence на новом sequence_start."""
+        return str(int(
+            hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16], 16)
+            & 0x7FFFFFFFFFFFFFFF)
 
     def model_state(self) -> Optional[str]:
         try:
@@ -509,11 +614,23 @@ class TritonHTTP:
     def infer(self, pcm: list, session_id: str, is_first: bool,
               is_last: bool, t_start: float, mode: str = "streaming"):
         """Один чанк (в offline-режиме — весь файл).
-        Возвращает (segments, stream_state, error_str)."""
+        Возвращает (segments, stream_state, error_str).
+
+        PCM передаётся бинарным протоколом Triton (JSON-заголовок +
+        сырые INT16 little-endian байты, parameters.binary_data_size).
+        Причина: JSON-массив int'ов на 600 с = ~78 MB > лимит 64 MB
+        сервера Triton (HTTP 400); binary — 30 MB (2 байта/выборка,
+        без overhead'а). Для модели входной тензор идентичен (тот же
+        INT16[-1]; сверка binary/JSON на стенде 2026-11-26 — выводы
+        совпадают). Ответ Triton остаётся JSON (бинарные выходы не
+        запрашиваются)."""
+        pcm_arr = np.asarray(pcm, dtype=np.int16)
+        raw = pcm_arr.tobytes()
         body = {
             "inputs": [
-                {"name": "pcm", "shape": [1, len(pcm)],
-                 "datatype": "INT16", "data": pcm},
+                {"name": "pcm", "shape": [1, pcm_arr.size],
+                 "datatype": "INT16",
+                 "parameters": {"binary_data_size": len(raw)}},
                 {"name": "sample_rate", "shape": [1, 1],
                  "datatype": "INT64", "data": [SAMPLE_RATE]},
                 {"name": "session_id", "shape": [1, 1],
@@ -530,8 +647,23 @@ class TritonHTTP:
             "outputs": [{"name": "segments"}, {"name": "stream_state"},
                         {"name": "error"}],
         }
+        # 2026-12-10: sequence-control параметры — только если обслуживаемая
+        # модель использует sequence_batching (см. uses_sequence_batching).
+        if self.uses_sequence_batching():
+            body["parameters"] = {
+                "sequence_id": self.sequence_id_for(session_id),
+                "sequence_start": bool(is_first),
+                "sequence_end": bool(is_last),
+            }
+        hjson = json.dumps(body).encode()
         r = self.s.post(f"{self.url}/v2/models/{MODEL_NAME}/infer",
-                        json=body, timeout=(15, self.timeout))
+                        data=hjson + raw,
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "Inference-Header-Content-Length":
+                                str(len(hjson)),
+                        },
+                        timeout=(15, self.timeout))
         out = {}
         if r.status_code == 200:
             for o in r.json().get("outputs", []):
@@ -689,6 +821,13 @@ class OfflineExperiment:
     asr_finished_at: Optional[str] = None  # фиксация состояния ASR-ветки (ISO)
     n_asr_words: Optional[int] = None
     n_asr_words_attributed: Optional[int] = None
+    # выравнивание speaker_alignment (2026-11-20; None — старый алгоритм
+    # или эксперимент, созданный до добавления)
+    alignment_stats: Optional[dict] = None
+    alignment_problems: Optional[list] = None
+    # P0 (2026-11-26): идентификация сотрудников (post-hoc; None — до
+    # finalize или эксперимент, созданный до добавления шага)
+    employee_identity: Optional[dict] = None
 
     # runtime-only (не сериализуются)
     cancel_event: threading.Event = field(default_factory=threading.Event,
@@ -1077,6 +1216,95 @@ class OfflineExperiment:
             **self._progress_asr())
         self._final_payload = (segs, state, [wall], audio_ms)
 
+    def _employee_identity(self, segs_ms: list) -> dict:
+        """P1: batch Speaker Verification (много-сегментная
+        идентификация: bucketing + batch inference + агрегация профиля +
+        consistency-gate; пороги STAGE7 0.65/0.45/0.10 без изменений).
+        Fallback: P0 (один голосовой образец на спикера) при ошибке
+        P1-движка или его выключении.
+
+        Post-hoc: сегменты и ASR НЕ изменяются. НИКОГДА не бросает
+        исключений: при любой ошибке — payload с error и UNKNOWN у
+        всех спикеров (ошибки идентификации не роняют диаризацию)."""
+        base: dict = {
+            "version": 1,
+            "enabled": EMPLOYEE_IDENTITY_ENABLED,
+            "embedder_url": EMPLOYEE_EMBEDDER_URL,
+            "speakers": {},
+            "error": None,
+        }
+        if not EMPLOYEE_IDENTITY_ENABLED:
+            base["reason"] = ("выключено: "
+                              + ("модуль не импортирован: "
+                                 + str(_EMP_IDENT_IMPORT_ERROR)
+                                 if employee_identity is None else
+                                 "NEMOTRON_EMPLOYEE_IDENTITY=0"))
+            return base
+        if self._pcm is None or not segs_ms:
+            base["error"] = "нет аудио/сегментов для идентификации"
+            return base
+
+        # --- P1: batch SV (основной путь) ------------------------------
+        # streaming (Online) -> накопительный no-flip движок;
+        # offline -> одиночный batch SV. Оба дают version-2 контракт.
+        if speaker_verification is not None \
+                and speaker_verification.SPEAKER_VERIFICATION_ENABLED:
+            try:
+                if (self.mode == "streaming"
+                        and speaker_verification.ONLINE_ENABLED):
+                    out = speaker_verification.CumulativeIdentityEngine(
+                        embedder_url=EMPLOYEE_EMBEDDER_URL,
+                        pg_cfg=EMPLOYEE_PG_CFG).run(
+                            self._pcm, segs_ms,
+                            progress_cb=lambda d: self.set_progress(**d))
+                else:
+                    out = speaker_verification.SpeakerVerificationEngine(
+                        embedder_url=EMPLOYEE_EMBEDDER_URL,
+                        pg_cfg=EMPLOYEE_PG_CFG).run(
+                            self._pcm, segs_ms,
+                            progress_cb=lambda d: self.set_progress(**d))
+                # защита: payload должен покрывать ВСЕ локальные
+                # speaker_id (иначе UI потеряет имена)
+                want = {str(s["speaker_id"]) for s in segs_ms}
+                got = out.get("speakers") if isinstance(out, dict) else None
+                if (isinstance(got, dict)
+                        and want.issubset(got.keys())
+                        and out.get("error") is None):
+                    return out
+                logger.warning(
+                    "nemotron-offline: %s: speaker_verification: "
+                    "неполный payload (error=%r, speakers=%s/%s) -> "
+                    "P0 fallback",
+                    self.exp_id,
+                    out.get("error") if isinstance(out, dict) else None,
+                    len(got) if isinstance(got, dict) else 0, len(want))
+            except Exception as e:  # noqa: BLE001
+                logger.warning(
+                    "nemotron-offline: %s: speaker_verification: %s "
+                    "-> P0 fallback", self.exp_id, e)
+
+        # --- Fallback: P0 (исходный путь, без изменений) ---------------
+        if employee_identity is None:
+            base["error"] = ("speaker_verification: "
+                             + str(_SV_IMPORT_ERROR)
+                             + "; employee_identity: "
+                             + str(_EMP_IDENT_IMPORT_ERROR))
+            return base
+        try:
+            out = employee_identity.EmployeeIdentityEngine(
+                embedder_url=EMPLOYEE_EMBEDDER_URL,
+                pg_cfg=EMPLOYEE_PG_CFG).run(self._pcm, segs_ms)
+            if speaker_verification is not None:
+                out = dict(out)
+                out["fallback"] = "P0"
+            return out
+        except Exception as e:  # noqa: BLE001
+            logger.warning(
+                "nemotron-offline: %s: employee_identity: %s",
+                self.exp_id, e)
+            base["error"] = f"{type(e).__name__}: {e}"
+            return base
+
     def _checkpoint(self, segs, state, sent, total):
         try:
             _atomic_write_text(
@@ -1112,18 +1340,32 @@ class OfflineExperiment:
         self.finished_at = _now_iso()
         up = self.upload or {}
 
-        # --- ASR: слова + атрибуция к спикерам. Для Nemotron — новый
-        # алгоритм _attribute_words_nemotron (любое положительное
-        # пересечение + граничное совпадение; 1-based спикеры, 0=UNKNOWN).
+        # --- ASR: слова + атрибуция к спикерам. Для Nemotron —
+        # трёхуровневое выравнивание speaker_alignment (L1 EXACT_OVERLAP /
+        # L2 TEMPORAL_TOLERANCE / L3 CONTEXT_RECOVERY; per-word method+reason;
+        # 1-based спикеры, 0=UNKNOWN; AMBIGUOUS/UNKNOWN без принудительных
+        # назначений). Aварийный режим: env NEMOTRON_USE_OLD_ALIGNMENT=1 —
+        # старый _attribute_words_nemotron (40ms).
         # diarization_test._attribute_words (50%) НЕ меняется — он остаётся
         # для /diarization-test. Исходные таймстемпы ASR НЕ изменяются
         # (абс. ms от начала файла); сдвигов шкалы нет — и сегменты, и слова
         # от 0.
         raw_words = list(self._asr_words) if self.asr_state == "done" else []
-        attributed = _attribute_words_nemotron(raw_words, segs_ms)
+        if USE_NEW_ALIGNMENT:
+            _ar = speaker_alignment.align_words(raw_words, segs_ms)
+            attributed = _ar.words
+            self.alignment_stats = _ar.diagnostics
+            self.alignment_problems = _ar.problems
+        else:
+            attributed = _attribute_words_nemotron(raw_words, segs_ms)
+            self.alignment_stats = None
+            self.alignment_problems = None
         self.n_asr_words = len(attributed)
         self.n_asr_words_attributed = sum(
             1 for w in attributed if w["speaker_id"] > 0)
+
+        # --- P0: идентификация сотрудников (post-hoc; никогда не падает)
+        self.employee_identity = self._employee_identity(segs_ms)
 
         # --- unified payload: ТОТ ЖЕ формат, что у /diarization-test
         # (_unified_payload): speakers/transcript/diarization_segments/asr.
@@ -1153,6 +1395,19 @@ class OfflineExperiment:
             "asr": self._asr_status(),
             "asr_words_total": self.n_asr_words,
             "asr_words_attributed": self.n_asr_words_attributed,
+            # Диагностика 3-уровневого выравнивания (by_method-разбивка
+            # EXACT_OVERLAP/TEMPORAL_TOLERANCE/CONTEXT_RECOVERY/AMBIGUOUS/
+            # UNKNOWN) — UI показывает, почему конкретные слова остались
+            # без спикера (аудит 2026-11-25: в offline unified.json этого
+            # не было, хотя per-word method/reason присутствовали).
+            "alignment_stats": self.alignment_stats,
+            "alignment_module": (
+                "stats_service.speaker_alignment" if USE_NEW_ALIGNMENT else
+                "nemotron_offline._attribute_words_nemotron"),
+            # P0 (2026-11-26): идентификация сотрудников по голосу —
+            # per-speaker статус/имя/score; старые потребители не ломаются
+            # (только новый ключ).
+            "employee_identity": self.employee_identity,
         }
 
         # persist
@@ -1177,6 +1432,12 @@ class OfflineExperiment:
                 "segments": segs_ms,
                 "stats": stats,
                 "asr": self._asr_status(),
+                "alignment": {
+                    "module": ("stats_service.speaker_alignment"
+                               if USE_NEW_ALIGNMENT else
+                               "nemotron_offline._attribute_words_nemotron"),
+                    "stats": self.alignment_stats,
+                },
             }, ensure_ascii=False, indent=1))
         write_csv_files(self.dir_, segs_ms, stats)
         _atomic_write_text(
@@ -1196,26 +1457,55 @@ class OfflineExperiment:
                     for w in raw_words
                 ],
             }, ensure_ascii=False, indent=1))
+        if USE_NEW_ALIGNMENT:
+            attribution_note = (
+                "3-уровневое выравнивание: L1 EXACT_OVERLAP (суммарное "
+                "пересечение; margin между спикерами >= 20ms, иначе "
+                "AMBIGUOUS); L2 TEMPORAL_TOLERANCE (адаптивный допуск "
+                "80ms + 0.3*длина слова, потолок 350ms, +150ms continuity "
+                "у того же спикера; «ничья» по зазору -> AMBIGUOUS); "
+                "L3 CONTEXT_RECOVERY (слово в гэпе между словами одного "
+                "спикера, без чужих сегментов, <=1500ms до его сегмента); "
+                "иначе UNKNOWN; per-word method+reason; принудительных "
+                "назначений нет; алгоритм — "
+                "stats_service.speaker_alignment; спикеры модели "
+                "0-based -> 1-based (+1)")
+        else:
+            attribution_note = (
+                "любое положительное пересечение (сумма по сегментам "
+                "спикера), максимум суммарного пересечения побеждает; "
+                "иначе граничное совпадение (допуск 40 ms); иначе UNKNOWN "
+                "(speaker_id=0); алгоритм — "
+                "nemotron_offline._attribute_words_nemotron; спикеры "
+                "модели 0-based -> 1-based (+1)")
         _atomic_write_text(
             self.dir_ / "transcript_attributed.json",
             json.dumps({
                 "exp_id": self.exp_id,
                 "model_diarization": MODEL_NAME,
                 "model_asr": ASR_MODEL_ONLINE,
-                "attribution": "любое положительное пересечение (сумма "
-                               "по сегментам спикера), максимум "
-                               "суммарного пересечения побеждает; "
-                               "иначе граничное совпадение (допуск "
-                               "40 ms); иначе UNKNOWN (speaker_id=0); "
-                               "алгоритм — "
-                               "nemotron_offline._attribute_words_nemotron; "
-                               "спикеры модели 0-based -> 1-based (+1)",
+                "attribution": attribution_note,
                 "asr_state": self.asr_state,
                 "asr_error": self.asr_error,
                 "n_words": len(attributed),
                 "n_attributed": self.n_asr_words_attributed,
+                "alignment_stats": self.alignment_stats,
                 "words": attributed,
             }, ensure_ascii=False, indent=1))
+        if self.alignment_problems is not None:
+            # проблемные интервалы (AMBIGUOUS/UNKNOWN) с ближайшими
+            # сегментами — для разбора причин и отчётов
+            _atomic_write_text(
+                self.dir_ / "problem_intervals.json",
+                json.dumps({
+                    "exp_id": self.exp_id,
+                    "note": "Слова без честного назначения (AMBIGUOUS/"
+                            "UNKNOWN) с 3 ближайшими сегментами. "
+                            "UNKNOWN не «закрывается» принудительными "
+                            "назначениями.",
+                    "count": len(self.alignment_problems),
+                    "problems": self.alignment_problems,
+                }, ensure_ascii=False, indent=1))
         _atomic_write_text(
             self.dir_ / "unified.json",
             json.dumps(unified, ensure_ascii=False, indent=1))
@@ -1256,6 +1546,8 @@ class OfflineExperiment:
                 "cancel_reason": self.cancel_reason,
                 "n_asr_words": self.n_asr_words,
                 "n_asr_words_attributed": self.n_asr_words_attributed,
+                "alignment_stats": self.alignment_stats,
+                "employee_identity": self.employee_identity,
                 "upload": up,
             }, ensure_ascii=False, indent=1))
         _atomic_write_text(
@@ -1547,6 +1839,49 @@ def build_report_md(exp: "OfflineExperiment", stats: dict, validations: dict,
             f"{_ms_fmt(r['first_ms'])} | {_ms_fmt(r['last_ms'])} | "
             f"{r['mean_seg_ms'] / 1000:.2f} | {r['median_seg_ms'] / 1000:.2f} | "
             f"{r['short_lt_03s']} | {r['overlaps']} |")
+    # P0 (2026-11-26): идентификация сотрудников (post-hoc enrichment)
+    ei = (unified or {}).get("employee_identity")
+    if ei is not None:
+        lines += ["", "## Идентификация сотрудников (P0, post-hoc)",
+                  f"- embedder: `{ei.get('embedder_url')}` "
+                  f"(WavLM-Large + ECAPA-TDNN, GPU 1)"]
+        th = (ei.get("references") or {}).get("thresholds") or {}
+        if th:
+            lines.append(
+                f"- пороги STAGE7: T_HIGH={th.get('t_high')} / "
+                f"T_LOW={th.get('t_low')} / margin>={th.get('margin_min')}")
+        if ei.get("error"):
+            lines.append(f"- **ошибка шага:** {ei['error']} "
+                         "(все спикеры UNKNOWN, диаризация не пострадала)")
+        spks = ei.get("speakers") or {}
+        if spks:
+            lines += ["", "| spk | статус | сотрудник | score1 | "
+                      "2-й кандидат | margin | причина |",
+                      "|---|---|---|---|---|---|---|"]
+            for sid in sorted(spks, key=lambda x: int(x)):
+                r = spks[sid]
+                name = (r.get("employee_name")
+                        or "—" + (" (" + r["employee_key"] + ")"
+                                  if r.get("employee_key") else ""))
+                c2 = r.get("candidate2") or {}
+                c2s = (f"{c2.get('employee_name')} ({c2.get('score')})"
+                       if c2 else "—")
+                lines.append(
+                    f"| {sid} | `{r.get('status')}` | {name} | "
+                    f"{r.get('score1') if r.get('score1') is not None else '—'}"
+                    f" | {c2s} | "
+                    f"{r.get('margin') if r.get('margin') is not None else '—'}"
+                    f" | {r.get('reason') or '—'} |")
+        sm = ei.get("summary") or {}
+        if sm:
+            lines.append(
+                f"- итог: {sm.get('n_employee_match', 0)} EMPLOYEE_MATCH, "
+                f"{sm.get('n_ambiguous', 0)} AMBIGUOUS, "
+                f"{sm.get('n_unknown', 0)} UNKNOWN, "
+                f"{sm.get('n_no_match', 0)} NO_MATCH, "
+                f"{sm.get('n_insufficient_audio', 0)} INSUFFICIENT_AUDIO; "
+                f"embedder-запросы: {sm.get('embedder_requests', 0)}, "
+                f"шаг: {sm.get('elapsed_sec', 0)} s")
     asr_st = (unified or {}).get("asr") or {"state": exp.asr_state,
                                             "error": exp.asr_error}
     asr_note = {
@@ -1567,15 +1902,38 @@ def build_report_md(exp: "OfflineExperiment", stats: dict, validations: dict,
         f"- состояние: **{asr_st.get('state', '—')}** — {asr_note.get(
             str(asr_st.get('state')), '—')}",
         f"- распознано слов: **{exp.n_asr_words if exp.n_asr_words is not None else '—'}**",
-        f"- привязано к спикеру: **{exp.n_asr_words_attributed if exp.n_asr_words_attributed is not None else '—'}**"
-        " (остальные — UNKNOWN: нет ни положительного пересечения с "
-        "сегментами, ни граничного совпадения в пределах допуска)",
-        "- атрибуция: `nemotron_offline._attribute_words_nemotron` "
-        "(любое положительное пересечение; сумма по сегментам "
-        "спикера; максимум побеждает; иначе граничный допуск 40 ms; "
-        "иначе UNKNOWN; спикеры 1-based, 0=UNKNOWN; спикеры модели "
-        "0-based переведены через +1)",
+        f"- привязано к спикеру: **{exp.n_asr_words_attributed if exp.n_asr_words_attributed is not None else '—'}**",
     ]
+    if exp.alignment_stats:
+        # трёхуровневое выравнивание (2026-11-20): по методам + проблемы
+        d = exp.alignment_stats
+        bm = d.get("by_method") or {}
+        lines += [
+            f"- выравнивание `speaker_alignment` (3 уровня): "
+            f"EXACT_OVERLAP={bm.get('EXACT_OVERLAP', 0)}, "
+            f"TEMPORAL_TOLERANCE={bm.get('TEMPORAL_TOLERANCE', 0)}, "
+            f"CONTEXT_RECOVERY={bm.get('CONTEXT_RECOVERY', 0)}, "
+            f"AMBIGUOUS={bm.get('AMBIGUOUS', 0)}, "
+            f"UNKNOWN={bm.get('UNKNOWN', 0)}",
+            f"- coverage: только L1 (до) = {d.get('l1_only_pct', '—')}%, "
+            f"с допуском и контекстом (после) = {d.get('assigned_pct', '—')}%",
+            f"- проблемные интервалы: "
+            f"{len(exp.alignment_problems or [])} "
+            f"(`problem_intervals.json`)",
+            "- алгоритм: `stats_service.speaker_alignment` "
+            "(L1 суммарное пересечение + margin; L2 адаптивный допуск; "
+            "L3 контекстное восстановление; AMBIGUOUS/UNKNOWN — без "
+            "принудительных назначений; спикеры 1-based, 0=UNKNOWN; "
+            "спикеры модели 0-based переведены через +1)",
+        ]
+    else:
+        lines += [
+            "- атрибуция: `nemotron_offline._attribute_words_nemotron` "
+            "(любое положительное пересечение; сумма по сегментам "
+            "спикера; максимум побеждает; иначе граничный допуск 40 ms; "
+            "иначе UNKNOWN; спикеры 1-based, 0=UNKNOWN; спикеры модели "
+            "0-based переведены через +1)",
+        ]
     lines += [
         "",
         "## Валидации",
@@ -1668,6 +2026,18 @@ def _rehydrate_exp(d: Path) -> Optional[OfflineExperiment]:
             exp.asr_finished_at = m.get("asr_finished_at")
             exp.n_asr_words = m.get("n_asr_words")
             exp.n_asr_words_attributed = m.get("n_asr_words_attributed")
+            # выравнивание (2026-11-20): stats — из experiment.json;
+            # проблемные интервалы — из problem_intervals.json (отдельно,
+            # чтобы не раздувать experiment.json)
+            exp.alignment_stats = m.get("alignment_stats")
+            pi = d / "problem_intervals.json"
+            if pi.exists():
+                try:
+                    exp.alignment_problems = json.loads(
+                        pi.read_text(encoding="utf-8")).get("problems")
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("nemotron-offline: %s: "
+                                   "problem_intervals.json: %s", d.name, e)
         except Exception as e:  # noqa: BLE001
             logger.warning("nemotron-offline: %s: experiment.json: %s",
                            d.name, e)
@@ -1730,6 +2100,9 @@ def _attributed_words(exp: OfflineExperiment, result: Optional[dict]):
     segs = (result or {}).get("segments") or []
     if exp._asr_words:
         try:
+            if USE_NEW_ALIGNMENT:
+                return speaker_alignment.attribute(
+                    exp._asr_words, segs), "memory"
             return _attribute_words_nemotron(exp._asr_words, segs), "memory"
         except Exception as e:  # noqa: BLE001
             logger.warning("nemotron-offline: %s: live attribution: %s",
@@ -1822,8 +2195,14 @@ def _create_experiment(data: bytes, filename: str, fmt: str) -> OfflineExperimen
 # ---------------------------------------------------------------------------
 
 def page() -> HTMLResponse:
+    """Страница стенда. `Cache-Control: no-store` — страница динамическая
+    (режимы/лимиты/эксперименты меняются при каждом деплое); без no-store
+    пользователь мог видеть СТАЛУЮ версию вкладки (без Pseudo-Offline),
+    хотя сервер уже отдавал новую (аудит 2026-11-25)."""
     from stats_service import nemotron_offline_page
-    return HTMLResponse(nemotron_offline_page.PAGE_HTML)
+    return HTMLResponse(
+        nemotron_offline_page.PAGE_HTML,
+        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/status")
@@ -1847,6 +2226,9 @@ def api_status():
         "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
         "max_duration_sec": MAX_DURATION_SEC,
         "offline_max_duration_sec": OFFLINE_MAX_DURATION_SEC,
+        # P0 (2026-11-26): идентификация сотрудников
+        "employee_identity_enabled": EMPLOYEE_IDENTITY_ENABLED,
+        "employee_identity_embedder_url": EMPLOYEE_EMBEDDER_URL,
     }
 
 
