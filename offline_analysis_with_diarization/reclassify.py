@@ -56,6 +56,7 @@ def _load_segs(debug_path: Path) -> list[Seg]:
                 loss_reason=s.get("loss_reason"),
                 class_confidence=s.get("class_confidence"),
                 class_reason=s.get("class_reason"),
+                exclude=[(int(r[0]), int(r[1])) for r in (s.get("exclude") or [])],
             )
         )
     return segs
@@ -136,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
                 "source": s.source, "reason": s.reason, "role": s.role, "mission": s.mission,
                 "is_sale": s.is_sale, "loss_reason": s.loss_reason,
                 "class_confidence": s.class_confidence, "class_reason": s.class_reason,
+                "exclude": [list(r) for r in s.exclude],
             }
             for s in segs
         ],

@@ -14,7 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .adapter import DayData
-from .pipeline import PipelineMetrics, Seg
+from .pipeline import PipelineMetrics, Seg, seg_ranges
 from .prompts import MISSION_TO_DIALOG_TYPE_LOCAL
 from .seller_identity import IdentityMap, attribute_sale
 from .utterances import Utterance
@@ -99,12 +99,16 @@ def build_result(
 
     dialogs = []
     non_dialog = []
-    covered = 0
     dlg_no = 0
+    # covered — СОВОКНОСТЬ (union) покрытых индексов: bridge-merge-диалог
+    # перекрывает свой employee-звонок, реплики звонка считаем один раз.
+    covered_idx: set[int] = set()
+    for seg in segs:
+        covered_idx.update(range(seg.start, seg.end + 1))
+    covered = len(covered_idx)
     for i, seg in enumerate(segs):
         u_start = utte_by_idx[seg.start]
         u_end = utte_by_idx[seg.end]
-        covered += seg.span
         if seg.type == "dialog":
             # Сквозная нумерация dialog'ов: d01..dNN по хронологии,
             # non-dialog-сегменты (employee/background/unknown) номера НЕ
@@ -123,13 +127,17 @@ def build_result(
             "duration_s": round((u_end.end_ms - u_start.start_ms) / 1000.0, 1),
             "sessions": sorted({u.session_seq for u in utes if seg.start <= u.idx <= seg.end}),
             "utterance_range": [seg.start, seg.end],
+            "excluded_ranges": [[e1, e2] for e1, e2 in seg.exclude],
             "type": seg.type,
             "confidence": seg.confidence,
             "source": seg.source,
             "reason": seg.reason,
         }
         if seg.type == "dialog":
-            seg_utes = [u for u in utes if seg.start <= u.idx <= seg.end]
+            # bridge-merge: реплики звонка-вставки (excluded_ranges) в текст
+            # и статистику диалога НЕ входят
+            _ranges = seg_ranges(seg)
+            seg_utes = [u for u in utes if any(f <= u.idx <= l for f, l in _ranges)]
             by_spk: dict[str, int] = {}
             total_w = sum(u.n_words for u in seg_utes) or 1
             for u in seg_utes:
@@ -336,7 +344,9 @@ def write_xlsx(
         client_no += 1
         u_start = utte_by_idx[seg.start]
         u_end = utte_by_idx[seg.end]
-        seg_utes = [u for u in utes if seg.start <= u.idx <= seg.end]
+        # bridge-merge: реплики звонка-вставки в текст диалога НЕ входят
+        _ranges = seg_ranges(seg)
+        seg_utes = [u for u in utes if any(f <= u.idx <= l for f, l in _ranges)]
         text = " ".join(u.text for u in seg_utes)
         by_spk: dict[str, int] = {}
         total_w = sum(u.n_words for u in seg_utes) or 1

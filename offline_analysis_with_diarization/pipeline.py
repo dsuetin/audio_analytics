@@ -27,11 +27,13 @@ from . import config
 from .adapter import DayData
 from .llm import LLMClient, extract_json
 from .prompts import (
+    BRIDGE_MERGE_SYSTEM_PROMPT,
     CLASSIFICATION_SYSTEM_PROMPT,
     MERGE_SYSTEM_PROMPT,
     RESEGMENT_LONG_SYSTEM_PROMPT,
     RESCAN_NONDIALOG_SYSTEM_PROMPT,
     SEGMENTATION_SYSTEM_PROMPT,
+    build_bridge_merge_user_prompt,
     build_chunks,
     build_classification_user_prompt,
     build_long_dialog_resegment_prompt,
@@ -51,6 +53,15 @@ MERGE_GAP_SEC = 180.0
 MERGE_GAP_BOOST_SEC = 1800.0  # прикуривание/бустер
 RESCAN_MIN_SEC = 120.0
 _BOOST_RE = re.compile(r"(прикур\w*|бустер\w*)", re.IGNORECASE)
+# Маркеры телефонного разговора (gate для bridge-merge: тройка
+# dialog → employee(звонок) → dialog; окончательное решение — LLM).
+PHONE_RE = re.compile(
+    r"алло\b|\bтелефон|\bзвонок|вызывающ|перезвон|наберит\w*|набираю"
+    r"|соединя\w*|торговая сеть|сервисная сеть|группа компаний"
+    r"|вас слушаю|я вас слушаю|слушаю вас|на линии|вас слышно|меня слышно"
+    r"|привез(ё|е)м|заезжайт\w*|доставк\w*",
+    re.IGNORECASE,
+)
 
 SEGMENT_TYPE_SYNONYMS = {
     "client": "dialog", "customer": "dialog", "client_dialog": "dialog",
@@ -68,6 +79,10 @@ class Seg:
     confidence: float
     reason: str
     source: str = "segmentation"
+    # bridge-merge (2026-12-19): диапазоны реплик ВНУТРИ сегмента,
+    # исключённые из текста диалога (звонок-вставка — остаётся отдельным
+    # employee-сегментом, в текст dialog не входит).
+    exclude: list[tuple[int, int]] = field(default_factory=list)
     # классификация (заполняется на шаге 5)
     role: str | None = None
     mission: str | None = None
@@ -90,6 +105,10 @@ class PipelineMetrics:
     resplit_done: int = 0
     merge_pairs_checked: int = 0
     merge_done: int = 0
+    bridge_candidates: int = 0
+    bridge_done: int = 0
+    # bridge_decisions: вердикты LLM по каждой тройке (аудит: почему не склеили)
+    bridge_decisions: list[str] = field(default_factory=list)
     rescan_blocks: int = 0
     rescan_found: int = 0
     classified_dialogs: int = 0
@@ -102,6 +121,8 @@ class PipelineMetrics:
             "segmentation_chunks": self.segmentation_chunks,
             "resplit": {"candidates": self.resplit_candidates, "done": self.resplit_done},
             "merge": {"pairs_checked": self.merge_pairs_checked, "done": self.merge_done},
+            "bridge_merge": {"candidates": self.bridge_candidates, "done": self.bridge_done,
+                             "decisions": self.bridge_decisions},
             "rescan": {"blocks": self.rescan_blocks, "found": self.rescan_found},
             "classified_dialogs": self.classified_dialogs,
             "errors": self.errors,
@@ -434,6 +455,7 @@ def merge_adjacent(
         lines = render_range(groups, seg.start, seg.end, tz, identity=identity)
         return "\n".join(l for l in lines if not l.startswith("["))
 
+    bridge_rejected: set[tuple[int, int, int]] = set()
     changed = True
     passes = 0
     while changed and passes < 3:
@@ -442,6 +464,57 @@ def merge_adjacent(
         i = 0
         while i < len(segs) - 1:
             a, b = segs[i], segs[i + 1]
+            # bridge-merge (2026-12-19): dialog → employee(звонок) → dialog.
+            # Звонок в СЕРЕДИНЕ обслуживания клиента = вставка, а не граница:
+            # если ЛLM подтверждает, что обе стороны — тот же клиент/сделка,
+            # стороны сливаются в ОДИН dialog, а реплики звонка исключаются
+            # из его текста (звонок остаётся отдельным employee-сегментом).
+            if (a.type == "dialog" and b.type != "dialog"
+                    and i + 2 < len(segs) and segs[i + 2].type == "dialog"):
+                c = segs[i + 2]
+                triple_key = (a.start, b.start, c.start)
+                call_text = " ".join(
+                    l for l in render_range(groups, b.start, b.end, tz, identity=identity)
+                    if not l.startswith("["))
+                # Отклонённую тройку не перепроверяем в следующих проходах
+                # (те же границы = тот же текст = тот же вердикт; экономит
+                # 1-2 минуты LLM на каждую тройку).
+                if PHONE_RE.search(call_text) and triple_key not in bridge_rejected:
+                    metrics.bridge_candidates += 1
+                    user = build_bridge_merge_user_prompt(
+                        [l for l in render_range(groups, a.start, a.end, tz, identity=identity)
+                         if not l.startswith("[")],
+                        [l for l in render_range(groups, b.start, b.end, tz, identity=identity)
+                         if not l.startswith("[")],
+                        [l for l in render_range(groups, c.start, c.end, tz, identity=identity)
+                         if not l.startswith("[")],
+                    )
+                    res = llm_call(
+                        client, metrics, BRIDGE_MERGE_SYSTEM_PROMPT, user,
+                        f"bridge-merge {a.start}-{a.end} / {b.start}-{b.end}(звонок) / {c.start}-{c.end}")
+                    obj = extract_json(res.get("content", ""))
+                    do_bridge = (bool(obj.get("merge"))
+                                 and _clean_confidence(obj.get("confidence"), 0.0) >= 0.5)
+                    metrics.bridge_decisions.append(
+                        f"{a.start}-{a.end}/{b.start}-{b.end}/{c.start}-{c.end} "
+                        f"merge={bool(obj.get('merge'))} "
+                        f"conf={_clean_confidence(obj.get('confidence'), 0.0):.2f} "
+                        f"reason={str(obj.get('reason', ''))[:200]}")
+                    if do_bridge:
+                        merged_seg = Seg(
+                            start=a.start, end=c.end, type="dialog",
+                            confidence=min(a.confidence, c.confidence),
+                            reason=(f"bridge-merge (телефонный звонок {b.start}-{b.end} "
+                                    f"— вставка, исключён из текста): {obj.get('reason', '')}"),
+                            source="bridge-merge",
+                            exclude=[(b.start, b.end)],
+                        )
+                        segs = segs[:i] + [merged_seg, b] + segs[i + 3:]
+                        metrics.bridge_done += 1
+                        changed = True
+                        i += 2  # поглощённый звонок не перепроверяем
+                        continue
+                    bridge_rejected.add(triple_key)
             if a.type == "dialog" and b.type == "dialog":
                 gap = gap_between(a, b)
                 limit = gap_sec
@@ -472,6 +545,34 @@ def merge_adjacent(
     return segs
 
 
+def seg_ranges(seg: Seg) -> list[tuple[int, int]]:
+    """Поддиапазоны сегмента (first, last) БЕЗ исключённых частей.
+
+    Для bridge-merge-сегмента — части диалога до/после звонка-вставки:
+    звонок внутри диапазона, но в текст/аналитику диалога не входит."""
+    if not seg.exclude:
+        return [(seg.start, seg.end)]
+    out: list[tuple[int, int]] = []
+    cur = seg.start
+    for e1, e2 in sorted(seg.exclude):
+        if cur <= e1 - 1:
+            out.append((cur, e1 - 1))
+        cur = max(cur, e2 + 1)
+    if cur <= seg.end:
+        out.append((cur, seg.end))
+    return out
+
+
+def segment_ranges_text(
+    groups: list[list[tuple]], seg: Seg, tz: ZoneInfo, identity=None
+) -> list[str]:
+    """Рендер текста сегмента с учётом исключённых частей (bridge-merge)."""
+    lines: list[str] = []
+    for f, l in seg_ranges(seg):
+        lines.extend(render_range(groups, f, l, tz, identity=identity))
+    return lines
+
+
 # ---------------------------------------------------------------------------
 # Шаг 4: rescan non-dialog блоков
 # ---------------------------------------------------------------------------
@@ -487,9 +588,15 @@ def rescan_nondialog(
     identity=None,
 ) -> list[Seg]:
     utte_by_idx = {u.idx: u for u in utes}
+    # Звонок-вставка, поглощённый bridge-merge'ом (лежит в exclude dialog'а),
+    # НЕ ресканируем: он обязан остаться цельным employee-сегментом.
+    absorbed = [e for s in segs if s.type == "dialog" for e in s.exclude]
     out: list[Seg] = []
     for seg in segs:
         if seg.type == "dialog":
+            out.append(seg)
+            continue
+        if any(f <= seg.start and seg.end <= l for f, l in absorbed):
             out.append(seg)
             continue
         u_start = utte_by_idx[seg.start]
@@ -556,8 +663,10 @@ def classify_dialogs(
     for seg in segs:
         if seg.type != "dialog":
             continue
-        seg_utes = [u for u in utes if seg.start <= u.idx <= seg.end]
-        lines = render_range(groups, seg.start, seg.end, tz, identity=identity)
+        # bridge-merge: реплики звонка-вставки в текст/контекст НЕ входят
+        ranges = seg_ranges(seg)
+        seg_utes = [u for u in utes if any(f <= u.idx <= l for f, l in ranges)]
+        lines = segment_ranges_text(groups, seg, tz, identity=identity)
         session_ids = sorted({u.session_seq for u in seg_utes})
         user = build_classification_user_prompt(
             day.store, lines, speaker_context(seg_utes), session_ids
@@ -618,7 +727,9 @@ def run_pipeline(
         print(f"[pipeline] re-split: кандидатов={metrics.resplit_candidates}, разбито={metrics.resplit_done}")
     if do_merge:
         segs = merge_adjacent(client, day, groups, utes, segs, tz, metrics, identity=identity)
-        print(f"[pipeline] merge: пар проверено={metrics.merge_pairs_checked}, объединено={metrics.merge_done}")
+        print(f"[pipeline] merge: пар проверено={metrics.merge_pairs_checked}, "
+              f"объединено={metrics.merge_done}, bridge-merge (звонок-вставка): "
+              f"кандидатов={metrics.bridge_candidates}, объединено={metrics.bridge_done}")
     if do_rescan:
         segs = rescan_nondialog(client, day, groups, utes, segs, tz, metrics, identity=identity)
         print(f"[pipeline] rescan: блоков={metrics.rescan_blocks}, найдено dialog={metrics.rescan_found}")

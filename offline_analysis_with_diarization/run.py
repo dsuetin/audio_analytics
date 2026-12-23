@@ -538,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
                 "source": s.source, "reason": s.reason, "role": s.role, "mission": s.mission,
                 "is_sale": s.is_sale, "loss_reason": s.loss_reason,
                 "class_confidence": s.class_confidence, "class_reason": s.class_reason,
+                "exclude": [list(r) for r in s.exclude],
             }
             for s in segs
         ],
