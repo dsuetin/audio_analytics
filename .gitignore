@@ -71,3 +71,5 @@ benchmark/*
 config_backup_2026-12-02_gpu0/*
 test_*
 night_experiment_2026-10-14/
+# runtime-state OAD (state/lock/logs) — перенесено из /tmp/opencode 2026-12-24
+.var/

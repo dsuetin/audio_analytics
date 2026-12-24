@@ -47,8 +47,11 @@ PROMPTS_PATH = Path(__file__).resolve().parent / "prompts.py"
 STATUS_FILE = Path(config.DEFAULT_OUTPUT_DIR) / "batch_status.json"
 # Стабильный lock (2026-12-14): общий для ручных прогонов и ночного cron
 # (offline_analysis_with_diarization.nightly) — один batch одновременно.
-# Перенесено из /tmp/opencode/oad_batch_0910/batch.lock (задача 8026).
-LOCK_FILE = Path(os.environ.get("OAD_BATCH_LOCK", "/tmp/opencode/oad_batch/batch.lock"))
+# 2026-12-24: ВНУТРИ проекта (.var/), не в /tmp — tmpfs стирается при
+# ребуте (сбой ночного прогона 23.12). Исторически:
+# /tmp/opencode/oad_batch_0910/batch.lock (задача 8026).
+LOCK_FILE = Path(os.environ.get(
+    "OAD_BATCH_LOCK", str(REPO_ROOT / ".var" / "oad_batch" / "batch.lock")))
 
 
 def _utcnow() -> str:
@@ -204,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.dry_run:
-        dry_root = Path("/tmp/opencode/oad_batch_0910/dry")
+        dry_root = REPO_ROOT / ".var" / "oad_batch" / "dry"
         failed = 0
         for date, store31, path in inputs:
             out = dry_root / f"{date}_{store31}"

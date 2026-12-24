@@ -2,6 +2,22 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
+> **2026-12-24: Viewer 8025/8026 → docker-compose + runtime-state OAD ВНУТРИ
+> проекта (`.var/`), не в /tmp:** после ребута хоста 23.12 08:23 стенды упали
+> (adhoc-процессы) — заведены `viewer-8025`/`viewer-8026` в `docker-compose.yml`
+> (образ `audio_analytics-viewer:1.0`, `dd_viewer/Dockerfile`,
+> `restart: unless-stopped`, S3-креды интерполяцией из `.env`; бэкап
+> `backups/docker-compose.yml.bak_viewers_20261224`). Корень отсутствия данных
+> 23.12 на 8026: ребут стёр tmpfs `/tmp/opencode` → cron-редирект в cron.log
+> упал → nightly (21:00/00:30) молча не запустился. Фикс: штатный
+> `nightly --date 2026-12-23` (в процессе, 20 магазинов) + **перенос
+> runtime-state из /tmp/opencode в `<repo>/.var/`**: `nightly.py`
+> STATE_FILE → `.var/oad_nightly/last_run.json`, OAD `batch_run.py`
+> LOCK_FILE/dry_root → `.var/oad_batch/` (gitignored; env-override
+> `OAD_NIGHTLY_STATE_FILE`/`OAD_BATCH_LOCK`); crontab обновлён (бэкап
+> `backups/crontab.bak_prevar_20261224`), `mkdir -p` оставлен страховкой.
+> Текущий прогон (PID 3918244) дописывает своё last_run.json в СТАРОЕ место —
+> после его завершения скопировать в `.var/oad_nightly/`.
 > **oawd: v22-bridgemerge — live (19.12), очереди пересчёта 12-10 (15:20) и 12-12
 > (19:01, 6 магазинов с речью) ЗАВЕРШЕНЫ, uncommitted.**
 > **oawd: v23/v24 — переписаны телефонные правила (12-22, uncommitted).** Канон

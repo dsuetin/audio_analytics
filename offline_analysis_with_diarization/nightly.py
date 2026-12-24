@@ -7,7 +7,7 @@ Cron (crontab пользователя developer):
   Команда:
   cd /home/developer/devbox/audio_analytics && ./.venv/bin/python3 \
       -m offline_analysis_with_diarization.nightly \
-      >> /tmp/opencode/oad_nightly/cron.log 2>&1
+      >> /home/developer/devbox/audio_analytics/.var/oad_nightly/cron.log 2>&1
   Для прогона ТЕКУЩЕГО дня (не «вчера») — явная дата:
   .venv/bin/python3 -m offline_analysis_with_diarization.nightly --date YYYY-MM-DD
 
@@ -46,12 +46,14 @@ Cron (crontab пользователя developer):
 
 Результаты — offline_analysis_with_diarization/output/<date>_<store31>/;
 Viewer 8026 подхватывает автоматически (read-only скан, опрос 60 с).
-Состояние последнего запуска — /tmp/opencode/oad_nightly/last_run.json.
+Состояние последнего запуска — .var/oad_nightly/last_run.json (внутри
+проекта: переживает ребут, в отличие от /tmp на tmpfs).
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import time
 from datetime import datetime, timedelta
@@ -61,7 +63,13 @@ from . import batch_run
 
 PSQL = ["docker", "exec", "-i", "postgres", "psql",
         "-U", "speech", "-d", "live_dd", "-t", "-A", "-c"]
-STATE_FILE = Path("/tmp/opencode/oad_nightly/last_run.json")
+# Состояние — ВНУТРИ проекта (.var/), не в /tmp: tmpfs стирается при ребуте
+# (сбой ночного прогона 23.12: cron.log/lock потеряны). 2026-12-24.
+# Переопределение: OAD_NIGHTLY_STATE_FILE.
+STATE_FILE = Path(os.environ.get(
+    "OAD_NIGHTLY_STATE_FILE",
+    str(Path(__file__).resolve().parent.parent / ".var" / "oad_nightly" /
+         "last_run.json")))
 READY_AGE_MIN = 35  # finalized_at должен быть старше (30-мин тишина + запас)
 
 

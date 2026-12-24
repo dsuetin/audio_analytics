@@ -1217,6 +1217,78 @@ services:
         max-file: "5"
     restart: unless-stopped
 
+  # Viewer 8025 (dd_viewer) и 8026 (oawd viewer) — 2026-12-24:
+  # раньше это были ad-hoc python-процессы без restart-механизма — после
+  # ребута хоста 23.12 легли. Теперь в compose c restart: unless-stopped:
+  # авто-перезапуск при старте/ребуте хоста. Код и данные — bind-маунт
+  # корня репозитория (без пересборки образа при изменениях); 8026 пишет
+  # state в offline_analysis_with_diarization/viewer/state/ (маунт rw).
+  viewer-8025:
+    build:
+      context: ./dd_viewer
+    image: audio_analytics-viewer:1.0
+    container_name: dd-viewer-8025
+    mem_limit: 1G
+    memswap_limit: 1G
+    networks:
+      - speech
+    depends_on:
+      - minio
+    volumes:
+      - .:/app
+    environment:
+      DD_S3_SRC_ENDPOINT: http://minio:9000
+      DD_S3_KEY: ${DD_S3_KEY}
+      DD_S3_SECRET: ${DD_S3_SECRET}
+    ports:
+      - "8025:8025"
+    command: ["python3", "dd_viewer/viewer.py", "--port", "8025"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8025/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    restart: unless-stopped
+
+  viewer-8026:
+    build:
+      context: ./dd_viewer
+    image: audio_analytics-viewer:1.0
+    container_name: oad-viewer-8026
+    mem_limit: 1G
+    memswap_limit: 1G
+    networks:
+      - speech
+    depends_on:
+      - minio
+    volumes:
+      - .:/app
+    environment:
+      DD_S3_SRC_ENDPOINT: http://minio:9000
+      DD_S3_KEY: ${DD_S3_KEY}
+      DD_S3_SECRET: ${DD_S3_SECRET}
+    ports:
+      - "8026:8026"
+    command: ["python3", "-m", "offline_analysis_with_diarization.viewer.app", "--port", "8026"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8026/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   audio_retention_logs:
