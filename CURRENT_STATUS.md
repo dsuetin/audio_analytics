@@ -16,8 +16,17 @@
 > LOCK_FILE/dry_root → `.var/oad_batch/` (gitignored; env-override
 > `OAD_NIGHTLY_STATE_FILE`/`OAD_BATCH_LOCK`); crontab обновлён (бэкап
 > `backups/crontab.bak_prevar_20261224`), `mkdir -p` оставлен страховкой.
-> Текущий прогон (PID 3918244) дописывает своё last_run.json в СТАРОЕ место —
-> после его завершения скопировать в `.var/oad_nightly/`.
+> Прогон (PID 3918244) завершился 16:17: done=20 skip=102 failed=0 (393 мин),
+> batch rc=0, ready 12-16..12-23; last_run.json скопирован в
+> `.var/oad_nightly/`. **Баг дата-вью 8026 («магазин+дата → Load failed»)
+> ПОЧИЩЕН**: запрос `/api/reports/<date>/data` строит все канонические
+> контексты даты (≈1.3 GB) и детерминированно убивался cgroup OOM-killer
+> контейнера (mem_limit 1G; exec-репро: rc=137, memory.events oom_kill>0).
+> Версия отчёта работала, т.к. version-путь контексты всех магазинов не
+> строит. Фикс: `viewer-8026` mem_limit/memswap_limit 1G → 8G (бэкап
+> `backups/docker-compose.yml.bak_memlimit_20261224`), пересоздание.
+> Верификация 23.12: data-view http=200, 2.79 MB, 3.6 s, контейнер жив
+> (restarts=0), 20 магазинов / 337 диалогов; `/api/stores?date=` = 20.
 > **oawd: v22-bridgemerge — live (19.12), очереди пересчёта 12-10 (15:20) и 12-12
 > (19:01, 6 магазинов с речью) ЗАВЕРШЕНЫ, uncommitted.**
 > **oawd: v23/v24 — переписаны телефонные правила (12-22, uncommitted).** Канон

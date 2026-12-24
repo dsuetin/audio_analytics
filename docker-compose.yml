@@ -1261,8 +1261,8 @@ services:
       context: ./dd_viewer
     image: audio_analytics-viewer:1.0
     container_name: oad-viewer-8026
-    mem_limit: 1G
-    memswap_limit: 1G
+    mem_limit: 8G
+    memswap_limit: 8G
     networks:
       - speech
     depends_on:
