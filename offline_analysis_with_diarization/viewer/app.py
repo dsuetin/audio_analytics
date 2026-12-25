@@ -43,6 +43,19 @@ API — тот же контракт, что у оригинальной стр�
   GET  /api/audio/boundaries          — границы аудио дня (для модалки)
   POST /api/audio/download-by-dialog  — WAV диалога (session_ids | store+time)
   GET  /audio/download                — WAV по времени (предпросмотр модалки)
+  GET  /report.xlsx, /api/report      — XLSX ТОГО, ЧТО ВИДИТ UI
+                                          (report_dialogs: колонки/порядок/
+                                          нумерация таблицы, «other» скрыт,
+                                          ручные диалоги включены):
+                                          ?all=1 — все даты (лист на дату);
+                                          ?version=<v> — версия (лист
+                                          «report»); ?date=<d>&store=<s> —
+                                          каноническая версия магазина
+                                          (лист store31); ?date=<d> — склейка
+                                          канонических версий даты (лист на
+                                          магазин, глобальная нумерация UI
+                                          store=all); без параметров —
+                                          версия по умолчанию
   GET  /api/diar                      — слова+спикеры+строки для панели
   GET  /api/comments?version=<v>      — комментарии СТРОГО версии <v>
                                          (ключ {date}_{store}_{ver}_{client});
@@ -86,7 +99,7 @@ import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit, parse_qs, quote
 from zoneinfo import ZoneInfo
 
 # ---------------------------------------------------------------------------
@@ -1241,6 +1254,19 @@ def default_vid() -> str:
     return Path(DEFAULT_RESULT).parent.name
 
 
+def _evict_contexts(vids: list[str]) -> None:
+    """Убрать DayContext'ы из кеша (освобождение памяти).
+
+    Скачивание «все дни» (?all=1) проходит все даты × все магазины:
+    копировать все контексты в постоянный кеш нельзя (mem_limit 8G —
+    2026-12-25 OOM-килл ~8.3G при ~160 контекстах). Контексты read-only
+    и перестраиваются лениво: следующий get_context(vid) перечитает
+    файлы (та же семантика, что после рестарта контейнера)."""
+    with _CTX_LOCK:
+        for v in vids:
+            _CTX_CACHE.pop(v, None)
+
+
 # ---------------------------------------------------------------------------
 # Дата-вью (главный экран): дата первична. Все обработанные даты из реестра;
 # по каждой дате — все магазины; на (дата, магазин) — КАНОНИЧЕСКАЯ версия
@@ -1271,57 +1297,212 @@ def canonical_versions_for_date(date_str: str) -> dict[str, str]:
     return {store: vid for store, (_gen, vid) in best.items()}
 
 
-def merged_report_xlsx(date_str: str, store_q: str | None = None) -> bytes | None:
-    """XLSX даты (дата-вью): ?date=&store= — файл канонической версии
-    магазина; ?date= — склейка result.xlsx всех канонических версий даты
-    (по листу на магазин, имена листов — store31, коллизии — суффикс).
+# ---------------------------------------------------------------------------
+# Скачиваемые XLSX-отчёты 8026. КЛЮЧЕВОЕ СВОЙСТВО (2026-12-25): скачивается
+# ТО, ЧТО ВИДИТ UI — строки берутся из report_dialogs() (result.json +
+# ручные диалоги стенда) теми же колонками/порядком/номерами, что
+# рендерит index.html: «other»-строки скрыты, но их порядковые номера
+# сохраняются (без перенумерации), ручные диалоги — включены.
+# Раньше ?date= отдавал склейку result.xlsx пайплайна (другие колонки,
+# без ручных диалогов, с «other») — скачиваемое не совпадало с отображением.
+# ---------------------------------------------------------------------------
 
-    None — за дату нет ни одного загруженного отчёта. openpyxl — в том же
-    venv, что и пайплайн (result.xlsx строится им же)."""
+XLSX_HEADER = ["Магазин", "Консультант", "Клиент", "Начало", "Конец",
+               "Длительность", "Цель визита", "Результат", "Комментарий",
+               "Аудио"]
+
+# те же лейблы, что getDialogTypeLabel() в index.html
+DIALOG_TYPE_RU = {"help": "Помощь", "service": "Сервис",
+                  "complaint": "Рекламация", "buy": "Покупка",
+                  "other": "Другое", "unknown": "Неизвестно"}
+
+
+def _fmt_duration(sec) -> str:
+    """Как formatDuration() в index.html: MM:SS."""
+    try:
+        s = max(0, int(sec or 0))
+    except (TypeError, ValueError):
+        s = 0
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
+def ui_display_rows(pairs: list[tuple["DayContext", str]]
+                    ) -> list[tuple[int, dict, str]]:
+    """Строки таблицы ИМЕННО как их рендерит UI (index.html renderTable).
+
+    pairs — [(DayContext, vid строки), ...] (дата-вью: канонические версии
+    магазинов даты; version-режим — одна версия). Порядок — (start_time,
+    store_id) (как API дата-вью), нумерация i+1 по ПОЛНОМУ списку (как UI:
+    скрытые не-ручные dialog_type='other' не перенумеровываются), скрытые
+    в выдачу не попадают. Возврат: [(номер, строка report_dialogs, vid)]."""
+    rows: list[tuple[dict, str]] = []
+    for ctx, vid in pairs:
+        for d in ctx.report_dialogs():
+            rows.append((dict(d), vid))
+    rows.sort(key=lambda x: ((x[0].get("start_time") or ""),
+                             (x[0].get("store_id") or "")))
+    out: list[tuple[int, dict, str]] = []
+    for i, (d, vid) in enumerate(rows, start=1):
+        if not d.get("is_manual") and d.get("dialog_type") == "other":
+            continue
+        out.append((i, d, vid))
+    return out
+
+
+def _xlsx_audio_url(host: str, date_str: str, d: dict, vid: str) -> str:
+    """GET-ссылка на аудио строки (тот же /audio/download, что предпросмотр
+    UI; ?version= — версия СТРОКИ, как data-version в панели UI)."""
+    store = d.get("store_id") or ""
+    st = f"{date_str}T{d.get('start_time') or '00:00:00'}"
+    en = f"{date_str}T{d.get('end_time') or '00:00:00'}"
+    q = (f"store={quote(store, safe='')}"
+         f"&start_time={quote(st, safe='T')}"
+         f"&end_time={quote(en, safe='T')}"
+         f"&version={quote(vid, safe='')}")
+    return f"http://{host}/audio/download?{q}"
+
+
+def _xlsx_cells(num: int, d: dict, vid: str, date_str: str,
+                comments: dict, host: str) -> list:
+    """Колонка-в-колонку с таблицей UI (XLSX_HEADER)."""
+    is_manual = bool(d.get("is_manual"))
+    store = d.get("store_id") or ""
+    seller = (d.get("seller_id") or "").replace("_", " ") or "—"
+    if is_manual:
+        # UI: «N (Manual) Manual» + бейдж «Ручной»; длительность — 00:00
+        client = f"{num} (Manual) Manual — Ручной"
+        goal = d.get("dialog_type") or ""
+        result = d.get("result") or ""
+        dur = _fmt_duration(0)
+        ckey = f"{date_str}_{store}_{vid}_manual_{d.get('manual_id')}"
+    else:
+        client = f"{num} ({str(d.get('client_id') or '').upper()})"
+        dt = d.get("dialog_type") or ""
+        goal = DIALOG_TYPE_RU.get(dt, dt or "-")
+        result = "Покупка" if d.get("is_sale") else "Нет покупки"
+        dur = _fmt_duration(d.get("duration_sec") or 0)
+        ckey = f"{date_str}_{store}_{vid}_{d.get('client_id')}"
+    return [store, seller, client,
+            d.get("start_time") or "", d.get("end_time") or "",
+            dur, goal, result,
+            comments.get(ckey, ""),
+            _xlsx_audio_url(host, date_str, d, vid)]
+
+
+def _xlsx_sheet_name(base: str, used: set[str]) -> str:
+    """store31 / дата — имя листа (лимит 31 символ, коллизии — суффикс)."""
+    b = "".join("_" if ch in "[]:*?/\\" else ch for ch in base).strip() or "Sheet"
+    name, i = b[:31], 2
+    while name in used:
+        name = f"{b[:28]}_{i}"[:31]
+        i += 1
+    used.add(name)
+    return name
+
+
+def _content_disposition(fn: str) -> str:
+    """Content-Disposition для XLSX. Кириллица в HTTP-заголовке невозможна
+    (latin-1, UnicodeEncodeError при ?date=&store=) — ASCII-fallback +
+    RFC 5987 filename*=UTF-8''<percent-encoded> (браузеры берут его)."""
+    if fn.isascii():
+        return f'attachment; filename="{fn}"'
+    ascii_fn = "".join(ch if (ch.isascii()
+                              and (ch.isalnum() or ch in "-_."))
+                       else "_" for ch in fn)
+    return (f'attachment; filename="{ascii_fn}"; '
+            f"filename*=UTF-8''{quote(fn, safe='')}")
+
+
+def _write_xlsx(sheets: list[tuple[str, list[list]]]) -> bytes | None:
+    """Workbook из листов (имя, строки с заголовком). None — если пусто."""
+    import io
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.remove(wb.active)
+    used: set[str] = set()
+    for title, rows in sheets:
+        ws = wb.create_sheet(title=_xlsx_sheet_name(title, used))
+        for r in rows:
+            ws.append(list(r))
+    if not wb.sheetnames:
+        return None
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _canonical_pairs(date_str: str,
+                     store_q: str | None = None) -> list[tuple["DayContext", str]]:
+    """Канонические версии даты [(ctx, vid), ...] (store_q — фильтр)."""
     canon = canonical_versions_for_date(date_str)
     if store_q:
         if store_q not in canon:
-            return None
+            return []
         canon = {store_q: canon[store_q]}
-    if not canon:
-        return None
-    import io
-    from openpyxl import Workbook, load_workbook
-
-    out_wb = Workbook()
-    out_wb.remove(out_wb.active)
-    used_names: set[str] = set()
-    for store in sorted(canon):
+    pairs: list[tuple[DayContext, str]] = []
+    for store, vid in sorted(canon.items()):
         try:
-            vctx = get_context(canon[store])
+            pairs.append((get_context(vid), vid))
         except (KeyError, StartupError):
             continue
-        p = vctx.report_xlsx
-        if not p.is_file():
-            continue
-        wb = load_workbook(p, read_only=True)
-        for si, ws in enumerate(wb.worksheets):
-            # имя листа — МАГАЗИН (конвенция проекта: лист = store31,
-            # как в final-отчётах); листы одиночных файлов называются
-            # «report» — по имени магазина магазины различимы
-            base = "".join("_" if ch in "[]:*?/\\" else ch
-                           for ch in store).strip() or "Sheet"
-            if si:
-                base = f"{base}_{si + 1}"
-            name, i = base[:31], 2
-            while name in used_names:
-                name = f"{base[:28]}_{i}"[:31]
-                i += 1
-            used_names.add(name)
-            new_ws = out_wb.create_sheet(title=name)
-            for row in ws.iter_rows(values_only=True):
-                new_ws.append(list(row))
-        wb.close()
-    if not out_wb.sheetnames:
+    return pairs
+
+
+def version_report_xlsx(vid: str, host: str) -> bytes | None:
+    """XLSX одной версии (?version= и без параметров) — лист «report»,
+    те же строки/номера/колонки, что UI в ?version= режиме."""
+    ctx = get_context(vid)  # KeyError — неизвестная версия
+    rows = ui_display_rows([(ctx, vid)])
+    comments = _load_comments_store()["by_version"]
+    sheet = [list(XLSX_HEADER)]
+    for num, d, v in rows:
+        sheet.append(_xlsx_cells(num, d, v, ctx.date, comments, host))
+    return _write_xlsx([("report", sheet)])
+
+
+def date_report_xlsx(date_str: str, store_q: str | None, host: str) -> bytes | None:
+    """XLSX даты (дата-вью). ?date=&store= — один лист (store31) с
+    нумерацией 1..N фильтра-магазина; ?date= — лист на магазин (store31),
+    нумерация ГЛОБАЛЬНАЯ, как в UI при store=all. None — нет отчётов."""
+    pairs = _canonical_pairs(date_str, store_q)
+    if not pairs:
         return None
-    buf = io.BytesIO()
-    out_wb.save(buf)
-    return buf.getvalue()
+    rows = ui_display_rows(pairs)
+    comments = _load_comments_store()["by_version"]
+    if store_q:
+        sheet = [list(XLSX_HEADER)]
+        for num, d, v in rows:
+            sheet.append(_xlsx_cells(num, d, v, date_str, comments, host))
+        return _write_xlsx([(store_q, sheet)])
+    by_store: dict[str, list[list]] = {ctx.store: [list(XLSX_HEADER)]
+                                       for ctx, _ in pairs}
+    for num, d, v in rows:
+        s = d.get("store_id") or ""
+        by_store.setdefault(s, [list(XLSX_HEADER)]).append(
+            _xlsx_cells(num, d, v, date_str, comments, host))
+    return _write_xlsx([(s, by_store[s]) for s in sorted(by_store)])
+
+
+def all_days_report_xlsx(host: str) -> bytes | None:
+    """XLSX целиком за ВСЕ обработанные даты (?all=1): лист на дату
+    (имя = YYYY-MM-DD), строки — канонические версии всех магазинов даты
+    (та же таблица, что дата-вью UI store=all). None — нет дат."""
+    dates = sorted({e["date"] for e in list_versions() if e["date"]})
+    comments = _load_comments_store()["by_version"]
+    sheets: list[tuple[str, list[list]]] = []
+    for date_str in dates:
+        pairs = _canonical_pairs(date_str)
+        if not pairs:
+            continue
+        rows = ui_display_rows(pairs)
+        sheet = [list(XLSX_HEADER)]
+        for num, d, v in rows:
+            sheet.append(_xlsx_cells(num, d, v, date_str, comments, host))
+        sheets.append((date_str, sheet))
+        # Память: дата обработана — её контексты освобождаем (см.
+        # _evict_contexts), иначе кеш копится на все даты × магазины.
+        _evict_contexts([vid for _ctx, vid in pairs])
+    return _write_xlsx(sheets)
 
 
 # ---------------------------------------------------------------------------
@@ -1773,66 +1954,54 @@ class Handler(BaseHTTPRequestHandler):
         # OAWD: скачивание отчёта на главном адресе стенда (не удалено и
         # не скрыто заменой страницы на копию /audio); ?version= — версия
         if u.path in ("/report.xlsx", "/api/report"):
-            #   ?version=<v>      — файл версии v (исходный контракт)
-            #   ?date=<d>&store=  — файл канонической версии (дата, магазин)
+            # ВСЕ ветки — из тех же строк, что рендерит UI (report_dialogs):
+            #   ?all=1            — целиком за все даты (лист на дату)
+            #   ?version=<v>      — версия v (лист «report»)
+            #   ?date=<d>&store=  — каноническая версия (дата, магазин)
             #   ?date=<d>         — склейка всех канонических версий даты
+            #                       (лист на магазин, глобальная нумерация)
             #   без параметров    — версия по умолчанию (ctx)
             xlsx_ct = ("application/vnd.openxmlformats-officedocument"
                        ".spreadsheetml.sheet")
             vid = qs.get("version")
             date_q = qs.get("date")
             store_q = qs.get("store")
+            all_q = (qs.get("all") or "").lower() not in ("", "0", "false")
+            host = self.headers.get("Host") or "localhost:8026"
             if date_q:
                 try:
                     datetime.strptime(date_q, "%Y-%m-%d")
                 except ValueError:
                     self._detail(400, "Invalid date format. Use YYYY-MM-DD")
                     return
-            if vid:
-                try:
-                    ctx = get_context(vid)
-                except KeyError:
-                    self._detail(404, f"Версия не найдена: {vid}")
-                    return
-                except StartupError as e:
-                    self._detail(500, f"Версия {vid} не загрузилась: {e}")
-                    return
-                p = ctx.report_xlsx
-                if not p.is_file():
-                    self._detail(404, "Отчёт XLSX не найден рядом с result.json")
-                    return
-                self._send(
-                    200, p.read_bytes(), xlsx_ct,
-                    {"Content-Disposition":
-                        f'attachment; filename="final_report_{ctx.date.replace("-", "")}.xlsx"',
-                     "Cache-Control": "no-store"})
+            try:
+                if all_q:
+                    body, fn = (all_days_report_xlsx(host),
+                                "report_all_days.xlsx")
+                elif vid:
+                    body = version_report_xlsx(vid, host)
+                    fn = f"report_{vid}.xlsx"
+                elif date_q:
+                    body = date_report_xlsx(date_q, store_q, host)
+                    fn = (f"report_{date_q.replace('-', '')}"
+                          + (f"_{store_q}" if store_q else "") + ".xlsx")
+                else:
+                    body = version_report_xlsx(default_vid(), host)
+                    fn = f"report_{default_vid()}.xlsx"
+            except KeyError:
+                self._detail(404, f"Версия не найдена: {vid}")
                 return
-            if date_q:
-                try:
-                    body = merged_report_xlsx(date_q, store_q)
-                except StartupError as e:
-                    self._detail(500, f"Версия не загрузилась: {e}")
-                    return
-                if body is None:
-                    self._detail(404, f"No report found for date {date_q}")
-                    return
-                self._send(
-                    200, body, xlsx_ct,
-                    {"Content-Disposition":
-                        f'attachment; filename="final_report_{date_q.replace("-", "")}.xlsx"',
-                     "Cache-Control": "no-store"})
+            except StartupError as e:
+                self._detail(500, f"Версия не загрузилась: {e}")
                 return
-            p = ctx.report_xlsx
-            if not p.is_file():
-                self._detail(404, "Отчёт XLSX не найден рядом с result.json")
+            if body is None:
+                self._detail(
+                    404, f"No report found"
+                    + (f" for date {date_q}" if date_q else ""))
                 return
-            self._send(
-                200, p.read_bytes(),
-                "application/vnd.openxmlformats-officedocument"
-                ".spreadsheetml.sheet",
-                {"Content-Disposition":
-                    f'attachment; filename="final_report_{ctx.date.replace("-", "")}.xlsx"',
-                 "Cache-Control": "no-store"})
+            self._send(200, body, xlsx_ct,
+                       {"Content-Disposition": _content_disposition(fn),
+                        "Cache-Control": "no-store"})
             return
 
         # --- контракт /audio (дата-вью + явная версия) -------------------

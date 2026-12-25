@@ -2,6 +2,38 @@
 
 > Единый источник «какое состояние проекта сейчас» для OpenCode/агентов.
 > Обновлять в каждом рабочем сеансе. Детали задач — в `TODO.md`. Агентовый entry point — `AGENTS.md`.
+> **2026-12-25: 8026 — скачиваемый XLSX = ТОЧНО как UI + «все дни» целиком:**
+> жалоба: «скачиваемый Excel не соответствует отображаемому + нужен отчёт
+> целиком за все дни отдельно». Корень: `GET /report.xlsx?date=` падал 500
+> (в образе не было `openpyxl`), без параметров отдавал СТАТИЧЕСКИЙ
+> `result.xlsx` (default-version) — отсюда рассогласование. Фикс:
+> 1) `dd_viewer/Dockerfile` + `openpyxl` (образ `audio_analytics-viewer:1.0`
+> пересобран); 2) `viewer/app.py` — `merged_report_xlsx` УДАЛЁН, ВСЕ ветки
+> `/report.xlsx` генерируют XLSX динамически из `ui_display_rows()` (те же
+> строки/колонки/номера, что UI: не-ручные `dialog_type=="other"` скрыты БЕЗ
+> перенумерации, нумерация i+1 по полному списку): `?all=1` (лист на дату,
+> канонические версии всех магазинов, глобальная нумерация как дата-вью
+> store=all), `?version=`, `?date=&store=` (один лист), `?date=` (лист на
+> магазин), без параметров (default-version, лист «report»). Колонки =
+> UI-таблица: Магазин, Консультант, Клиент, Начало, Конец, Длительность MM:SS,
+> Цель визита (RU), Результат (Покупка/Нет покупки), Комментарий, Аудио (GET-
+> ссылка `/audio/download` с `?version=` версии строки); ручные диалоги —
+> клиент `N (Manual) Manual — Ручной`, длительность 00:00, ключ комментария
+> `{date}_{store}_{vid}_manual_{manual_id}`. 3) index.html — новая nav-ссылка
+> «⬇ Скачать отчёт за все дни (XLSX)» → `/report.xlsx?all=1`.
+> **OOM `?all=1`**: все контексты всех дат копировались в постоянный
+> `_CTX_CACHE` (~160 ctx → 8.3 GB > mem_limit 8G, cgroup-килл) — добавлен
+> `_evict_contexts()` (под `_CTX_LOCK`), вызывается после каждой даты:
+> после фикса 200, 208 KB, 42 с, RAM 1.2 GiB. **Кириллица в
+> Content-Disposition** (`?date=&store=` → UnicodeEncodeError latin-1):
+> `_content_disposition()` = ASCII-fallback + RFC 5987 `filename*`
+> (браузеры берут кириллическое имя). Пересоздание СТЕНДА — только
+> `docker compose down/up viewer-8026` (docker run не используется;
+> `restart: unless-stopped`). Верификация `/tmp/opencode/verify_xlsx.py`:
+> **ALL PASS** — 12-23: 20 листов/304 строки = visible UI (337 API − 33
+> «Другое»), все 8 колонок построчно; date+store; all=1: 18 листов/2429
+> строки (12-06/12-16/12-23 сверены); version + без параметров =
+> default-version. Production и 8025 не тронуты (8025 Up healthy).
 > **2026-12-24: Viewer 8025/8026 → docker-compose + runtime-state OAD ВНУТРИ
 > проекта (`.var/`), не в /tmp:** после ребута хоста 23.12 08:23 стенды упали
 > (adhoc-процессы) — заведены `viewer-8025`/`viewer-8026` в `docker-compose.yml`
