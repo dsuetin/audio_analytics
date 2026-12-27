@@ -46,15 +46,17 @@ API — тот же контракт, что у оригинальной стр�
   GET  /report.xlsx, /api/report      — XLSX ТОГО, ЧТО ВИДИТ UI
                                           (report_dialogs: колонки/порядок/
                                           нумерация таблицы, «other» скрыт,
-                                          ручные диалоги включены):
+                                          ручные диалоги включены; НОМЕРА —
+                                          нумерация В РАМКАХ МАГАЗИНА 1..N,
+                                          как UI при выбранном магазине;
+                                          2026-12-27):
                                           ?all=1 — все даты (лист на дату);
                                           ?version=<v> — версия (лист
                                           «report»); ?date=<d>&store=<s> —
                                           каноническая версия магазина
                                           (лист store31); ?date=<d> — склейка
                                           канонических версий даты (лист на
-                                          магазин, глобальная нумерация UI
-                                          store=all); без параметров —
+                                          магазин); без параметров —
                                           версия по умолчанию
   GET  /api/diar                      — слова+спикеры+строки для панели
   GET  /api/comments?version=<v>      — комментарии СТРОГО версии <v>
@@ -1305,6 +1307,18 @@ def canonical_versions_for_date(date_str: str) -> dict[str, str]:
 # сохраняются (без перенумерации), ручные диалоги — включены.
 # Раньше ?date= отдавал склейку result.xlsx пайплайна (другие колонки,
 # без ручных диалогов, с «other») — скачиваемое не совпадало с отображением.
+#
+# ДОПОЛНЕНИЕ (2026-12-27, фикс «диалога D08 нет в отчете»): НОМЕРА строк —
+# нумерация В РАМКАХ МАГАЗИНА (1..N по полному списку магазина; скрытые
+# не-ручные dialog_type='other' сохраняют свои номера — без перенумерации),
+# ровно та, что UI показывает при выбранном магазине. Ранее в листах
+# ?date= (лист на магазин) и ?all=1 (лист на дату) была ГЛОБАЛЬНАЯ
+# нумерация даты (как UI store=all): один и тот же диалог в UI (D08) и в
+# листе (№84) имел РАЗНЫЕ номера — пользователь видел «диалог отсутствует»,
+# хотя строка на самом деле в отчёте присутствовала. Аудит 2026-12-22
+# (19 магазинов) подтвердил: потерянных строк нет, расхождение только в
+# номерах. Теперь один диалог ВСЕГДА имеет один номер во всех XLSX-артефактах
+# (дата/магазин/все дни) и совпадает с UI-номером при выбранном магазине.
 # ---------------------------------------------------------------------------
 
 XLSX_HEADER = ["Магазин", "Консультант", "Клиент", "Начало", "Конец",
@@ -1330,11 +1344,18 @@ def ui_display_rows(pairs: list[tuple["DayContext", str]]
                     ) -> list[tuple[int, dict, str]]:
     """Строки таблицы ИМЕННО как их рендерит UI (index.html renderTable).
 
-    pairs — [(DayContext, vid строки), ...] (дата-вью: канонические версии
-    магазинов даты; version-режим — одна версия). Порядок — (start_time,
-    store_id) (как API дата-вью), нумерация i+1 по ПОЛНОМУ списку (как UI:
+    pairs — [(DayContext, vid строки), ...]. Порядок — (start_time, store_id)
+    (как API дата-вью), нумерация i+1 по ПОЛНОМУ списку pairs (как UI:
     скрытые не-ручные dialog_type='other' не перенумеровываются), скрытые
-    в выдачу не попадают. Возврат: [(номер, строка report_dialogs, vid)]."""
+    в выдачу не попадают. Возврат: [(номер, строка report_dialogs, vid)].
+
+    Семантика номера зависит от состава pairs:
+      - pairs = ОДИН магазин [(ctx, vid)] → номера 1..N В РАМКАХ магазина —
+        ровно как UI при выбранном магазине (этот вариант используется для
+        ВСЕХ XLSX-отчётов: ?version=, ?date=&store=, листы ?date=, строки
+        магазинов в листе ?all=1);
+      - pairs = несколько магазинов → глобальная нумерация даты (как UI
+        store=all) — только для отладочных сверок, в XLSX не используется."""
     rows: list[tuple[dict, str]] = []
     for ctx, vid in pairs:
         for d in ctx.report_dialogs():
@@ -1461,32 +1482,43 @@ def version_report_xlsx(vid: str, host: str) -> bytes | None:
 
 
 def date_report_xlsx(date_str: str, store_q: str | None, host: str) -> bytes | None:
-    """XLSX даты (дата-вью). ?date=&store= — один лист (store31) с
-    нумерацией 1..N фильтра-магазина; ?date= — лист на магазин (store31),
-    нумерация ГЛОБАЛЬНАЯ, как в UI при store=all. None — нет отчётов."""
+    """XLSX даты (дата-вью). ?date=&store= — один лист (store31); ?date= —
+    лист на магазин (store31). Нумерация В РАМКАХ КАЖДОГО МАГАЗИНА 1..N
+    (2026-12-27: как UI при выбранном магазине; раньше в листах ?date= была
+    глобальная нумерация даты — «диалога D08 нет в отчете», хотя строка
+    была в листе под глобальным номером). None — нет отчётов."""
     pairs = _canonical_pairs(date_str, store_q)
     if not pairs:
         return None
-    rows = ui_display_rows(pairs)
     comments = _load_comments_store()["by_version"]
-    if store_q:
-        sheet = [list(XLSX_HEADER)]
-        for num, d, v in rows:
-            sheet.append(_xlsx_cells(num, d, v, date_str, comments, host))
-        return _write_xlsx([(store_q, sheet)])
-    by_store: dict[str, list[list]] = {ctx.store: [list(XLSX_HEADER)]
-                                       for ctx, _ in pairs}
-    for num, d, v in rows:
-        s = d.get("store_id") or ""
-        by_store.setdefault(s, [list(XLSX_HEADER)]).append(
-            _xlsx_cells(num, d, v, date_str, comments, host))
-    return _write_xlsx([(s, by_store[s]) for s in sorted(by_store)])
+    try:
+        if store_q:
+            rows = ui_display_rows(pairs)
+            sheet = [list(XLSX_HEADER)]
+            for num, d, v in rows:
+                sheet.append(_xlsx_cells(num, d, v, date_str, comments, host))
+            return _write_xlsx([(store_q, sheet)])
+        by_store: dict[str, list[list]] = {ctx.store: [list(XLSX_HEADER)]
+                                           for ctx, _ in pairs}
+        for ctx, vid in pairs:
+            # нумерация 1..N в рамках магазина (UI при выбранном магазине)
+            for num, d, v in ui_display_rows([(ctx, vid)]):
+                s = d.get("store_id") or ctx.store
+                by_store.setdefault(s, [list(XLSX_HEADER)]).append(
+                    _xlsx_cells(num, d, v, date_str, comments, host))
+        return _write_xlsx([(s, by_store[s]) for s in sorted(by_store)])
+    finally:
+        # Память: контексты read-only и перестраиваются лениво — освобождаем
+        # после отчёта (иначе последовательные скачивания дат копятся в кеше
+        # и убивают контейнер по mem_limit — см. _evict_contexts).
+        _evict_contexts([vid for _ctx, vid in pairs])
 
 
 def all_days_report_xlsx(host: str) -> bytes | None:
     """XLSX целиком за ВСЕ обработанные даты (?all=1): лист на дату
     (имя = YYYY-MM-DD), строки — канонические версии всех магазинов даты
-    (та же таблица, что дата-вью UI store=all). None — нет дат."""
+    (тот же порядок, что дата-вью UI; НОМЕРА — в рамках каждого магазина
+    1..N, как UI при выбранном магазине — 2026-12-27). None — нет дат."""
     dates = sorted({e["date"] for e in list_versions() if e["date"]})
     comments = _load_comments_store()["by_version"]
     sheets: list[tuple[str, list[list]]] = []
@@ -1494,9 +1526,16 @@ def all_days_report_xlsx(host: str) -> bytes | None:
         pairs = _canonical_pairs(date_str)
         if not pairs:
             continue
-        rows = ui_display_rows(pairs)
+        # номера — в рамках каждого магазина; порядок листа — как дата-вью
+        # UI store=all: (start_time, store_id)
+        per_store: list[tuple[int, dict, str]] = []
+        for ctx, vid in pairs:
+            for num, d, v in ui_display_rows([(ctx, vid)]):
+                per_store.append((num, d, v))
+        per_store.sort(key=lambda x: ((x[1].get("start_time") or ""),
+                                      (x[1].get("store_id") or "")))
         sheet = [list(XLSX_HEADER)]
-        for num, d, v in rows:
+        for num, d, v in per_store:
             sheet.append(_xlsx_cells(num, d, v, date_str, comments, host))
         sheets.append((date_str, sheet))
         # Память: дата обработана — её контексты освобождаем (см.
