@@ -368,15 +368,37 @@ class DayContext:
                 raise StartupError(
                     f"реплика {u.idx}: текст не совпадает со словами "
                     f"(«{joined[:60]}…» vs «{u.text[:60]}…»)")
-        for w in self.words:
-            if self.wall_to_stream(w["w0"]) is None:
-                raise StartupError(
-                    f"слово {w['text']!r} (wall {w['w0']}) вне VAD-сессий — "
-                    f"wall->stream невозможен")
         self.cum = cum
-        # stream-позиции слов (единая шкала аудио и текста)
+        # stream-позиции слов (единая шкала аудио и текста).
+        # СЛОВО ВНЕ VAD-СЕССИИ (в разрыве записи / до первой / после
+        # последней сессии — дефект меток wall в daily-JSON, напр.
+        # 2026-12-24 г_Ессентуки_ул_Володарского_27: 6 слов в 3-минутном
+        # разрыве): раньше это роняло ВСЮ версию (StartupError) — все
+        # диалоги дня становились невидимыми и в UI, и в XLSX-отчётах
+        # (лист отсутствовал). Теперь: ближайшая ПОКРЫТАЯ точка stream
+        # (край разрыва — _nearest_covered_stream); аудио этого слова
+        # физически отсутствует (момент не записан), но текст слова и
+        # все остальные диалоги/слова сохраняются. Структурные
+        # инварианты (количество слов, текст реплик) остаются строгими.
+        n_uncovered = 0
+        first_bad = None
         for w in self.words:
-            w["t"] = self.wall_to_stream(w["w0"])
+            t = self.wall_to_stream(w["w0"])
+            if t is None:
+                w["t"] = self._nearest_covered_stream(w["w0"])
+                w["uncovered"] = True
+                n_uncovered += 1
+                if first_bad is None:
+                    first_bad = w
+            else:
+                w["t"] = t
+        if n_uncovered:
+            log.warning(
+                "oad_viewer: %s: %d слов(а) вне VAD-сессий (разрыв "
+                "записи) — маппинг на ближайшую границу записи; пример: "
+                "%r (wall %d); версия загружается, диалоги на месте",
+                self.vid, n_uncovered, first_bad["text"],
+                first_bad["w0"])
 
     # ---------- разрывы записи (wall-зазоры между VAD-сессиями) ----------
     def _record_gaps(self):
@@ -476,21 +498,35 @@ class DayContext:
         # последнего (слово не пересекает VAD-границу; все слова в wall-
         # диапазоне диалога принадлежат ему — слова отсортированы по wall,
         # utterance_range непрерывен). Та же семантика, что у оригинала:
-        # склейка VAD-сессий, накрывающих диалог.
-        i0 = self.vad_index_of_wall(ws[0]["w0"])
-        i1 = self.vad_index_of_wall(ws[-1]["w0"])
-        if i0 < 0 or i1 < 0:
-            raise StartupError(f"диалог {d.get('id')}: слова вне VAD-сессий")
-        t0a = self.vads[i0]["t0"]
-        t1a = self.vads[i1]["t0"] + self.vads[i1]["dur"]
-        vad_sids = [self.vads[i]["sid"] for i in range(i0, i1 + 1)]
+        # склейка VAD-сессий, накрывающих диалог. Слова в разрыве записи
+        # (uncovered, см. _validate) в окно аудио не входят — их аудио
+        # отсутствует; если ВСЕ слова диалога вне сессий — окно пусто
+        # (t0a/t1a=None, vad_sids=[]): диалог остаётся в таблице/отчёте,
+        # проигрывание невозможно.
+        covered = [w for w in ws if not w.get("uncovered")]
+        if covered:
+            i0 = self.vad_index_of_wall(covered[0]["w0"])
+            i1 = self.vad_index_of_wall(covered[-1]["w0"])
+            if i0 < 0 or i1 < 0:  # защита: после _validate невозможно
+                raise StartupError(f"диалог {d.get('id')}: слова вне "
+                                   f"VAD-сессий")
+            t0a = self.vads[i0]["t0"]
+            t1a = self.vads[i1]["t0"] + self.vads[i1]["dur"]
+            vad_sids = [self.vads[i]["sid"] for i in range(i0, i1 + 1)]
+        else:
+            t0a = t1a = None
+            vad_sids = []
 
         ds = self._dialog_seller.get(d.get("id")) or {}
-        panel = self._panel_content(ws, t0a, ds.get("map") or None)
+        # локальная шкала панели — от начала аудио; без аудио — от
+        # позиции первого слова (шкала слов остаётся связной)
+        panel = self._panel_content(
+            ws, t0a if t0a is not None else ws[0]["t"],
+            ds.get("map") or None)
         t0 = ws[0]["t"]
         t1 = self.wall_to_stream(ws[-1]["w1"])
         if t1 is None:
-            raise StartupError(f"диалог {d.get('id')}: конец вне VAD-сессий")
+            t1 = ws[-1]["t"]  # слово в разрыве — уже на границе записи
         t1 = max(t1, t0 + 500)
         # разрывы записи внутри диапазона диалога (для пометки в UI)
         gaps = [g for g in self._record_gaps() if t0 < g["t"] < t1]
